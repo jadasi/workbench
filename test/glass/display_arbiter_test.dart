@@ -1,0 +1,467 @@
+import 'package:even_g2_r1_poc/src/glass/display_arbiter.dart';
+import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
+import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+HudElementId id(String value) => HudElementId.parse(value);
+
+/// Lets pending microtasks (lease acquisition, driver events) settle.
+Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+HudDocument choiceDoc({
+  String documentId = 'choice-doc',
+  String? nonce,
+  HudPriority priority = HudPriority.p2Standard,
+  Duration? ttl,
+  String decisionId = 'decision-1',
+}) {
+  return HudDocument(
+    documentId: documentId,
+    nonce: nonce,
+    priority: priority,
+    ttl: ttl,
+    title: 'Choice',
+    blocks: <HudBlock>[
+      HudChoiceBlock(
+        elementId: id('c'),
+        prompt: 'Send it?',
+        options: <HudChoiceOption>[
+          HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+          HudChoiceOption(optionId: id('no'), label: 'No'),
+        ],
+        decisionId: decisionId,
+      ),
+    ],
+  );
+}
+
+HudDocument textDoc({
+  String documentId = 'text-doc',
+  String? nonce,
+  HudPriority priority = HudPriority.p2Standard,
+  Duration? ttl,
+  int lines = 3,
+}) {
+  return HudDocument(
+    documentId: documentId,
+    nonce: nonce,
+    priority: priority,
+    ttl: ttl,
+    blocks: <HudBlock>[
+      HudTextBlock(
+        elementId: id('t'),
+        text: List.generate(lines, (i) => 'line $i').join('\n'),
+      ),
+    ],
+  );
+}
+
+void main() {
+  late MockGlassDriver driver;
+  late DateTime clock;
+  late List<String> warnings;
+  late DisplayArbiter arbiter;
+
+  setUp(() async {
+    clock = DateTime.utc(2026, 1, 1, 12);
+    driver = MockGlassDriver(clock: () => clock);
+    await driver.connect(const GlassTarget(driverId: 'mock'));
+    warnings = <String>[];
+    arbiter = DisplayArbiter(
+      driver: driver,
+      now: () => clock,
+      onWarning: warnings.add,
+    );
+    arbiter.start();
+    await pump(); // lease acquisition settles
+  });
+
+  tearDown(() async {
+    await arbiter.dispose();
+    await driver.dispose();
+  });
+
+  group('basic rendering', () {
+    test('acquires a lease on start and renders the first document', () {
+      expect(arbiter.lease, isNotNull);
+      arbiter.submit(textDoc());
+      expect(arbiter.currentLayout, isNotNull);
+      expect(driver.currentLayout, isNotNull);
+      expect(driver.lastOperationOfType(MockDriverOperationKind.renderPage),
+          isNotNull);
+    });
+
+    test('renders without a lease only when the driver does not enforce',
+        () async {
+      final unleased = MockGlassDriver(
+        enforceLeases: false,
+        clock: () => clock,
+      );
+      await unleased.connect(const GlassTarget(driverId: 'mock'));
+      final bare = DisplayArbiter(
+        driver: unleased,
+        now: () => clock,
+        onWarning: warnings.add,
+      );
+      bare.start();
+      bare.submit(textDoc());
+      expect(unleased.currentLayout, isNotNull);
+      bare.dispose();
+      await unleased.dispose();
+    });
+
+    test('emits render events with the initial reason', () async {
+      final renders = <ArbiterRender>[];
+      final subscription = arbiter.renders.listen(renders.add);
+      arbiter.submit(textDoc());
+      await pump();
+      expect(renders, hasLength(1));
+      expect(renders.single.reason, ArbiterRenderReason.initial);
+      await subscription.cancel();
+    });
+
+    test('ignores submissions before start', () {
+      final fresh = DisplayArbiter(
+        driver: driver,
+        now: () => clock,
+        onWarning: warnings.add,
+      );
+      fresh.submit(textDoc());
+      expect(warnings, isNotEmpty);
+      expect(fresh.currentLayout, isNull);
+      fresh.dispose();
+    });
+  });
+
+  group('dedupe and replacement', () {
+    test('ignores duplicate (documentId, nonce) submissions', () {
+      arbiter.submit(textDoc(documentId: 'doc', nonce: 'n1'));
+      arbiter.submit(textDoc(documentId: 'doc', nonce: 'n1'));
+      expect(warnings, contains('duplicate submission ignored: doc#n1'));
+      expect(
+        driver.operations
+            .where((op) => op.kind == MockDriverOperationKind.renderPage),
+        hasLength(1),
+      );
+    });
+
+    test('same documentId with a new nonce replaces in place', () async {
+      final renders = <ArbiterRender>[];
+      final subscription = arbiter.renders.listen(renders.add);
+      arbiter.submit(textDoc(documentId: 'doc', nonce: 'n1', lines: 2));
+      arbiter.submit(textDoc(documentId: 'doc', nonce: 'n2', lines: 3));
+      await pump();
+      expect(renders, hasLength(2));
+      expect(renders.last.reason, ArbiterRenderReason.replacement);
+      await subscription.cancel();
+    });
+  });
+
+  group('priority and queueing', () {
+    test('higher priority preempts the current document', () async {
+      final renders = <ArbiterRender>[];
+      final subscription = arbiter.renders.listen(renders.add);
+      arbiter.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
+      arbiter.submit(textDoc(documentId: 'urgent', priority: HudPriority.p1Urgent));
+      await pump();
+      expect(arbiter.currentDocument!.documentId, 'urgent');
+      expect(renders.last.reason, ArbiterRenderReason.preemption);
+      await subscription.cancel();
+    });
+
+    test('lower priority documents queue instead of preempting', () {
+      arbiter.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
+      arbiter.submit(textDoc(documentId: 'ambient', priority: HudPriority.p3Ambient));
+      expect(arbiter.currentDocument!.documentId, 'standard');
+      expect(arbiter.queuedCount, 1);
+    });
+
+    test('queue is bounded and drops the lowest-priority tail', () {
+      final bounded = DisplayArbiter(
+        driver: driver,
+        now: () => clock,
+        maxQueued: 2,
+        onWarning: warnings.add,
+      );
+      bounded.start();
+      bounded.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
+      for (var i = 0; i < 5; i++) {
+        bounded.submit(textDoc(
+          documentId: 'ambient-$i',
+          priority: HudPriority.p3Ambient,
+        ));
+      }
+      expect(bounded.queuedCount, 2);
+      expect(
+        warnings.any((warning) => warning.contains('queue overflow')),
+        isTrue,
+      );
+      bounded.dispose();
+    });
+
+    test('resubmitting a queued document replaces its queue slot', () {
+      arbiter.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
+      arbiter.submit(textDoc(documentId: 'ambient', priority: HudPriority.p3Ambient));
+      arbiter.submit(textDoc(documentId: 'ambient', priority: HudPriority.p3Ambient));
+      expect(arbiter.queuedCount, 1);
+    });
+  });
+
+  group('expiry', () {
+    test('TTL expiry falls back to the fallback document', () async {
+      final fallback = textDoc(documentId: 'fallback');
+      final withFallback = DisplayArbiter(
+        driver: driver,
+        now: () => clock,
+        fallbackDocument: fallback,
+        onWarning: warnings.add,
+      );
+      withFallback.start();
+      await pump();
+      final renders = <ArbiterRender>[];
+      final subscription = withFallback.renders.listen(renders.add);
+      withFallback.submit(
+        textDoc(documentId: 'short', ttl: const Duration(seconds: 5)),
+      );
+      await pump();
+      clock = clock.add(const Duration(seconds: 6));
+      withFallback.checkExpiry(clock);
+      await pump();
+      expect(withFallback.currentDocument!.documentId, 'fallback');
+      expect(renders.last.reason, ArbiterRenderReason.expiryFallback);
+      await subscription.cancel();
+      withFallback.dispose();
+    });
+
+    test('TTL expiry clears the page when there is no fallback', () async {
+      arbiter.submit(
+        textDoc(documentId: 'short', ttl: const Duration(seconds: 5)),
+      );
+      await pump();
+      clock = clock.add(const Duration(seconds: 6));
+      arbiter.checkExpiry(clock);
+      await pump();
+      expect(arbiter.currentDocument, isNull);
+      expect(driver.currentLayout, isNull);
+      expect(driver.lastOperationOfType(MockDriverOperationKind.clearPage),
+          isNotNull);
+    });
+
+    test('expired queue entries are pruned', () {
+      arbiter.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
+      arbiter.submit(
+        textDoc(
+          documentId: 'doomed',
+          priority: HudPriority.p3Ambient,
+          ttl: const Duration(seconds: 2),
+        ),
+      );
+      expect(arbiter.queuedCount, 1);
+      clock = clock.add(const Duration(seconds: 3));
+      arbiter.checkExpiry(clock);
+      expect(arbiter.queuedCount, 0);
+    });
+  });
+
+  group('gestures', () {
+    test('swipe moves selection and recompiles with selectionMove reason',
+        () async {
+      final renders = <ArbiterRender>[];
+      final subscription = arbiter.renders.listen(renders.add);
+      arbiter.submit(choiceDoc());
+      await pump();
+      expect(arbiter.currentLayout!.elementById('c')!.focusItemId, 'yes');
+
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeDown,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(arbiter.currentLayout!.elementById('c')!.focusItemId, 'no');
+      expect(renders.last.reason, ArbiterRenderReason.selectionMove);
+      await subscription.cancel();
+    });
+
+    test('selection moves across the full item list, not just the window',
+        () {
+      arbiter.submit(
+        HudDocument(
+          documentId: 'long-list',
+          blocks: <HudBlock>[
+            HudListBlock(
+              elementId: id('l'),
+              items: <HudListItem>[
+                for (var i = 1; i <= 10; i++)
+                  HudListItem(itemId: id('i$i'), text: 'item $i'),
+              ],
+            ),
+          ],
+        ),
+      );
+      // First item focused; two steps down still lands inside the list.
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeDown,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeDown,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      expect(arbiter.currentLayout!.elementById('l')!.focusItemId, 'i3');
+    });
+
+    test('single tap on a choice emits a decision', () async {
+      final decisions = <ArbiterDecision>[];
+      final subscription = arbiter.decisions.listen(decisions.add);
+      arbiter.submit(choiceDoc());
+      await pump();
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.singleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(decisions, hasLength(1));
+      expect(decisions.single.decisionId, 'decision-1');
+      expect(decisions.single.choiceId, 'yes');
+      expect(decisions.single.confirmed, isFalse);
+      await subscription.cancel();
+    });
+
+    test('confirm decisions require moving focus to confirm', () async {
+      final decisions = <ArbiterDecision>[];
+      final subscription = arbiter.decisions.listen(decisions.add);
+      arbiter.submit(
+        HudDocument(
+          documentId: 'confirm-doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(elementId: id('c'), prompt: 'Delete?', decisionId: 'd9'),
+          ],
+        ),
+      );
+      await pump();
+      // Default focus is cancel: tapping confirms nothing.
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.singleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(decisions.single.choiceId, 'c-cancel');
+      expect(decisions.single.confirmed, isFalse);
+
+      // Move focus to confirm, then tap.
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeDown,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.singleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(decisions, hasLength(2));
+      expect(decisions.last.choiceId, 'c-confirm');
+      expect(decisions.last.confirmed, isTrue);
+      await subscription.cancel();
+    });
+
+    test('double tap dismisses to the fallback', () async {
+      final fallback = textDoc(documentId: 'fallback');
+      final withFallback = DisplayArbiter(
+        driver: driver,
+        now: () => clock,
+        fallbackDocument: fallback,
+        onWarning: warnings.add,
+      );
+      withFallback.start();
+      await pump();
+      withFallback.submit(choiceDoc());
+      await pump();
+      withFallback.onGesture(
+        InputEvent(
+          kind: GestureKind.doubleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(withFallback.currentDocument!.documentId, 'fallback');
+      withFallback.dispose();
+    });
+
+    test('gestures from the driver event stream reach arbitration', () async {
+      arbiter.submit(choiceDoc());
+      await pump();
+      await driver.injectGesture(GestureKind.swipeDown);
+      await pump();
+      expect(arbiter.currentLayout!.elementById('c')!.focusItemId, 'no');
+    });
+
+    test('gestures without a rendered layout are ignored', () {
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.singleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      expect(warnings, isEmpty);
+    });
+  });
+
+  group('paging', () {
+    test('swipe down advances the visible page', () async {
+      arbiter.submit(textDoc(lines: 20));
+      await pump();
+      expect(arbiter.currentLayout!.pageCount, greaterThan(1));
+      expect(arbiter.visiblePageIndex, 0);
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeDown,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(arbiter.visiblePageIndex, 1);
+      expect(driver.visiblePageIndex, 1);
+    });
+
+    test('swipe up does not go below page zero', () async {
+      arbiter.submit(textDoc(lines: 20));
+      await pump();
+      arbiter.onGesture(
+        InputEvent(
+          kind: GestureKind.swipeUp,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      expect(arbiter.visiblePageIndex, 0);
+    });
+  });
+}

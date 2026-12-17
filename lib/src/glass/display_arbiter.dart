@@ -1,0 +1,588 @@
+/// The display arbiter: all arbitration policy lives HERE, above drivers.
+///
+/// The arbiter is the only component that calls driver render operations.
+/// It owns:
+/// - priority preemption (P0 interrupts, P3 is ambient),
+/// - a bounded pending queue (FIFO within a priority tier),
+/// - TTL expiry -> fallback document or clear,
+/// - (documentId, nonce) replay dedupe,
+/// - lease acquisition/renewal on behalf of the app,
+/// - gesture routing: resolves gestures against the current layout and
+///   applies selection moves, decision selection, dismiss, and paging.
+///
+/// Drivers stay dumb executors: they enforce leases and render what they are
+/// told, never deciding what wins.
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+import 'dart:async';
+
+import 'glass_driver.dart';
+import 'glass_gesture.dart';
+import 'hud_compiler.dart';
+import 'hud_document.dart';
+import 'page_layout.dart';
+
+/// Why the arbiter produced a render.
+enum ArbiterRenderReason {
+  /// First document shown after start.
+  initial,
+
+  /// Same-priority replacement of the current document.
+  replacement,
+
+  /// Higher-priority document preempted the current one.
+  preemption,
+
+  /// Selection moved within the current document (recompiled).
+  selectionMove,
+
+  /// The current document expired; the fallback (if any) was shown.
+  expiryFallback,
+
+  /// The queue advanced to the next pending document.
+  queueAdvance,
+}
+
+/// A compiled layout the arbiter pushed to the driver.
+final class ArbiterRender {
+  const ArbiterRender({
+    required this.layout,
+    required this.reason,
+    this.document,
+  });
+
+  final PageLayout layout;
+  final ArbiterRenderReason reason;
+  final HudDocument? document;
+}
+
+/// A decision the user resolved on the glass (choice/confirm selection).
+///
+/// The protocol layer routes this back to the agent (for example as
+/// `decision.response`); the arbiter itself never talks to the network.
+final class ArbiterDecision {
+  const ArbiterDecision({
+    required this.decisionId,
+    required this.choiceId,
+    required this.confirmed,
+    required this.decidedAt,
+    this.targetElementId,
+  });
+
+  /// Correlation id from the semantic document.
+  final String decisionId;
+
+  /// Selected option id.
+  final String choiceId;
+
+  /// True when the selected option was the confirm option of a confirm
+  /// block. For plain choices this reflects whether the chosen option is the
+  /// block's designated affirmative option, when identifiable; default false
+  /// means "not an affirmative selection".
+  final bool confirmed;
+
+  final DateTime decidedAt;
+
+  /// Element id of the choice/confirm block.
+  final String? targetElementId;
+}
+
+final class _QueuedDocument {
+  _QueuedDocument(this.document, this.submittedAt);
+
+  final HudDocument document;
+  final DateTime submittedAt;
+}
+
+/// Arbitrates HUD documents above the glass drivers.
+final class DisplayArbiter {
+  DisplayArbiter({
+    required this.driver,
+    HudCompiler? compiler,
+    this.leaseHolderId = 'arbiter',
+    this.leaseDuration = const Duration(seconds: 30),
+    this.renewInterval = const Duration(seconds: 10),
+    this.maxQueued = 8,
+    this.fallbackDocument,
+    this.onWarning,
+    DateTime Function()? now,
+  }) : compiler = compiler ?? HudCompiler(profile: driver.profile),
+       _now = now ?? DateTime.now;
+
+  final GlassDriver driver;
+  final HudCompiler compiler;
+  final String leaseHolderId;
+  final Duration leaseDuration;
+  final Duration renewInterval;
+
+  /// Maximum pending documents. Oldest-lowest-priority entries are dropped.
+  final int maxQueued;
+
+  /// Shown when the current document expires or is dismissed. Null means
+  /// "clear the page".
+  final HudDocument? fallbackDocument;
+
+  /// Non-fatal policy warnings (lease rejection, render rejection, dropped
+  /// duplicates). Wire to structured logging above; never contains document
+  /// content beyond ids.
+  final void Function(String message)? onWarning;
+
+  final StreamController<ArbiterRender> _renders =
+      StreamController<ArbiterRender>.broadcast();
+  final StreamController<ArbiterDecision> _decisions =
+      StreamController<ArbiterDecision>.broadcast();
+  final List<_QueuedDocument> _queue = <_QueuedDocument>[];
+  final List<String> _recentNonceKeys = <String>[];
+  final DateTime Function() _now;
+
+  Timer? _ticker;
+  StreamSubscription<GlassEvent>? _driverEvents;
+  GlassLease? _lease;
+  HudDocument? _currentDocument;
+  PageLayout? _currentLayout;
+  int _visiblePageIndex = 0;
+  bool _started = false;
+  bool _disposed = false;
+
+  /// Emits every layout the arbiter pushes to the driver (preview/UI mirror).
+  Stream<ArbiterRender> get renders => _renders.stream;
+
+  /// Emits user-resolved decisions for the protocol layer to route back.
+  Stream<ArbiterDecision> get decisions => _decisions.stream;
+
+  PageLayout? get currentLayout => _currentLayout;
+  HudDocument? get currentDocument => _currentDocument;
+  GlassLease? get lease => _lease;
+  int get visiblePageIndex => _visiblePageIndex;
+  int get queuedCount => _queue.length;
+
+  /// Starts lease management, driver event listening, and the renew/expiry
+  /// ticker. Idempotent.
+  void start() {
+    if (_started || _disposed) {
+      return;
+    }
+    _started = true;
+    _driverEvents = driver.events.listen(_onDriverEvent);
+    _ticker = Timer.periodic(renewInterval, (_) => _tick());
+    unawaited(_ensureLease());
+  }
+
+  /// Stops timers and subscriptions and releases the lease. The arbiter can
+  /// be restarted with [start].
+  void stop() {
+    _ticker?.cancel();
+    _ticker = null;
+    unawaited(_driverEvents?.cancel());
+    _driverEvents = null;
+    final lease = _lease;
+    _lease = null;
+    _started = false;
+    if (lease != null) {
+      driver.releaseLease(lease.leaseId, lease.holderId).ignore();
+    }
+  }
+
+  Future<void> dispose() async {
+    stop();
+    _disposed = true;
+    await _renders.close();
+    await _decisions.close();
+  }
+
+  // --- Submissions -----------------------------------------------------------
+
+  /// Submits a document for display. Validation happens in the constructor;
+  /// this method applies dedupe, priority, and queue policy, then renders
+  /// (immediately or via the queue).
+  void submit(HudDocument document) {
+    if (_disposed) {
+      return;
+    }
+    if (!_started) {
+      onWarning?.call('submit before start: ${document.documentId}');
+      return;
+    }
+
+    final nonceKey = '${document.documentId}#${document.nonce ?? ''}';
+    if (_recentNonceKeys.contains(nonceKey)) {
+      onWarning?.call('duplicate submission ignored: $nonceKey');
+      return;
+    }
+    _recentNonceKeys.add(nonceKey);
+    if (_recentNonceKeys.length > 32) {
+      _recentNonceKeys.removeAt(0);
+    }
+
+    final current = _currentDocument;
+    if (current == null) {
+      unawaited(_render(document, ArbiterRenderReason.initial));
+      return;
+    }
+    if (document.priority.index < current.priority.index) {
+      // Higher priority (lower enum index) preempts.
+      _queue.removeWhere(
+        (queued) => queued.document.documentId == document.documentId,
+      );
+      unawaited(_render(document, ArbiterRenderReason.preemption));
+      return;
+    }
+    if (document.documentId == current.documentId) {
+      // Same document, same or lower priority: replace in place.
+      unawaited(_render(document, ArbiterRenderReason.replacement));
+      return;
+    }
+    _enqueue(document);
+  }
+
+  void _enqueue(HudDocument document) {
+    _queue.removeWhere(
+      (queued) => queued.document.documentId == document.documentId,
+    );
+    _queue.add(_QueuedDocument(document, _now()));
+    _queue.sort(
+      (a, b) => a.document.priority.index.compareTo(b.document.priority.index),
+    );
+    while (_queue.length > maxQueued) {
+      _queue.removeLast();
+      onWarning?.call('queue overflow: dropped lowest-priority document');
+    }
+  }
+
+  // --- Expiry -----------------------------------------------------------------
+
+  /// Expires the current document (and prunes expired queue entries) at
+  /// [now]. Called by the internal ticker; public for deterministic tests.
+  void checkExpiry(DateTime now) {
+    final layout = _currentLayout;
+    if (layout != null) {
+      final expiresAt = layout.expiresAt;
+      if (expiresAt != null && !now.isBefore(expiresAt)) {
+        _currentDocument = null;
+        _currentLayout = null;
+        _advanceAfterExpiry(now);
+        return;
+      }
+    }
+    _queue.removeWhere((queued) {
+      final ttl = queued.document.ttl;
+      if (ttl == null) {
+        return false;
+      }
+      return !now.isBefore(queued.submittedAt.add(ttl));
+    });
+  }
+
+  void _advanceAfterExpiry(DateTime now) {
+    final fallback = fallbackDocument;
+    if (fallback != null) {
+      unawaited(_render(fallback, ArbiterRenderReason.expiryFallback));
+      return;
+    }
+    if (_queue.isEmpty) {
+      unawaited(
+        driver.clearPage(leaseId: _lease?.leaseId).then((result) {
+          if (!result.isApplied &&
+              result.status != GlassOperationStatus.unsupported) {
+            onWarning?.call('clear after expiry rejected: ${result.status}');
+          }
+        }),
+      );
+      return;
+    }
+    final next = _queue.removeAt(0);
+    unawaited(_render(next.document, ArbiterRenderReason.queueAdvance));
+  }
+
+  // --- Rendering ----------------------------------------------------------------
+
+  Future<void> _render(
+    HudDocument document,
+    ArbiterRenderReason reason,
+  ) async {
+    final layout = compiler.compile(document, now: _now());
+    _currentDocument = document;
+    _currentLayout = layout;
+    _visiblePageIndex = 0;
+    final result = await driver.renderPage(
+      layout,
+      leaseId: _lease?.leaseId,
+    );
+    if (!result.isApplied) {
+      onWarning?.call(
+        'render rejected (${result.status}) for ${document.documentId}: '
+        '${result.reason ?? '-'}',
+      );
+    }
+    if (!_renders.isClosed) {
+      _renders.add(
+        ArbiterRender(layout: layout, reason: reason, document: document),
+      );
+    }
+  }
+
+  // --- Gestures ------------------------------------------------------------------
+
+  /// Routes a gesture (from the driver's event stream or an input source)
+  /// against the current layout. The arbiter is the policy layer: it applies
+  /// selection moves, decisions, dismiss, and paging.
+  void onGesture(InputEvent event) {
+    if (_disposed) {
+      return;
+    }
+    final layout = _currentLayout;
+    if (layout == null) {
+      return;
+    }
+    final resolution = layout.resolve(event.kind);
+    if (!resolution.isResolved) {
+      return;
+    }
+    switch (resolution.action) {
+      case LayoutAction.moveSelectionUp:
+        _moveSelection(-1);
+      case LayoutAction.moveSelectionDown:
+        _moveSelection(1);
+      case LayoutAction.selectFocused:
+        _selectFocused(layout, resolution);
+      case LayoutAction.dismiss:
+        _dismiss();
+      case LayoutAction.nextPage:
+        unawaited(
+          driver
+              .showPage(
+                _visiblePageIndex + 1,
+                leaseId: _lease?.leaseId,
+              )
+              .then((result) {
+                if (result.isApplied) {
+                  _visiblePageIndex += 1;
+                }
+              }),
+        );
+      case LayoutAction.previousPage:
+        unawaited(
+          driver
+              .showPage(
+                _visiblePageIndex - 1,
+                leaseId: _lease?.leaseId,
+              )
+              .then((result) {
+                if (result.isApplied && _visiblePageIndex > 0) {
+                  _visiblePageIndex -= 1;
+                }
+              }),
+        );
+      case LayoutAction.none:
+        break;
+    }
+  }
+
+  void _moveSelection(int delta) {
+    final document = _currentDocument;
+    final layout = _currentLayout;
+    if (document == null || layout == null) {
+      return;
+    }
+    final interactive = _findInteractive(layout);
+    if (interactive == null) {
+      return;
+    }
+    final selectedRow = interactive.subRows.firstWhereOrNull(
+      (row) => row.selected,
+    );
+    final currentItemId = selectedRow?.itemId ?? interactive.focusItemId;
+    if (currentItemId == null) {
+      return;
+    }
+    final moved = _shiftDocumentSelection(document, interactive, delta);
+    if (moved == null) {
+      return;
+    }
+    unawaited(_render(moved, ArbiterRenderReason.selectionMove));
+  }
+
+  /// Moves selection [delta] steps within the FULL document item list (the
+  /// layout window may hide neighbors), returning the recompiled document or
+  /// null when already at an edge.
+  HudDocument? _shiftDocumentSelection(
+    HudDocument document,
+    LayoutElement interactive,
+    int delta,
+  ) {
+    final block = document.blocks.where(
+      (block) => block.elementId.value == interactive.elementId,
+    );
+    if (block.isEmpty) {
+      return null;
+    }
+    final List<String> itemIds;
+    final String currentItemId;
+    switch (block.first) {
+      case HudListBlock(:final items):
+        itemIds = items.map((item) => item.itemId.value).toList();
+        currentItemId = interactive.focusItemId ?? '';
+      case HudChoiceBlock(:final options):
+        itemIds = options
+            .map((option) => option.optionId.value)
+            .toList();
+        currentItemId = interactive.focusItemId ?? '';
+      case HudConfirmBlock(:final elementId):
+        itemIds = <String>[
+          '${elementId.value}-cancel',
+          '${elementId.value}-confirm',
+        ];
+        currentItemId = interactive.focusItemId ?? '';
+      default:
+        return null;
+    }
+    final currentIndex = itemIds.indexOf(currentItemId);
+    if (currentIndex < 0) {
+      return null;
+    }
+    final nextIndex = (currentIndex + delta).clamp(0, itemIds.length - 1);
+    if (nextIndex == currentIndex) {
+      return null;
+    }
+    final nextItemId = itemIds[nextIndex];
+    return document.withSelection(
+      interactive.elementId,
+      HudElementId.parse(nextItemId),
+    );
+  }
+
+  void _selectFocused(PageLayout layout, GestureResolution resolution) {
+    final interactive = _findInteractive(layout);
+    if (interactive == null) {
+      return;
+    }
+    final choiceId = interactive.focusItemId;
+    final decisionId = interactive.decisionId;
+    if (choiceId == null || decisionId == null) {
+      // Lists have no decision yet (detail views arrive with the shell);
+      // selection taps are no-ops above the driver.
+      return;
+    }
+    var confirmed = false;
+    final document = _currentDocument;
+    if (document != null) {
+      for (final block in document.blocks) {
+        if (block is HudConfirmBlock &&
+            block.elementId.value == interactive.elementId) {
+          confirmed = choiceId == '${block.elementId.value}-confirm';
+        }
+      }
+    }
+    if (_decisions.isClosed) {
+      return;
+    }
+    _decisions.add(
+      ArbiterDecision(
+        decisionId: decisionId,
+        choiceId: choiceId,
+        confirmed: confirmed,
+        decidedAt: _now(),
+        targetElementId: interactive.elementId,
+      ),
+    );
+  }
+
+  void _dismiss() {
+    _currentDocument = null;
+    _currentLayout = null;
+    _advanceAfterExpiry(_now());
+  }
+
+  LayoutElement? _findInteractive(PageLayout layout) {
+    for (final element in layout.elements) {
+      if ((element.kind == LayoutElementKind.list ||
+              element.kind == LayoutElementKind.choice) &&
+          element.focusItemId != null) {
+        return element;
+      }
+    }
+    return null;
+  }
+
+  // --- Lease / driver events ----------------------------------------------------
+
+  void _tick() {
+    final now = _now();
+    final lease = _lease;
+    if (lease != null) {
+      if (lease.isExpired(now)) {
+        _lease = null;
+        onWarning?.call('lease expired: ${lease.leaseId}');
+        unawaited(_ensureLease());
+      } else {
+        unawaited(
+          driver.renewLease(lease.leaseId, lease.holderId).then((result) {
+            if (result.status == GlassLeaseStatus.expired ||
+                result.status == GlassLeaseStatus.notFound) {
+              _lease = null;
+              unawaited(_ensureLease());
+            } else if (result.lease != null) {
+              _lease = result.lease;
+            }
+          }),
+        );
+      }
+    }
+    checkExpiry(now);
+  }
+
+  Future<void> _ensureLease() async {
+    if (_disposed) {
+      return;
+    }
+    final result = await driver.acquireLease(
+      holderId: leaseHolderId,
+      duration: leaseDuration,
+    );
+    if (result.status == GlassLeaseStatus.granted ||
+        result.status == GlassLeaseStatus.renewed) {
+      _lease = result.lease;
+      return;
+    }
+    _lease = null;
+    onWarning?.call('lease acquire rejected: ${result.status}');
+  }
+
+  void _onDriverEvent(GlassEvent event) {
+    switch (event) {
+      case GlassLeaseEvent(:final status):
+        if (status == GlassLeaseStatus.expired ||
+            status == GlassLeaseStatus.notFound) {
+          _lease = null;
+          unawaited(_ensureLease());
+        }
+      case GlassConnectionEvent(:final state):
+        if (state == GlassConnectionState.disconnected ||
+            state == GlassConnectionState.error) {
+          // Keep the layout for gesture context, but surface the degraded
+          // state; renders will be rejected by the driver anyway.
+          onWarning?.call('driver $state; display state may be stale');
+        }
+      case GlassGestureEvent(:final gesture):
+        // Driver gestures flow straight into arbitration; the driver's own
+        // target attribution is advisory, the arbiter re-resolves against
+        // the layout it last rendered (idempotent, same resolver).
+        onGesture(gesture);
+      case GlassBatteryEvent():
+        break;
+    }
+  }
+}
+
+extension _FirstOrNull<T> on Iterable<T> {
+  T? firstWhereOrNull(bool Function(T element) test) {
+    for (final element in this) {
+      if (test(element)) {
+        return element;
+      }
+    }
+    return null;
+  }
+}

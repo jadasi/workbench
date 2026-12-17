@@ -1,0 +1,325 @@
+/// Physical page layout model: the compiled, device-shaped render plan that
+/// glass drivers receive.
+///
+/// Drivers only ever see [PageLayout] (plus in-place update calls). The
+/// semantic `HudDocument` never crosses the driver boundary; the shared HUD
+/// compiler converts between the two using a [GlassDeviceProfile].
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+import 'glass_gesture.dart';
+
+/// The cell grid of a device's renderable page area.
+///
+/// Layout is computed in cells, not pixels: one cell is one character-sized
+/// box. Device profiles map cells to pixels (for the G2 full-page text area,
+/// through `g2_text_layout.dart`); the compiler and arbiter stay device-blind.
+final class DeviceMetrics {
+  const DeviceMetrics({required this.columnCount, required this.rowCount});
+
+  final int columnCount;
+  final int rowCount;
+
+  @override
+  String toString() => 'DeviceMetrics(${columnCount}x$rowCount)';
+}
+
+/// A rectangle in cell coordinates, inclusive of `[column, column +
+/// columnSpan)` and `[row, row + rowSpan)`.
+final class CellRect {
+  const CellRect({
+    required this.column,
+    required this.row,
+    required this.columnSpan,
+    required this.rowSpan,
+  });
+
+  final int column;
+  final int row;
+  final int columnSpan;
+  final int rowSpan;
+
+  int get endColumn => column + columnSpan;
+  int get endRow => row + rowSpan;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CellRect &&
+      other.column == column &&
+      other.row == row &&
+      other.columnSpan == columnSpan &&
+      other.rowSpan == rowSpan;
+
+  @override
+  int get hashCode =>
+      Object.hash(column, row, columnSpan, rowSpan);
+
+  @override
+  String toString() =>
+      'CellRect(c:$column r:$row ${columnSpan}x$rowSpan)';
+}
+
+/// Semantic state of a status element, as compiled for display. Mirrors
+/// `HudStatusState`; drivers never see the semantic model.
+enum LayoutStatusState {
+  neutral,
+  active,
+  success,
+  warning,
+  critical,
+}
+
+/// Kind of a rendered element. Drivers switch on this to pick a render
+/// strategy; unknown kinds must degrade to text, never crash.
+enum LayoutElementKind {
+  text,
+  keyValues,
+  status,
+  progress,
+  list,
+  choice,
+  icon,
+  image,
+  divider,
+}
+
+/// One row inside a composite element (key/value pair, list item, choice
+/// option).
+final class LayoutSubRow {
+  const LayoutSubRow({
+    required this.itemId,
+    required this.label,
+    this.value,
+    this.selected = false,
+  });
+
+  /// Stable item id from the semantic document, used for gesture targeting
+  /// and decision responses.
+  final String itemId;
+
+  /// Primary text (label, item text, option label).
+  final String label;
+
+  /// Secondary text (key/value value), when present.
+  final String? value;
+
+  /// Whether this row currently holds selection/focus.
+  final bool selected;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LayoutSubRow &&
+      other.itemId == itemId &&
+      other.label == label &&
+      other.value == value &&
+      other.selected == selected;
+
+  @override
+  int get hashCode => Object.hash(itemId, label, value, selected);
+}
+
+/// One positioned element of a rendered page.
+final class LayoutElement {
+  const LayoutElement({
+    required this.elementId,
+    required this.kind,
+    required this.rect,
+    required this.pageIndex,
+    this.text,
+    this.subRows = const [],
+    this.status,
+    this.progress,
+    this.iconId,
+    this.decisionId,
+    this.focusItemId,
+    this.truncated = false,
+  });
+
+  /// Stable element id, matching the semantic block's id. Addressable via
+  /// `updateText`/`updateImage`.
+  final String elementId;
+
+  final LayoutElementKind kind;
+  final CellRect rect;
+
+  /// Zero-based page index this element belongs to.
+  final int pageIndex;
+
+  /// Primary text content (text block, choice prompt, list title...).
+  final String? text;
+
+  /// Rows for composite kinds (keyValues, list, choice).
+  final List<LayoutSubRow> subRows;
+
+  final LayoutStatusState? status;
+
+  /// 0..1 fraction for progress elements.
+  final double? progress;
+
+  final String? iconId;
+
+  /// Correlation id for decision elements (choice/confirm), null otherwise.
+  final String? decisionId;
+
+  /// Id of the selected/focused sub-row, for interactive elements.
+  final String? focusItemId;
+
+  /// True when content exceeded the allocated space and was cut (with an
+  /// ellipsis marker) or paged.
+  final bool truncated;
+
+  @override
+  String toString() =>
+      'LayoutElement($elementId, $kind, page $pageIndex, $rect'
+      '${truncated ? ', truncated' : ''})';
+}
+
+/// What a gesture does when it resolves to this layout.
+enum LayoutAction {
+  none,
+  moveSelectionUp,
+  moveSelectionDown,
+  selectFocused,
+  dismiss,
+  nextPage,
+  previousPage,
+}
+
+/// A declarative gesture binding: which gesture produces which action,
+/// optionally scoped to one element.
+final class GestureBinding {
+  const GestureBinding({
+    required this.kind,
+    required this.action,
+    this.targetElementId,
+  });
+
+  final GestureKind kind;
+  final LayoutAction action;
+
+  /// When non-null, the binding only applies while [targetElementId] exists
+  /// in the layout. Null bindings are global fallbacks.
+  final String? targetElementId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GestureBinding &&
+      other.kind == kind &&
+      other.action == action &&
+      other.targetElementId == targetElementId;
+
+  @override
+  int get hashCode => Object.hash(kind, action, targetElementId);
+}
+
+/// The outcome of resolving a gesture against a layout.
+final class GestureResolution {
+  const GestureResolution({required this.action, this.targetElementId});
+
+  final LayoutAction action;
+
+  /// Element (or sub-row) the gesture applies to, when resolvable.
+  final String? targetElementId;
+
+  bool get isResolved => action != LayoutAction.none;
+
+  @override
+  String toString() =>
+      'GestureResolution($action, target: ${targetElementId ?? '-'})';
+}
+
+/// A compiled physical page: the render plan drivers execute.
+///
+/// Immutable. Multi-page documents carry all pages; `showPage` on the driver
+/// selects which page is visible without recompiling.
+final class PageLayout {
+  const PageLayout({
+    required this.layoutId,
+    required this.documentId,
+    required this.metrics,
+    required this.pageCount,
+    required this.elements,
+    required this.bindings,
+    this.focusElementId,
+    this.expiresAt,
+    this.footerText,
+  });
+
+  /// Unique id of this compiled layout (document id + compile time).
+  final String layoutId;
+
+  /// The semantic document this layout was compiled from.
+  final String documentId;
+
+  final DeviceMetrics metrics;
+
+  final int pageCount;
+
+  /// All elements across all pages, each tagged with its [LayoutElement.pageIndex].
+  final List<LayoutElement> elements;
+
+  /// Ordered bindings. Resolution prefers element-scoped bindings over
+  /// global ones; first match wins.
+  final List<GestureBinding> bindings;
+
+  /// Element currently holding focus/selection, for gesture resolution.
+  final String? focusElementId;
+
+  /// Absolute expiry from the document TTL, when the document had one.
+  final DateTime? expiresAt;
+
+  /// Short footer line (page indicator, title), rendered by drivers that
+  /// support it.
+  final String? footerText;
+
+  /// Elements rendered on [pageIndex].
+  List<LayoutElement> elementsOnPage(int pageIndex) => elements
+      .where((element) => element.pageIndex == pageIndex)
+      .toList(growable: false);
+
+  /// Looks up an element by stable id across all pages.
+  LayoutElement? elementById(String elementId) {
+    for (final element in elements) {
+      if (element.elementId == elementId) {
+        return element;
+      }
+    }
+    return null;
+  }
+
+  /// Resolves a gesture kind against this layout's bindings.
+  ///
+  /// Element-scoped bindings win over global ones; the first matching
+  /// binding decides the action. For selection actions the returned
+  /// [GestureResolution.targetElementId] is the focused sub-row when the
+  /// binding targets an interactive element, else the binding's own target,
+  /// else the layout focus.
+  GestureResolution resolve(GestureKind kind) {
+    GestureBinding? global;
+    GestureBinding? scoped;
+    for (final binding in bindings) {
+      if (binding.kind != kind) {
+        continue;
+      }
+      if (binding.targetElementId == null) {
+        global ??= binding;
+      } else if (elementById(binding.targetElementId!) != null) {
+        scoped ??= binding;
+      }
+    }
+    final binding = scoped ?? global;
+    if (binding == null) {
+      return const GestureResolution(action: LayoutAction.none);
+    }
+    return GestureResolution(
+      action: binding.action,
+      targetElementId: binding.targetElementId ?? focusElementId,
+    );
+  }
+
+  @override
+  String toString() =>
+      'PageLayout($layoutId, doc: $documentId, $pageCount page(s), '
+      '${elements.length} elements, metrics: $metrics)';
+}
