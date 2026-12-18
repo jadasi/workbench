@@ -604,27 +604,7 @@ void main() {
       expect(layout.elements.first.text, 'Vitals');
     });
 
-    test('row and tiles degrade to sequential order', () {
-      final row = compileDoc(
-        HudDocument(
-          documentId: 'doc',
-          blocks: <HudBlock>[
-            HudRowBlock(
-              elementId: id('r'),
-              split: HudRowSplit.half,
-              children: <HudBlock>[
-                HudTextBlock(elementId: id('a'), text: 'left'),
-                HudTextBlock(elementId: id('b'), text: 'right'),
-              ],
-            ),
-          ],
-        ),
-      );
-      expect(row.elements.map((element) => element.elementId), <String>[
-        'a',
-        'b',
-      ]);
-
+    test('tiles degrade to sequential order', () {
       final tiles = compileDoc(
         HudDocument(
           documentId: 'doc',
@@ -674,6 +654,262 @@ void main() {
       expect(layout.elements.map((element) => element.elementId), <String>[
         'x',
       ]);
+    });
+  });
+
+  group('HudCompiler row packing (B0c slice 2)', () {
+    PageLayout compileDoc(
+      HudDocument document, {
+      bool paging = false,
+      int columns = 48,
+      int rows = 8,
+    }) =>
+        HudCompiler(
+          profile: profileWithout(paging: paging, columns: columns, rows: rows),
+        ).compile(document, now: fixedNow);
+
+    HudRowBlock row({
+      HudRowSplit split = HudRowSplit.half,
+      required List<HudBlock> children,
+    }) =>
+        HudRowBlock(
+          elementId: id('r'),
+          split: split,
+          children: children,
+        );
+
+    test('half split packs children side by side in one row band', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.map((element) => element.elementId), <String>[
+        'a',
+        'b',
+      ]);
+      expect(
+        layout.elements.map((element) => element.rect.column),
+        <int>[0, 24],
+      );
+      expect(
+        layout.elements.map((element) => element.rect.columnSpan),
+        <int>[24, 24],
+      );
+      expect(
+        layout.elements.map((element) => element.rect.row),
+        <int>[0, 0],
+      );
+      expect(layout.pageCount, 1);
+    });
+
+    test('third and two-thirds splits divide the band proportionally', () {
+      final thirds = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              split: HudRowSplit.third,
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(
+        thirds.elements.map((element) => element.rect.columnSpan),
+        <int>[16, 32],
+      );
+      expect(thirds.elements[1].rect.column, 16);
+
+      final twoThirds = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              split: HudRowSplit.twoThirds,
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(
+        twoThirds.elements.map((element) => element.rect.columnSpan),
+        <int>[32, 16],
+      );
+      expect(twoThirds.elements[1].rect.column, 32);
+    });
+
+    test('band height is the taller child and later content starts after it',
+        () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'one\ntwo'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+            HudStatusBlock(
+              elementId: id('s'),
+              label: 'after',
+              state: HudStatusState.active,
+            ),
+          ],
+        ),
+      );
+      final status = layout.elements.firstWhere(
+        (element) => element.elementId == 's',
+      );
+      // Band height 2, plus the top-level separator row between blocks.
+      expect(status.rect.row, 3);
+      expect(
+        layout.elements
+            .firstWhere((element) => element.elementId == 'a')
+            .rect
+            .rowSpan,
+        2,
+      );
+      expect(
+        layout.elements
+            .firstWhere((element) => element.elementId == 'b')
+            .rect
+            .rowSpan,
+        1,
+      );
+    });
+
+    test('interactive children degrade the row to stack order', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left'),
+                HudListBlock(
+                  elementId: id('l'),
+                  items: <HudListItem>[
+                    HudListItem(itemId: id('i1'), text: 'item'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      // Degraded rows keep full-width bands and stack order.
+      expect(
+        layout.elements.map((element) => element.rect.column),
+        <int>[0, 0],
+      );
+      expect(
+        layout.elements.map((element) => element.rect.columnSpan),
+        <int>[48, 48],
+      );
+      expect(
+        layout.elements.map((element) => element.rect.row),
+        <int>[0, 2],
+      );
+    });
+
+    test('bands narrower than the minimum usable width degrade', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'l'),
+                HudTextBlock(elementId: id('b'), text: 'r'),
+              ],
+            ),
+          ],
+        ),
+        columns: 3,
+      );
+      // Half of 3 columns is a 1-cell band, below the 2-cell minimum.
+      expect(
+        layout.elements.map((element) => element.rect.columnSpan),
+        <int>[3, 3],
+      );
+      expect(
+        layout.elements.map((element) => element.rect.row),
+        <int>[0, 2],
+      );
+    });
+
+    test('the band pages as an atomic unit', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: id('t'), text: 'one\ntwo\nthree'),
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left\nleft2'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+        paging: true,
+        rows: 4,
+      );
+      expect(layout.pageCount, 2);
+      final left = layout.elements
+          .firstWhere((element) => element.elementId == 'a');
+      final right = layout.elements
+          .firstWhere((element) => element.elementId == 'b');
+      // The band moved whole to the next page; both children share it.
+      expect(left.pageIndex, 1);
+      expect(right.pageIndex, 1);
+      expect(left.rect.row, 0);
+      expect(right.rect.row, 0);
+      expect(right.rect.column, 24);
+    });
+
+    test('a band that cannot page degrades and children truncate', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: id('t'), text: 'top'),
+            row(
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'one\ntwo'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+        rows: 3,
+      );
+      // Band height 2 exceeds the remaining 1 row without paging, so the
+      // row degrades; the left child truncates and the right drops.
+      final left = layout.elements
+          .firstWhere((element) => element.elementId == 'a');
+      expect(left.truncated, isTrue);
+      expect(left.text, 'one...');
+      expect(
+        layout.elements.any((element) => element.elementId == 'b'),
+        isFalse,
+      );
     });
   });
 

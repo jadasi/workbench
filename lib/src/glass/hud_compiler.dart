@@ -5,6 +5,11 @@
 /// truncation, and gesture-binding emission, so drivers stay thin executors
 /// and capability gaps degrade before the wire.
 ///
+/// Containers compose (design system §5.4): stack and card children render
+/// sequentially, tiles degrade to stack order until the image-container
+/// workstream lands, and rows pack their two children into side-by-side
+/// column bands (B0c convergence).
+///
 /// Pure Dart, no Flutter imports.
 library;
 
@@ -115,665 +120,50 @@ final class HudCompiler {
   /// with an ellipsis marker) according to [GlassCapabilities].
   PageLayout compile(HudDocument document, {DateTime? now}) {
     final clock = now ?? DateTime.now();
-    final metrics = profile.resolveGlyphMetrics();
-    final columns = profile.metrics.columnCount;
-    final rows = profile.metrics.rowCount;
-    final paging = profile.capabilities.paging;
-
-    final elements = <LayoutElement>[];
-    final bindings = <GestureBinding>[];
-    // Zero-based visible page index; pageCount is the total count.
-    var pageIndex = 0;
-    var pageCount = 1;
-    var cursor = 0;
-    String? focusElementId;
-    String? interactiveElementId;
-    var hasInteractive = false;
-
-    void newPage() {
-      pageIndex += 1;
-      pageCount += 1;
-      cursor = 0;
-    }
-
-    int availableRows() => rows - cursor;
-
-    /// Ensures [needed] rows are available, breaking to a new page when the
-    /// device supports paging. Returns false when the content must be
-    /// truncated instead.
-    bool reserve(int needed) {
-      if (availableRows() >= needed) {
-        return true;
-      }
-      if (paging && needed <= rows) {
-        newPage();
-        return true;
-      }
-      return false;
-    }
-
-    void addTextElement(
-      String elementId,
-      List<String> lines, {
-      bool truncated = false,
-    }) {
-      elements.add(
-        LayoutElement(
-          elementId: elementId,
-          kind: LayoutElementKind.text,
-          rect: CellRect(
-            column: 0,
-            row: cursor,
-            columnSpan: columns,
-            rowSpan: lines.length,
-          ),
-          pageIndex: pageIndex,
-          text: lines.join('\n'),
-          truncated: truncated,
-        ),
-      );
-      cursor += lines.length;
-    }
-
     // Decision pre-pass (design system §6): the fixed decision frame always
     // shows the agent and a countdown, and the header status strip carries
     // the high-risk tag. Only documents that contain a decision block get a
     // countdown; a plain expiring document keeps its ttl as pure page
     // lifecycle.
     final decisionStatus = _decisionStatusText(document);
+    final run = _CompileRun(profile: profile, decisionStatus: decisionStatus);
 
-    final blocks = _flattenContainers(document.blocks);
-    for (var blockIndex = 0; blockIndex < blocks.length;
-        blockIndex++) {
-      final block = blocks[blockIndex];
-      final isLast = blockIndex == blocks.length - 1;
-
-      switch (block) {
-        case HudTextBlock():
-          final lines = wrapTextCells(block.text, columns, metrics);
-          var lineIndex = 0;
-          while (lineIndex < lines.length) {
-            var space = availableRows();
-            if (space <= 0) {
-              if (!paging) {
-                break;
-              }
-              newPage();
-              space = rows;
-            }
-            final take =
-                space < lines.length - lineIndex ? space : lines.length - lineIndex;
-            final chunk = lines.sublist(lineIndex, lineIndex + take);
-            final hasMore = lineIndex + take < lines.length;
-            addTextElement(
-              block.elementId.value,
-              hasMore ? _ellipsizeLast(chunk, columns, metrics) : chunk,
-              truncated: hasMore,
-            );
-            lineIndex += take;
-            if (hasMore && !paging) {
-              break;
-            }
-          }
-
-        case HudKeyValueBlock():
-          final labelWidth = block.entries
-              .map((entry) => metrics.textWidthCells(entry.label))
-              .fold<int>(0, (a, b) => a > b ? a : b)
-              .clamp(1, 16);
-          final valueWidth = columns - labelWidth - 1;
-          final subRows = <LayoutSubRow>[];
-          var anyWrapped = false;
-          for (final entry in block.entries) {
-            final valueLines =
-                wrapTextCells(entry.value, valueWidth, metrics);
-            if (valueLines.length > 1) {
-              anyWrapped = true;
-            }
-            subRows.add(
-              LayoutSubRow(
-                itemId: entry.label,
-                label: entry.label,
-                value: valueLines.first,
-              ),
-            );
-          }
-          final needed = subRows.length;
-          if (!reserve(needed)) {
-            final space = availableRows();
-            if (space <= 0) {
-              break;
-            }
-            elements.add(
-              LayoutElement(
-                elementId: block.elementId.value,
-                kind: LayoutElementKind.keyValues,
-                rect: CellRect(
-                  column: 0,
-                  row: cursor,
-                  columnSpan: columns,
-                  rowSpan: space,
-                ),
-                pageIndex: pageIndex,
-                subRows: subRows.take(space).toList(growable: false),
-                truncated: true,
-              ),
-            );
-            cursor += space;
-            break;
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.keyValues,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: needed,
-              ),
-              pageIndex: pageIndex,
-              subRows: subRows,
-              truncated: anyWrapped,
-            ),
-          );
-          cursor += needed;
-
-        case HudStatusBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.status,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: block.label,
-              status: _mapStatus(block.state),
-            ),
-          );
-          cursor += 1;
-
-        case HudProgressBlock():
-          final needed = block.label == null ? 1 : 2;
-          if (!reserve(needed)) {
-            break;
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.progress,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: needed,
-              ),
-              pageIndex: pageIndex,
-              text: block.label,
-              progress: block.fraction,
-            ),
-          );
-          cursor += needed;
-
-        case HudListBlock():
-          hasInteractive = true;
-          interactiveElementId = block.elementId.value;
-          focusElementId ??= block.elementId.value;
-          final selectedIndex = block.selectedItemId == null
-              ? 0
-              : block.items.indexWhere(
-                  (item) => item.itemId == block.selectedItemId,
-                );
-          final window = _selectionWindow(
-            count: block.items.length,
-            selectedIndex: selectedIndex,
-            available: availableRows(),
-            paging: paging,
-          );
-          if (window.space <= 0) {
-            break;
-          }
-          final selected = block.selectedItemId ?? block.items.first.itemId;
-          final subRows = <LayoutSubRow>[];
-          for (
-            var i = window.start;
-            i < window.start + window.space && i < block.items.length;
-            i++
-          ) {
-            final item = block.items[i];
-            subRows.add(
-              LayoutSubRow(
-                itemId: item.itemId.value,
-                label: item.text,
-                selected: item.itemId == selected,
-              ),
-            );
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.list,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: window.space,
-              ),
-              pageIndex: pageIndex,
-              subRows: subRows,
-              focusItemId: selected.value,
-              truncated: window.truncated,
-            ),
-          );
-          cursor += window.space;
-
-        case HudChoiceBlock():
-        case HudConfirmBlock():
-          hasInteractive = true;
-          interactiveElementId = block.elementId.value;
-          focusElementId ??= block.elementId.value;
-          final String prompt;
-          final List<HudChoiceOption> options;
-          final String? selectedOptionValue;
-          final String? decisionValue;
-          if (block is HudConfirmBlock) {
-            prompt = block.prompt;
-            options = <HudChoiceOption>[
-              HudChoiceOption(
-                optionId:
-                    HudElementId.parse('${block.elementId.value}-confirm'),
-                label: block.confirmLabel,
-              ),
-              HudChoiceOption(
-                optionId:
-                    HudElementId.parse('${block.elementId.value}-cancel'),
-                label: block.cancelLabel,
-              ),
-            ];
-            selectedOptionValue = block.selectedOptionId?.value;
-            decisionValue = block.decisionId;
-          } else {
-            final choice = block as HudChoiceBlock;
-            prompt = choice.prompt;
-            options = choice.options;
-            selectedOptionValue = choice.selectedOptionId?.value;
-            decisionValue = choice.decisionId;
-          }
-          final String selectedId;
-          if (selectedOptionValue != null) {
-            selectedId = selectedOptionValue;
-          } else if (block is HudConfirmBlock) {
-            // Safe decision default: focus cancels, so an accidental tap or
-            // a timeout never confirms.
-            selectedId = '${block.elementId.value}-cancel';
-          } else {
-            selectedId = options.first.optionId.value;
-          }
-          final promptLines = wrapTextCells(prompt, columns, metrics);
-          if (!reserve(promptLines.length + 1)) {
-            break;
-          }
-          addTextElement(
-            '${block.elementId.value}-prompt',
-            promptLines,
-          );
-          final window = _selectionWindow(
-            count: options.length,
-            selectedIndex: options.indexWhere(
-              (option) => option.optionId.value == selectedId,
-            ),
-            available: availableRows(),
-            paging: paging,
-          );
-          if (window.space <= 0) {
-            break;
-          }
-          final subRows = <LayoutSubRow>[];
-          for (
-            var i = window.start;
-            i < window.start + window.space && i < options.length;
-            i++
-          ) {
-            final option = options[i];
-            subRows.add(
-              LayoutSubRow(
-                itemId: option.optionId.value,
-                label: option.label,
-                selected: option.optionId.value == selectedId,
-              ),
-            );
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              // Design system §5.5: choices with 5..8 options render as a
-              // firmware list (the decision machinery still applies);
-              // <=4 options render inline as a choice. Confirm blocks are
-              // always two options and stay choices.
-              kind: block is HudChoiceBlock && options.length > 4
-                  ? LayoutElementKind.list
-                  : LayoutElementKind.choice,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: window.space,
-              ),
-              pageIndex: pageIndex,
-              subRows: subRows,
-              focusItemId: selectedId,
-              decisionId: decisionValue,
-              truncated: window.truncated,
-            ),
-          );
-          cursor += window.space;
-
-        case HudIconBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.icon,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              iconId: block.iconId,
-            ),
-          );
-          cursor += 1;
-
-        case HudDividerBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.divider,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-            ),
-          );
-          cursor += 1;
-
-        case HudHeaderBlock():
-          final needed = decisionStatus == null ? 1 : 2;
-          if (!reserve(needed)) {
-            break;
-          }
-          final titleLine = block.agent == null
-              ? block.title
-              : '${block.title} · ${block.agent}';
-          // The status strip renders as a second header line on text paths;
-          // pixel drivers may restyle it into the right-aligned strip of the
-          // fixed decision frame (design system §5.3, §6).
-          final headerText = decisionStatus == null
-              ? _fitLine(titleLine, columns, metrics)
-              : '${_fitLine(titleLine, columns, metrics)}\n'
-                  '${_fitLine(decisionStatus, columns, metrics)}';
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.header,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: needed,
-              ),
-              pageIndex: pageIndex,
-              text: headerText,
-              statusIcons: block.statusIconIds,
-            ),
-          );
-          cursor += needed;
-
-        case HudBadgeBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          final badgeText = block.count != null
-              ? '[${block.count}]'
-              : block.label ?? '';
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.badge,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: badgeText,
-            ),
-          );
-          cursor += 1;
-
-        case HudFooterBlock():
-          if (block.hints.isNotEmpty) {
-            if (!reserve(1)) {
-              break;
-            }
-            final hintText = block.hints
-                .map((hint) => '${hint.gesture} ${hint.label}')
-                .join(' · ');
-            elements.add(
-              LayoutElement(
-                elementId: block.elementId.value,
-                kind: LayoutElementKind.footer,
-                rect: CellRect(
-                  column: 0,
-                  row: cursor,
-                  columnSpan: columns,
-                  rowSpan: 1,
-                ),
-                pageIndex: pageIndex,
-                text: _fitLine(hintText, columns, metrics),
-              ),
-            );
-            cursor += 1;
-          } else if (block.source != null || block.freshness != null) {
-            // Read-only provenance footer: who produced the page and how
-            // fresh it is (design system §5.1 scene contract).
-            if (!reserve(1)) {
-              break;
-            }
-            final provenanceText = <String>[
-              if (block.source != null) block.source!,
-              if (block.freshness != null) block.freshness!,
-            ].join(' · ');
-            elements.add(
-              LayoutElement(
-                elementId: block.elementId.value,
-                kind: LayoutElementKind.footer,
-                rect: CellRect(
-                  column: 0,
-                  row: cursor,
-                  columnSpan: columns,
-                  rowSpan: 1,
-                ),
-                pageIndex: pageIndex,
-                text: _fitLine(provenanceText, columns, metrics),
-              ),
-            );
-            cursor += 1;
-          }
-          // No hints and no provenance: auto-generation from available
-          // actions is pending; an empty hint bar renders nothing rather
-          // than a placeholder.
-
-        case HudStatBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          final valueText = block.unit == null
-              ? block.value
-              : '${block.value} ${block.unit}';
-          final statParts = <String>[
-            if (block.label != null) '${block.label}:',
-            valueText,
-            if (block.delta != null) block.delta!,
-          ];
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.stat,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: _fitLine(statParts.join(' '), columns, metrics),
-            ),
-          );
-          cursor += 1;
-
-        case HudSparkBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          final sparkMin = block.series.reduce((a, b) => a < b ? a : b);
-          final sparkMax = block.series.reduce((a, b) => a > b ? a : b);
-          final sparkLabel =
-              block.label == null ? '' : '${block.label}: ';
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.spark,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: _fitLine(
-                '$sparkLabel${_formatNumber(sparkMin)}-'
-                '${_formatNumber(sparkMax)} (${block.series.length})',
-                columns,
-                metrics,
-              ),
-            ),
-          );
-          cursor += 1;
-
-        case HudLineBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          final lineSummaries = block.series.map((series) {
-            final seriesMin = series.points.reduce((a, b) => a < b ? a : b);
-            final seriesMax = series.points.reduce((a, b) => a > b ? a : b);
-            return '${series.name}: ${_formatNumber(seriesMin)}-'
-                '${_formatNumber(seriesMax)} (${series.points.length})';
-          }).join('; ');
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.line,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: _fitLine(lineSummaries, columns, metrics),
-            ),
-          );
-          cursor += 1;
-
-        case HudBarBlock():
-          if (!reserve(1)) {
-            break;
-          }
-          final topBar =
-              block.bars.reduce((a, b) => a.value >= b.value ? a : b);
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.bar,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
-              ),
-              pageIndex: pageIndex,
-              text: _fitLine(
-                '${topBar.label}: ${_formatNumber(topBar.value)} '
-                '(highest of ${block.bars.length})',
-                columns,
-                metrics,
-              ),
-            ),
-          );
-          cursor += 1;
-
-        // Containers never reach this switch: _flattenContainers expands
-        // them first. The cases exist for exhaustiveness; a container that
-        // somehow arrived here degrades to nothing rather than crashing.
-        case HudStackBlock():
-        case HudRowBlock():
-        case HudTilesBlock():
-        case HudCardBlock():
-          break;
-      }
-
-      // One blank separator row between blocks when space allows.
-      if (!isLast && availableRows() > 1) {
-        cursor += 1;
+    final blocks = document.blocks;
+    for (var blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+      run.compileBlock(blocks[blockIndex], 0, run.columns);
+      // One blank separator row between top-level blocks when space allows.
+      if (blockIndex != blocks.length - 1 && run.availableRows() > 1) {
+        run.cursor += 1;
       }
     }
 
     // Gesture bindings. Element-scoped bindings take resolution priority
     // over global ones (see PageLayout.resolve).
-    if (hasInteractive && profile.capabilities.choiceGestures) {
+    final bindings = <GestureBinding>[];
+    if (run.hasInteractive && profile.capabilities.choiceGestures) {
       bindings.add(
         GestureBinding(
           kind: GestureKind.swipeUp,
           action: LayoutAction.moveSelectionUp,
-          targetElementId: interactiveElementId,
+          targetElementId: run.interactiveElementId,
         ),
       );
       bindings.add(
         GestureBinding(
           kind: GestureKind.swipeDown,
           action: LayoutAction.moveSelectionDown,
-          targetElementId: interactiveElementId,
+          targetElementId: run.interactiveElementId,
         ),
       );
       bindings.add(
         GestureBinding(
           kind: GestureKind.singleTap,
           action: LayoutAction.selectFocused,
-          targetElementId: interactiveElementId,
+          targetElementId: run.interactiveElementId,
         ),
       );
     }
-    if (pageCount > 1 && paging) {
+    if (run.pageCount > 1 && profile.capabilities.paging) {
       bindings.add(
         const GestureBinding(
           kind: GestureKind.swipeUp,
@@ -801,13 +191,775 @@ final class HudCompiler {
           '${document.documentId}@${clock.toUtc().millisecondsSinceEpoch}',
       documentId: document.documentId,
       metrics: profile.metrics,
-      pageCount: pageCount,
-      elements: List.unmodifiable(elements),
+      pageCount: run.pageCount,
+      elements: List.unmodifiable(run.elements),
       bindings: List.unmodifiable(bindings),
-      focusElementId: focusElementId,
+      focusElementId: run.focusElementId,
       expiresAt: document.ttl == null ? null : clock.add(document.ttl!),
       footerText: document.title,
     );
+  }
+}
+
+/// Mutable compile state for one [HudCompiler.compile] run.
+///
+/// The cursor walks down the page; [elements] collects the physical output.
+/// Side-by-side row bands (design system §5.4) compile their children into
+/// temporary element sinks so the band height can be measured before the
+/// real emission, and degrade to stack order whenever packing cannot honor
+/// the device contract.
+final class _CompileRun {
+  _CompileRun({required this.profile, required this.decisionStatus})
+      : metrics = profile.resolveGlyphMetrics(),
+        columns = profile.metrics.columnCount,
+        rows = profile.metrics.rowCount,
+        paging = profile.capabilities.paging;
+
+  final GlassDeviceProfile profile;
+  final String? decisionStatus;
+  final GlyphMetrics metrics;
+  final int columns;
+  final int rows;
+  final bool paging;
+
+  /// Reassigned during row-band dry runs; callers only read it after the
+  /// final compile, so the swap is invisible above this class.
+  List<LayoutElement> elements = <LayoutElement>[];
+
+  var cursor = 0;
+  // Zero-based visible page index; pageCount is the total count.
+  var pageIndex = 0;
+  var pageCount = 1;
+  String? focusElementId;
+  String? interactiveElementId;
+  var hasInteractive = false;
+
+  int availableRows() => rows - cursor;
+
+  void newPage() {
+    pageIndex += 1;
+    pageCount += 1;
+    cursor = 0;
+  }
+
+  /// Ensures [needed] rows are available, breaking to a new page when the
+  /// device supports paging. Returns false when the content must be
+  /// truncated instead.
+  bool reserve(int needed) {
+    if (availableRows() >= needed) {
+      return true;
+    }
+    if (paging && needed <= rows) {
+      newPage();
+      return true;
+    }
+    return false;
+  }
+
+  void addTextElement(
+    String elementId,
+    List<String> lines, {
+    bool truncated = false,
+    int column = 0,
+    int? width,
+  }) {
+    elements.add(
+      LayoutElement(
+        elementId: elementId,
+        kind: LayoutElementKind.text,
+        rect: CellRect(
+          column: column,
+          row: cursor,
+          columnSpan: width ?? columns,
+          rowSpan: lines.length,
+        ),
+        pageIndex: pageIndex,
+        text: lines.join('\n'),
+        truncated: truncated,
+      ),
+    );
+    cursor += lines.length;
+  }
+
+  /// Dispatches [block] into the column band ([column], [width]).
+  void compileBlock(HudBlock block, int column, int width) {
+    switch (block) {
+      case HudStackBlock(:final children):
+        compileSequential(children, column, width);
+      case HudCardBlock(:final children, :final title):
+        // The card border is a raster/pixel concern (design system §5.4);
+        // the text path renders the synthesized title plus children.
+        compileSequential(
+          <HudBlock>[
+            if (title != null)
+              HudTextBlock(
+                elementId: HudElementId.parse(
+                  _childElementId(block.elementId.value, 'title'),
+                ),
+                text: title,
+                style: HudTextStyle.title,
+              ),
+            ...children,
+          ],
+          column,
+          width,
+        );
+      case HudRowBlock():
+        compileRowBand(block, column, width);
+      case HudTilesBlock(:final children):
+        // Each tile maps to at most one image container (design system §2.2)
+        // and the image-container workstream has not landed yet, so tiles
+        // degrade to stack order per the compiler's degradation contract.
+        compileSequential(children, column, width);
+      default:
+        compileLeaf(block, column, width);
+    }
+  }
+
+  /// Compiles [children] top-to-bottom inside the band, keeping one blank
+  /// separator row between adjacent children when space allows.
+  void compileSequential(List<HudBlock> children, int column, int width) {
+    for (var i = 0; i < children.length; i++) {
+      compileBlock(children[i], column, width);
+      if (i != children.length - 1 && availableRows() > 1) {
+        cursor += 1;
+      }
+    }
+  }
+
+  /// Packs a row's two children into side-by-side column bands sharing one
+  /// row band (design system §5.4). The band is atomic: it pages as a unit
+  /// and its height is the taller child. Any child that cannot honor the
+  /// band contract degrades the whole row to stack order.
+  void compileRowBand(HudRowBlock block, int column, int width) {
+    final children = block.children;
+    if (children.length != 2) {
+      // Validation rejects other counts; degrade defensively anyway.
+      compileSequential(children, column, width);
+      return;
+    }
+    final leftWidth = switch (block.split) {
+      HudRowSplit.half => width ~/ 2,
+      HudRowSplit.third => width ~/ 3,
+      HudRowSplit.twoThirds => (width * 2) ~/ 3,
+    };
+    final rightWidth = width - leftWidth;
+    if (leftWidth < _minimumBandWidth ||
+        rightWidth < _minimumBandWidth ||
+        _containsInteractive(children[0]) ||
+        _containsInteractive(children[1])) {
+      // Static side-by-side content only: interactive content keeps the
+      // full-width decision/list machinery, and bands narrower than
+      // [_minimumBandWidth] cells cannot wrap usefully.
+      compileSequential(children, column, width);
+      return;
+    }
+
+    // Measure both children against a full-page budget in throwaway sinks.
+    // A child that overflows the page or pages on its own degrades the row.
+    final savedElements = elements;
+    final savedCursor = cursor;
+    final savedPageIndex = pageIndex;
+    final savedPageCount = pageCount;
+    int? measureBandHeight(HudBlock child, int bandWidth) {
+      elements = <LayoutElement>[];
+      cursor = 0;
+      compileBlock(child, 0, bandWidth);
+      final height = cursor;
+      return pageIndex == savedPageIndex ? height : null;
+    }
+
+    final dryLeft = measureBandHeight(children[0], leftWidth);
+    final dryRight = measureBandHeight(children[1], rightWidth);
+    elements = savedElements;
+    cursor = savedCursor;
+    pageIndex = savedPageIndex;
+    pageCount = savedPageCount;
+
+    if (dryLeft == null || dryRight == null) {
+      compileSequential(children, column, width);
+      return;
+    }
+    final bandHeight = dryLeft > dryRight ? dryLeft : dryRight;
+    if (!reserve(bandHeight)) {
+      // No page space and no paging: stack order lets the children truncate
+      // through their own reserve paths.
+      compileSequential(children, column, width);
+      return;
+    }
+
+    final bandRow = cursor;
+    compileBlock(children[0], column, leftWidth);
+    final leftHeight = cursor - bandRow;
+    // The right child shares the band's start row and its own column band.
+    cursor = bandRow;
+    compileBlock(children[1], column + leftWidth, rightWidth);
+    final rightHeight = cursor - bandRow;
+    cursor = bandRow + (leftHeight > rightHeight ? leftHeight : rightHeight);
+  }
+
+  /// Compiles one non-container block inside the column band ([column],
+  /// [width]). Every element is placed at the band column with the band
+  /// span; the cursor walks down rows within the band.
+  void compileLeaf(HudBlock block, int column, int width) {
+    switch (block) {
+      case HudTextBlock():
+        final lines = wrapTextCells(block.text, width, metrics);
+        var lineIndex = 0;
+        while (lineIndex < lines.length) {
+          var space = availableRows();
+          if (space <= 0) {
+            if (!paging) {
+              break;
+            }
+            newPage();
+            space = rows;
+          }
+          final take =
+              space < lines.length - lineIndex ? space : lines.length - lineIndex;
+          final chunk = lines.sublist(lineIndex, lineIndex + take);
+          final hasMore = lineIndex + take < lines.length;
+          addTextElement(
+            block.elementId.value,
+            hasMore ? _ellipsizeLast(chunk, width, metrics) : chunk,
+            truncated: hasMore,
+            column: column,
+            width: width,
+          );
+          lineIndex += take;
+          if (hasMore && !paging) {
+            break;
+          }
+        }
+
+      case HudKeyValueBlock():
+        final labelWidth = block.entries
+            .map((entry) => metrics.textWidthCells(entry.label))
+            .fold<int>(0, (a, b) => a > b ? a : b)
+            .clamp(1, 16);
+        final valueWidth = width - labelWidth - 1;
+        final subRows = <LayoutSubRow>[];
+        var anyWrapped = false;
+        for (final entry in block.entries) {
+          final valueLines =
+              wrapTextCells(entry.value, valueWidth, metrics);
+          if (valueLines.length > 1) {
+            anyWrapped = true;
+          }
+          subRows.add(
+            LayoutSubRow(
+              itemId: entry.label,
+              label: entry.label,
+              value: valueLines.first,
+            ),
+          );
+        }
+        final needed = subRows.length;
+        if (!reserve(needed)) {
+          final space = availableRows();
+          if (space <= 0) {
+            break;
+          }
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.keyValues,
+              rect: CellRect(
+                column: column,
+                row: cursor,
+                columnSpan: width,
+                rowSpan: space,
+              ),
+              pageIndex: pageIndex,
+              subRows: subRows.take(space).toList(growable: false),
+              truncated: true,
+            ),
+          );
+          cursor += space;
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.keyValues,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: needed,
+            ),
+            pageIndex: pageIndex,
+            subRows: subRows,
+            truncated: anyWrapped,
+          ),
+        );
+        cursor += needed;
+
+      case HudStatusBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.status,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: block.label,
+            status: _mapStatus(block.state),
+          ),
+        );
+        cursor += 1;
+
+      case HudProgressBlock():
+        final needed = block.label == null ? 1 : 2;
+        if (!reserve(needed)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.progress,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: needed,
+            ),
+            pageIndex: pageIndex,
+            text: block.label,
+            progress: block.fraction,
+          ),
+        );
+        cursor += needed;
+
+      case HudListBlock():
+        hasInteractive = true;
+        interactiveElementId = block.elementId.value;
+        focusElementId ??= block.elementId.value;
+        final selectedIndex = block.selectedItemId == null
+            ? 0
+            : block.items.indexWhere(
+                (item) => item.itemId == block.selectedItemId,
+              );
+        final window = _selectionWindow(
+          count: block.items.length,
+          selectedIndex: selectedIndex,
+          available: availableRows(),
+          paging: paging,
+        );
+        if (window.space <= 0) {
+          break;
+        }
+        final selected = block.selectedItemId ?? block.items.first.itemId;
+        final subRows = <LayoutSubRow>[];
+        for (
+          var i = window.start;
+          i < window.start + window.space && i < block.items.length;
+          i++
+        ) {
+          final item = block.items[i];
+          subRows.add(
+            LayoutSubRow(
+              itemId: item.itemId.value,
+              label: item.text,
+              selected: item.itemId == selected,
+            ),
+          );
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.list,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: window.space,
+            ),
+            pageIndex: pageIndex,
+            subRows: subRows,
+            focusItemId: selected.value,
+            truncated: window.truncated,
+          ),
+        );
+        cursor += window.space;
+
+      case HudChoiceBlock():
+      case HudConfirmBlock():
+        hasInteractive = true;
+        interactiveElementId = block.elementId.value;
+        focusElementId ??= block.elementId.value;
+        final String prompt;
+        final List<HudChoiceOption> options;
+        final String? selectedOptionValue;
+        final String? decisionValue;
+        if (block is HudConfirmBlock) {
+          prompt = block.prompt;
+          options = <HudChoiceOption>[
+            HudChoiceOption(
+              optionId:
+                  HudElementId.parse('${block.elementId.value}-confirm'),
+              label: block.confirmLabel,
+            ),
+            HudChoiceOption(
+              optionId:
+                  HudElementId.parse('${block.elementId.value}-cancel'),
+              label: block.cancelLabel,
+            ),
+          ];
+          selectedOptionValue = block.selectedOptionId?.value;
+          decisionValue = block.decisionId;
+        } else {
+          final choice = block as HudChoiceBlock;
+          prompt = choice.prompt;
+          options = choice.options;
+          selectedOptionValue = choice.selectedOptionId?.value;
+          decisionValue = choice.decisionId;
+        }
+        final String selectedId;
+        if (selectedOptionValue != null) {
+          selectedId = selectedOptionValue;
+        } else if (block is HudConfirmBlock) {
+          // Safe decision default: focus cancels, so an accidental tap or
+          // a timeout never confirms.
+          selectedId = '${block.elementId.value}-cancel';
+        } else {
+          selectedId = options.first.optionId.value;
+        }
+        final promptLines = wrapTextCells(prompt, width, metrics);
+        if (!reserve(promptLines.length + 1)) {
+          break;
+        }
+        addTextElement(
+          '${block.elementId.value}-prompt',
+          promptLines,
+          column: column,
+          width: width,
+        );
+        final window = _selectionWindow(
+          count: options.length,
+          selectedIndex: options.indexWhere(
+            (option) => option.optionId.value == selectedId,
+          ),
+          available: availableRows(),
+          paging: paging,
+        );
+        if (window.space <= 0) {
+          break;
+        }
+        final subRows = <LayoutSubRow>[];
+        for (
+          var i = window.start;
+          i < window.start + window.space && i < options.length;
+          i++
+        ) {
+          final option = options[i];
+          subRows.add(
+            LayoutSubRow(
+              itemId: option.optionId.value,
+              label: option.label,
+              selected: option.optionId.value == selectedId,
+            ),
+          );
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            // Design system §5.5: choices with 5..8 options render as a
+            // firmware list (the decision machinery still applies);
+            // <=4 options render inline as a choice. Confirm blocks are
+            // always two options and stay choices.
+            kind: block is HudChoiceBlock && options.length > 4
+                ? LayoutElementKind.list
+                : LayoutElementKind.choice,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: window.space,
+            ),
+            pageIndex: pageIndex,
+            subRows: subRows,
+            focusItemId: selectedId,
+            decisionId: decisionValue,
+            truncated: window.truncated,
+          ),
+        );
+        cursor += window.space;
+
+      case HudIconBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.icon,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            iconId: block.iconId,
+          ),
+        );
+        cursor += 1;
+
+      case HudDividerBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.divider,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+          ),
+        );
+        cursor += 1;
+
+      case HudHeaderBlock():
+        final needed = decisionStatus == null ? 1 : 2;
+        if (!reserve(needed)) {
+          break;
+        }
+        final titleLine = block.agent == null
+            ? block.title
+            : '${block.title} · ${block.agent}';
+        // The status strip renders as a second header line on text paths;
+        // pixel drivers may restyle it into the right-aligned strip of the
+        // fixed decision frame (design system §5.3, §6).
+        final String? status = decisionStatus;
+        final headerText = status == null
+            ? _fitLine(titleLine, width, metrics)
+            : '${_fitLine(titleLine, width, metrics)}\n'
+                '${_fitLine(status, width, metrics)}';
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.header,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: needed,
+            ),
+            pageIndex: pageIndex,
+            text: headerText,
+            statusIcons: block.statusIconIds,
+          ),
+        );
+        cursor += needed;
+
+      case HudBadgeBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        final badgeText = block.count != null
+            ? '[${block.count}]'
+            : block.label ?? '';
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.badge,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: badgeText,
+          ),
+        );
+        cursor += 1;
+
+      case HudFooterBlock():
+        if (block.hints.isNotEmpty) {
+          if (!reserve(1)) {
+            break;
+          }
+          final hintText = block.hints
+              .map((hint) => '${hint.gesture} ${hint.label}')
+              .join(' · ');
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.footer,
+              rect: CellRect(
+                column: column,
+                row: cursor,
+                columnSpan: width,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(hintText, width, metrics),
+            ),
+          );
+          cursor += 1;
+        } else if (block.source != null || block.freshness != null) {
+          // Read-only provenance footer: who produced the page and how
+          // fresh it is (design system §5.1 scene contract).
+          if (!reserve(1)) {
+            break;
+          }
+          final provenanceText = <String>[
+            if (block.source != null) block.source!,
+            if (block.freshness != null) block.freshness!,
+          ].join(' · ');
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.footer,
+              rect: CellRect(
+                column: column,
+                row: cursor,
+                columnSpan: width,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(provenanceText, width, metrics),
+            ),
+          );
+          cursor += 1;
+        }
+        // No hints and no provenance: auto-generation from available
+        // actions is pending; an empty hint bar renders nothing rather
+        // than a placeholder.
+
+      case HudStatBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        final valueText = block.unit == null
+            ? block.value
+            : '${block.value} ${block.unit}';
+        final statParts = <String>[
+          if (block.label != null) '${block.label}:',
+          valueText,
+          if (block.delta != null) block.delta!,
+        ];
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.stat,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(statParts.join(' '), width, metrics),
+          ),
+        );
+        cursor += 1;
+
+      case HudSparkBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        final sparkMin = block.series.reduce((a, b) => a < b ? a : b);
+        final sparkMax = block.series.reduce((a, b) => a > b ? a : b);
+        final sparkLabel =
+            block.label == null ? '' : '${block.label}: ';
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.spark,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(
+              '$sparkLabel${_formatNumber(sparkMin)}-'
+              '${_formatNumber(sparkMax)} (${block.series.length})',
+              width,
+              metrics,
+            ),
+          ),
+        );
+        cursor += 1;
+
+      case HudLineBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        final lineSummaries = block.series.map((series) {
+          final seriesMin = series.points.reduce((a, b) => a < b ? a : b);
+          final seriesMax = series.points.reduce((a, b) => a > b ? a : b);
+          return '${series.name}: ${_formatNumber(seriesMin)}-'
+              '${_formatNumber(seriesMax)} (${series.points.length})';
+        }).join('; ');
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.line,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(lineSummaries, width, metrics),
+          ),
+        );
+        cursor += 1;
+
+      case HudBarBlock():
+        if (!reserve(1)) {
+          break;
+        }
+        final topBar =
+            block.bars.reduce((a, b) => a.value >= b.value ? a : b);
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.bar,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: 1,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(
+              '${topBar.label}: ${_formatNumber(topBar.value)} '
+              '(highest of ${block.bars.length})',
+              width,
+              metrics,
+            ),
+          ),
+        );
+        cursor += 1;
+
+      // Containers never reach this method: compileBlock dispatches them
+      // first. The cases exist for exhaustiveness; a container that somehow
+      // arrived here degrades to nothing rather than crashing.
+      case HudStackBlock():
+      case HudRowBlock():
+      case HudTilesBlock():
+      case HudCardBlock():
+        break;
+    }
   }
 }
 
@@ -947,49 +1099,32 @@ String _childElementId(String parentId, String suffix) {
   return '${parentId.substring(0, 64 - suffix.length - 1)}-$suffix';
 }
 
-/// Expands container blocks into a flat, in-order list of renderable
-/// blocks. Stack and card children keep their order; a card with a title
-/// emits a synthesized title text block (id `${card}-title`) before its
-/// children. Row and tile children are emitted sequentially: packing them
-/// into side-by-side physical bands arrives with the raster-figure and
-/// image-container workstream, so until then they degrade to stack order,
-/// per the compiler's degradation contract.
-List<HudBlock> _flattenContainers(List<HudBlock> blocks) {
-  final result = <HudBlock>[];
-  void flatten(HudBlock block) {
-    switch (block) {
-      case HudStackBlock(:final children):
-        for (final child in children) {
-          flatten(child);
-        }
-      case HudCardBlock(:final children, :final title):
-        if (title != null) {
-          result.add(
-            HudTextBlock(
-              elementId: HudElementId.parse(
-                _childElementId(block.elementId.value, 'title'),
-              ),
-              text: title,
-              style: HudTextStyle.title,
-            ),
-          );
-        }
-        for (final child in children) {
-          flatten(child);
-        }
-      case HudRowBlock(:final children):
-      case HudTilesBlock(:final children):
-        for (final child in children) {
-          flatten(child);
-        }
-      default:
-        result.add(block);
-    }
+/// Narrowest usable side-by-side column band: one cell is unusable for
+/// wrapped text, so narrower bands degrade the row to stack order.
+const int _minimumBandWidth = 2;
+
+/// True when [block] is, or contains, an interactive element (list, choice,
+/// confirm). Side-by-side bands carry static content only; interactive
+/// content keeps the full-width decision/list machinery.
+bool _containsInteractive(HudBlock block) {
+  switch (block) {
+    case HudListBlock():
+    case HudChoiceBlock():
+    case HudConfirmBlock():
+      return true;
+    default:
+      final children = switch (block) {
+        HudStackBlock() => block.children,
+        HudRowBlock() => block.children,
+        HudTilesBlock() => block.children,
+        HudCardBlock() => block.children,
+        _ => null,
+      };
+      if (children == null) {
+        return false;
+      }
+      return children.any(_containsInteractive);
   }
-  for (final block in blocks) {
-    flatten(block);
-  }
-  return result;
 }
 
 List<String> _ellipsizeLast(List<String> lines, int maxCells, GlyphMetrics metrics) {
