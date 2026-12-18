@@ -749,4 +749,167 @@ void main() {
       );
     });
   });
+
+  group('Decision deadline fields and provenance (B0c slice 1)', () {
+    HudDocument docWith(HudBlock block) =>
+        HudDocument(documentId: 'doc', blocks: <HudBlock>[block]);
+
+    final twoOptions = <HudChoiceOption>[
+      HudChoiceOption(optionId: id('o1'), label: 'one'),
+      HudChoiceOption(optionId: id('o2'), label: 'two'),
+    ];
+
+    test('confirm carries risk, ttl, and nonce; risk defaults to low', () {
+      final plain = HudConfirmBlock(elementId: id('c'), prompt: 'p');
+      expect(plain.risk, HudRisk.low);
+      expect(plain.ttl, isNull);
+      expect(plain.nonce, isNull);
+
+      final full = HudConfirmBlock(
+        elementId: id('c'),
+        prompt: 'p',
+        risk: HudRisk.high,
+        ttl: const Duration(seconds: 55),
+        nonce: 'n-1',
+      );
+      expect(full.risk, HudRisk.high);
+      expect(full.ttl, const Duration(seconds: 55));
+      expect(full.nonce, 'n-1');
+      expect(docWith(full).blocks, hasLength(1));
+    });
+
+    test('choice carries ttl and nonce', () {
+      final choice = HudChoiceBlock(
+        elementId: id('c'),
+        prompt: 'p',
+        options: twoOptions,
+        ttl: const Duration(seconds: 90),
+        nonce: 'n-2',
+      );
+      expect(choice.ttl, const Duration(seconds: 90));
+      expect(choice.nonce, 'n-2');
+      expect(docWith(choice).blocks, hasLength(1));
+    });
+
+    test('decision ttl below 1s and blank nonce are rejected', () {
+      expect(
+        () => docWith(
+          HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            ttl: const Duration(milliseconds: 500),
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudChoiceBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            options: twoOptions,
+            ttl: Duration.zero,
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            nonce: '   ',
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudChoiceBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            options: twoOptions,
+            nonce: '',
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('withSelection preserves risk, ttl, and nonce', () {
+      final confirm = HudDocument(
+        documentId: 'doc',
+        blocks: <HudBlock>[
+          HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            risk: HudRisk.high,
+            ttl: const Duration(seconds: 55),
+            nonce: 'n-1',
+          ),
+        ],
+      );
+      final moved =
+          confirm.withSelection('c', id('c-confirm'))
+              .blocks
+              .single as HudConfirmBlock;
+      expect(moved.risk, HudRisk.high);
+      expect(moved.ttl, const Duration(seconds: 55));
+      expect(moved.nonce, 'n-1');
+
+      final choice = HudDocument(
+        documentId: 'doc',
+        blocks: <HudBlock>[
+          HudChoiceBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            options: twoOptions,
+            ttl: const Duration(seconds: 90),
+            nonce: 'n-2',
+          ),
+        ],
+      );
+      final movedChoice =
+          choice.withSelection('c', id('o2'))
+              .blocks
+              .single as HudChoiceBlock;
+      expect(movedChoice.ttl, const Duration(seconds: 90));
+      expect(movedChoice.nonce, 'n-2');
+    });
+
+    test('footer provenance rejects control characters', () {
+      expect(
+        docWith(
+          HudFooterBlock(
+            elementId: id('f'),
+            source: 'Host monitor',
+            freshness: 'live',
+          ),
+        ).blocks,
+        hasLength(1),
+      );
+      expect(
+        () => docWith(
+          HudFooterBlock(elementId: id('f'), source: 'a\u0007b'),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudFooterBlock(elementId: id('f'), freshness: 'a\u0000b'),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('footer provenance counts toward the text budget', () {
+      final huge = 'x' * HudDocument.maximumTextBytes;
+      expect(
+        () => docWith(
+          HudFooterBlock(elementId: id('f'), source: huge, freshness: 'y'),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+  });
 }

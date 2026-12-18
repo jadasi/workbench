@@ -277,6 +277,8 @@ List<String> _displayStrings(HudBlock block) => switch (block) {
         ],
       HudFooterBlock() => [
           for (final hint in block.hints) ...[hint.gesture, hint.label],
+          if (block.source != null) block.source!,
+          if (block.freshness != null) block.freshness!,
         ],
       HudStatBlock() => [
           block.value,

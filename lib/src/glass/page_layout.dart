@@ -138,6 +138,7 @@ final class LayoutElement {
     this.status,
     this.progress,
     this.iconId,
+    this.statusIcons = const [],
     this.decisionId,
     this.focusItemId,
     this.truncated = false,
@@ -165,6 +166,11 @@ final class LayoutElement {
   final double? progress;
 
   final String? iconId;
+
+  /// Icon names for the header status strip (design system §5.1), in
+  /// document order. Empty for every element kind except [header]; pixel
+  /// drivers render the glyphs, text-only drivers ignore them.
+  final List<String> statusIcons;
 
   /// Correlation id for decision elements (choice/confirm), null otherwise.
   final String? decisionId;

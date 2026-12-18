@@ -175,6 +175,13 @@ final class HudCompiler {
       cursor += lines.length;
     }
 
+    // Decision pre-pass (design system §6): the fixed decision frame always
+    // shows the agent and a countdown, and the header status strip carries
+    // the high-risk tag. Only documents that contain a decision block get a
+    // countdown; a plain expiring document keeps its ttl as pure page
+    // lifecycle.
+    final decisionStatus = _decisionStatusText(document);
+
     final blocks = _flattenContainers(document.blocks);
     for (var blockIndex = 0; blockIndex < blocks.length;
         blockIndex++) {
@@ -508,12 +515,20 @@ final class HudCompiler {
           cursor += 1;
 
         case HudHeaderBlock():
-          if (!reserve(1)) {
+          final needed = decisionStatus == null ? 1 : 2;
+          if (!reserve(needed)) {
             break;
           }
           final titleLine = block.agent == null
               ? block.title
               : '${block.title} · ${block.agent}';
+          // The status strip renders as a second header line on text paths;
+          // pixel drivers may restyle it into the right-aligned strip of the
+          // fixed decision frame (design system §5.3, §6).
+          final headerText = decisionStatus == null
+              ? _fitLine(titleLine, columns, metrics)
+              : '${_fitLine(titleLine, columns, metrics)}\n'
+                  '${_fitLine(decisionStatus, columns, metrics)}';
           elements.add(
             LayoutElement(
               elementId: block.elementId.value,
@@ -522,13 +537,14 @@ final class HudCompiler {
                 column: 0,
                 row: cursor,
                 columnSpan: columns,
-                rowSpan: 1,
+                rowSpan: needed,
               ),
               pageIndex: pageIndex,
-              text: _fitLine(titleLine, columns, metrics),
+              text: headerText,
+              statusIcons: block.statusIconIds,
             ),
           );
-          cursor += 1;
+          cursor += needed;
 
         case HudBadgeBlock():
           if (!reserve(1)) {
@@ -554,32 +570,57 @@ final class HudCompiler {
           cursor += 1;
 
         case HudFooterBlock():
-          if (block.hints.isEmpty) {
-            // Auto-generation from available actions is pending; an empty
-            // hint bar renders nothing rather than a placeholder.
-            break;
-          }
-          if (!reserve(1)) {
-            break;
-          }
-          final hintText = block.hints
-              .map((hint) => '${hint.gesture} ${hint.label}')
-              .join(' · ');
-          elements.add(
-            LayoutElement(
-              elementId: block.elementId.value,
-              kind: LayoutElementKind.footer,
-              rect: CellRect(
-                column: 0,
-                row: cursor,
-                columnSpan: columns,
-                rowSpan: 1,
+          if (block.hints.isNotEmpty) {
+            if (!reserve(1)) {
+              break;
+            }
+            final hintText = block.hints
+                .map((hint) => '${hint.gesture} ${hint.label}')
+                .join(' · ');
+            elements.add(
+              LayoutElement(
+                elementId: block.elementId.value,
+                kind: LayoutElementKind.footer,
+                rect: CellRect(
+                  column: 0,
+                  row: cursor,
+                  columnSpan: columns,
+                  rowSpan: 1,
+                ),
+                pageIndex: pageIndex,
+                text: _fitLine(hintText, columns, metrics),
               ),
-              pageIndex: pageIndex,
-              text: _fitLine(hintText, columns, metrics),
-            ),
-          );
-          cursor += 1;
+            );
+            cursor += 1;
+          } else if (block.source != null || block.freshness != null) {
+            // Read-only provenance footer: who produced the page and how
+            // fresh it is (design system §5.1 scene contract).
+            if (!reserve(1)) {
+              break;
+            }
+            final provenanceText = <String>[
+              if (block.source != null) block.source!,
+              if (block.freshness != null) block.freshness!,
+            ].join(' · ');
+            elements.add(
+              LayoutElement(
+                elementId: block.elementId.value,
+                kind: LayoutElementKind.footer,
+                rect: CellRect(
+                  column: 0,
+                  row: cursor,
+                  columnSpan: columns,
+                  rowSpan: 1,
+                ),
+                pageIndex: pageIndex,
+                text: _fitLine(provenanceText, columns, metrics),
+              ),
+            );
+            cursor += 1;
+          }
+          // No hints and no provenance: auto-generation from available
+          // actions is pending; an empty hint bar renders nothing rather
+          // than a placeholder.
 
         case HudStatBlock():
           if (!reserve(1)) {
@@ -777,6 +818,68 @@ LayoutStatusState _mapStatus(HudStatusState state) => switch (state) {
   HudStatusState.warning => LayoutStatusState.warning,
   HudStatusState.critical => LayoutStatusState.critical,
 };
+
+/// Header status-strip text for the fixed decision frame (design system §6):
+/// the risk tag (high risk only) followed by the countdown. The decision's
+/// own ttl wins; the document ttl is the fallback deadline. Returns null
+/// when the document carries no decision block, or a decision with no
+/// deadline at all.
+String? _decisionStatusText(HudDocument document) {
+  HudChoiceBlock? choice;
+  HudConfirmBlock? confirm;
+  void walk(HudBlock block) {
+    switch (block) {
+      case HudChoiceBlock():
+        choice ??= block;
+      case HudConfirmBlock():
+        confirm ??= block;
+      default:
+        final children = switch (block) {
+          HudStackBlock() => block.children,
+          HudRowBlock() => block.children,
+          HudTilesBlock() => block.children,
+          HudCardBlock() => block.children,
+          _ => null,
+        };
+        if (children != null) {
+          for (final child in children) {
+            walk(child);
+          }
+        }
+    }
+  }
+
+  for (final block in document.blocks) {
+    walk(block);
+  }
+  // The walk assigns above, so promotion needs fresh finals.
+  final HudConfirmBlock? confirmBlock = confirm;
+  final HudChoiceBlock? choiceBlock = choice;
+  if (confirmBlock == null && choiceBlock == null) {
+    return null;
+  }
+  final parts = <String>[];
+  if (confirmBlock != null && confirmBlock.risk == HudRisk.high) {
+    parts.add('High risk');
+  }
+  final Duration? ttl =
+      confirmBlock?.ttl ?? choiceBlock?.ttl ?? document.ttl;
+  if (ttl != null) {
+    parts.add(_formatCountdown(ttl));
+  }
+  return parts.isEmpty ? null : parts.join('  ');
+}
+
+/// Formats a decision deadline as `m:ss` with unbounded minutes (for
+/// example 42 s -> `0:42`, 90 s -> `1:30`), the countdown the decision
+/// frame shows (design system §6). The value is fixed at compile time;
+/// drivers that tick re-send the header line themselves.
+String _formatCountdown(Duration ttl) {
+  final totalSeconds = ttl.inSeconds;
+  final minutes = totalSeconds ~/ 60;
+  final seconds = totalSeconds % 60;
+  return '$minutes:${seconds.toString().padLeft(2, '0')}';
+}
 
 /// A visible window of items around the selection.
 final class _SelectionWindow {

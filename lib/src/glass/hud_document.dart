@@ -58,6 +58,16 @@ enum HudEmphasis {
   focus,
 }
 
+/// Risk level of a decision (design system §6). High risk requires a
+/// deliberate hold-to-focus step before tap can answer; low and medium
+/// answer on a single tap of the focused option. The header status strip
+/// carries a risk tag for high risk only.
+enum HudRisk {
+  low,
+  medium,
+  high,
+}
+
 /// Thrown when a [HudDocument] fails semantic validation. The document is
 /// rejected before compilation, so no driver ever sees invalid content.
 final class HudValidationException implements Exception {
@@ -201,6 +211,8 @@ final class HudChoiceBlock extends HudBlock {
     required this.options,
     this.selectedOptionId,
     this.decisionId,
+    this.ttl,
+    this.nonce,
   });
 
   final String prompt;
@@ -210,10 +222,23 @@ final class HudChoiceBlock extends HudBlock {
   /// Correlation id for the decision response. Null for non-decision choices
   /// (for example a list detail view).
   final String? decisionId;
+
+  /// Decision deadline (design system §6): the countdown the header status
+  /// strip shows and the window inside which a response is accepted. Null
+  /// falls back to the document-level [HudDocument.ttl], then to no
+  /// deadline.
+  final Duration? ttl;
+
+  /// Replay-protection nonce for this decision. The bridge rejects late or
+  /// replayed `(decisionId, nonce)` pairs; a rejection is terminal for the
+  /// decision. Null when the agent supplies none.
+  final String? nonce;
 }
 
 /// A confirm/cancel decision. Compiled through the same choice machinery as
-/// [HudChoiceBlock]; [decisionId] correlates the response.
+/// [HudChoiceBlock]; [decisionId] correlates the response. High-risk confirms
+/// additionally require the hold-to-focus gesture step before tap can answer
+/// (design system §6); the compiler surfaces the risk as a header status tag.
 final class HudConfirmBlock extends HudBlock {
   const HudConfirmBlock({
     required super.elementId,
@@ -222,6 +247,9 @@ final class HudConfirmBlock extends HudBlock {
     this.cancelLabel = 'Cancel',
     this.selectedOptionId,
     this.decisionId,
+    this.risk = HudRisk.low,
+    this.ttl,
+    this.nonce,
   });
 
   final String prompt;
@@ -233,6 +261,17 @@ final class HudConfirmBlock extends HudBlock {
   final HudElementId? selectedOptionId;
 
   final String? decisionId;
+
+  /// Risk level of the approval (design system §6). Defaults to [HudRisk.low].
+  final HudRisk risk;
+
+  /// Decision deadline (design system §6), same semantics as
+  /// [HudChoiceBlock.ttl].
+  final Duration? ttl;
+
+  /// Replay-protection nonce for this decision, same semantics as
+  /// [HudChoiceBlock.nonce].
+  final String? nonce;
 }
 
 final class HudIconBlock extends HudBlock {
@@ -285,10 +324,25 @@ final class HudFooterHint {
 
 /// Hint bar: what each available gesture does (design system §5.1). Empty
 /// hints means auto-generate from available actions (compiler-side).
+///
+/// Read-only footers instead carry [source]/[freshness] provenance: who
+/// produced the page and how fresh it is. A footer with both renders the
+/// hints; provenance is the read-only variant.
 final class HudFooterBlock extends HudBlock {
-  const HudFooterBlock({required super.elementId, this.hints = const []});
+  const HudFooterBlock({
+    required super.elementId,
+    this.hints = const [],
+    this.source,
+    this.freshness,
+  });
 
   final List<HudFooterHint> hints;
+
+  /// Producer of a read-only page (for example `Host monitor`).
+  final String? source;
+
+  /// Freshness of a read-only page (for example `live` or `5 min ago`).
+  final String? freshness;
 }
 
 /// Large numeric statistic (design system §5.2, Tier 2). Renders as a raster
@@ -680,19 +734,28 @@ final class HudDocument {
         :final prompt,
         :final options,
         :final selectedOptionId,
+        :final ttl,
+        :final nonce,
       ):
         _rejectControlCharacters(prompt, block.elementId);
         bytes += prompt.length;
         _validateOptions(options, block.elementId);
+        _validateDeadline(ttl, nonce, block.elementId);
         if (selectedOptionId != null &&
             !options.any((option) => option.optionId == selectedOptionId)) {
           throw const HudValidationException(
             'Choice selectedOptionId is not among the options.',
           );
         }
-      case HudConfirmBlock(:final prompt, :final selectedOptionId):
+      case HudConfirmBlock(
+        :final prompt,
+        :final selectedOptionId,
+        :final ttl,
+        :final nonce,
+      ):
         _rejectControlCharacters(prompt, block.elementId);
         bytes += prompt.length;
+        _validateDeadline(ttl, nonce, block.elementId);
         if (selectedOptionId != null &&
             selectedOptionId.value != '${block.elementId.value}-confirm' &&
             selectedOptionId.value != '${block.elementId.value}-cancel') {
@@ -733,11 +796,19 @@ final class HudDocument {
           _rejectControlCharacters(label, block.elementId);
           bytes += label.length;
         }
-      case HudFooterBlock(:final hints):
+      case HudFooterBlock(:final hints, :final source, :final freshness):
         for (final hint in hints) {
           _rejectControlCharacters(hint.gesture, block.elementId);
           _rejectControlCharacters(hint.label, block.elementId);
           bytes += hint.gesture.length + hint.label.length;
+        }
+        if (source != null) {
+          _rejectControlCharacters(source, block.elementId);
+          bytes += source.length;
+        }
+        if (freshness != null) {
+          _rejectControlCharacters(freshness, block.elementId);
+          bytes += freshness.length;
         }
       case HudStatBlock(:final value, :final unit, :final label, :final delta):
         _rejectControlCharacters(value, block.elementId);
@@ -804,6 +875,26 @@ final class HudDocument {
     return bytes;
   }
 
+  /// Validates a decision block's deadline fields (design system §6): the
+  /// ttl is at least one second, and a supplied nonce is not blank. The
+  /// nonce is an opaque machine value, so control characters are allowed.
+  void _validateDeadline(
+    Duration? ttl,
+    String? nonce,
+    HudElementId blockId,
+  ) {
+    if (ttl != null && ttl < const Duration(seconds: 1)) {
+      throw HudValidationException(
+        'ttl in "${blockId.value}" must be at least 1 second.',
+      );
+    }
+    if (nonce != null && nonce.trim().isEmpty) {
+      throw HudValidationException(
+        'nonce in "${blockId.value}" must not be blank.',
+      );
+    }
+  }
+
   void _validateOptions(List<HudChoiceOption> options, HudElementId blockId) {
     if (options.length < 2) {
       throw const HudValidationException(
@@ -866,6 +957,8 @@ final class HudDocument {
                   options: block.options,
                   selectedOptionId: selectedItemId,
                   decisionId: block.decisionId,
+                  ttl: block.ttl,
+                  nonce: block.nonce,
                 ),
               );
               replaced = true;
@@ -878,6 +971,9 @@ final class HudDocument {
                   cancelLabel: block.cancelLabel,
                   selectedOptionId: selectedItemId,
                   decisionId: block.decisionId,
+                  risk: block.risk,
+                  ttl: block.ttl,
+                  nonce: block.nonce,
                 ),
               );
               replaced = true;

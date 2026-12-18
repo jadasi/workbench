@@ -769,4 +769,218 @@ void main() {
       );
     });
   });
+
+  group('HudCompiler decision status strip and provenance (B0c slice 1)', () {
+    PageLayout compileDoc(HudDocument document) =>
+        HudCompiler(profile: profileWithout()).compile(document, now: fixedNow);
+
+    HudDocument decisionDoc({
+      Duration? documentTtl,
+      required HudBlock decision,
+      HudBlock? footer,
+    }) {
+      final blocks = <HudBlock>[
+        HudHeaderBlock(elementId: id('h'), title: 'Hermes asks'),
+        decision,
+        ?footer,
+      ];
+      return HudDocument(
+        documentId: 'doc',
+        blocks: blocks,
+        ttl: documentTtl,
+      );
+    }
+
+    HudConfirmBlock highRiskConfirm({Duration? ttl}) => HudConfirmBlock(
+      elementId: id('c'),
+      prompt: 'Pay vendor',
+      risk: HudRisk.high,
+      ttl: ttl,
+    );
+
+    test('high-risk confirm adds the risk tag and countdown to the header', () {
+      final layout = compileDoc(
+        decisionDoc(decision: highRiskConfirm(ttl: const Duration(seconds: 55))),
+      );
+      final header = layout.elementById('h')!;
+      expect(header.kind, LayoutElementKind.header);
+      expect(header.rect.rowSpan, 2);
+      expect(header.text, 'Hermes asks\nHigh risk 0:55');
+    });
+
+    test('low and medium risk carry the countdown without a risk tag', () {
+      for (final risk in <HudRisk>[HudRisk.low, HudRisk.medium]) {
+        final layout = compileDoc(
+          decisionDoc(
+            decision: HudConfirmBlock(
+              elementId: id('c'),
+              prompt: 'p',
+              risk: risk,
+              ttl: const Duration(seconds: 30),
+            ),
+          ),
+        );
+        final header = layout.elementById('h')!;
+        expect(header.rect.rowSpan, 2);
+        expect(header.text, 'Hermes asks\n0:30');
+      }
+    });
+
+    test('countdown formats minutes and seconds', () {
+      final layout = compileDoc(
+        decisionDoc(decision: highRiskConfirm(ttl: const Duration(seconds: 90))),
+      );
+      expect(layout.elementById('h')!.text, 'Hermes asks\nHigh risk 1:30');
+    });
+
+    test('decision ttl wins over the document ttl', () {
+      final layout = compileDoc(
+        decisionDoc(
+          documentTtl: const Duration(minutes: 5),
+          decision: highRiskConfirm(ttl: const Duration(seconds: 42)),
+        ),
+      );
+      expect(layout.elementById('h')!.text, 'Hermes asks\nHigh risk 0:42');
+    });
+
+    test('decision without a ttl falls back to the document ttl', () {
+      final layout = compileDoc(
+        decisionDoc(
+          documentTtl: const Duration(seconds: 42),
+          decision: highRiskConfirm(),
+        ),
+      );
+      expect(layout.elementById('h')!.text, 'Hermes asks\nHigh risk 0:42');
+    });
+
+    test('choice countdown works without a confirm', () {
+      final layout = compileDoc(
+        decisionDoc(
+          decision: HudChoiceBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            options: <HudChoiceOption>[
+              HudChoiceOption(optionId: id('o1'), label: 'one'),
+              HudChoiceOption(optionId: id('o2'), label: 'two'),
+            ],
+            ttl: const Duration(seconds: 90),
+          ),
+        ),
+      );
+      expect(layout.elementById('h')!.text, 'Hermes asks\n1:30');
+    });
+
+    test('a plain expiring document keeps the header to one row', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          ttl: const Duration(seconds: 42),
+          blocks: <HudBlock>[
+            HudHeaderBlock(elementId: id('h'), title: 'Status'),
+            HudTextBlock(elementId: id('t'), text: 'hi'),
+          ],
+        ),
+      );
+      final header = layout.elementById('h')!;
+      expect(header.rect.rowSpan, 1);
+      expect(header.text, 'Status');
+    });
+
+    test('a high-risk decision without a deadline still shows the risk tag', () {
+      final layout = compileDoc(
+        decisionDoc(decision: highRiskConfirm()),
+      );
+      final header = layout.elementById('h')!;
+      expect(header.rect.rowSpan, 2);
+      expect(header.text, 'Hermes asks\nHigh risk');
+    });
+
+    test('a low-risk decision without a deadline keeps one header row', () {
+      final layout = compileDoc(
+        decisionDoc(
+          decision: HudConfirmBlock(elementId: id('c'), prompt: 'p'),
+        ),
+      );
+      final header = layout.elementById('h')!;
+      expect(header.rect.rowSpan, 1);
+      expect(header.text, 'Hermes asks');
+    });
+
+    test('header status icons reach the layout element', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudHeaderBlock(
+              elementId: id('h'),
+              title: 'Status',
+              statusIconIds: const ['battery', 'mic'],
+            ),
+          ],
+        ),
+      );
+      final header = layout.elements.single;
+      expect(header.statusIcons, <String>['battery', 'mic']);
+      expect(header.text, 'Status');
+    });
+
+    test('provenance footer renders source and freshness', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(
+              elementId: id('f'),
+              source: 'Host monitor',
+              freshness: 'live',
+            ),
+          ],
+        ),
+      );
+      final footer = layout.elements.single;
+      expect(footer.kind, LayoutElementKind.footer);
+      expect(footer.text, 'Host monitor · live');
+    });
+
+    test('provenance footer accepts source only or freshness only', () {
+      final sourceOnly = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(elementId: id('f'), source: 'Storage agent'),
+          ],
+        ),
+      );
+      expect(sourceOnly.elements.single.text, 'Storage agent');
+
+      final freshnessOnly = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(elementId: id('f'), freshness: '5 min ago'),
+          ],
+        ),
+      );
+      expect(freshnessOnly.elements.single.text, '5 min ago');
+    });
+
+    test('hints win over provenance when both are set', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(
+              elementId: id('f'),
+              hints: const [
+                HudFooterHint(gesture: 'tap', label: 'select'),
+              ],
+              source: 'Host monitor',
+              freshness: 'live',
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.single.text, 'tap select');
+    });
+  });
 }
