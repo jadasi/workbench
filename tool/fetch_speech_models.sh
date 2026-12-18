@@ -7,7 +7,7 @@ MODEL_TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$MODEL_TMP_DIR"' EXIT HUP INT TERM
 
 WHISPER_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2
-VAD_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+VAD_URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v4.onnx
 WHISPER_ARCHIVE="$MODEL_TMP_DIR/whisper.tar.bz2"
 WHISPER_DIR="$MODEL_TMP_DIR/sherpa-onnx-whisper-tiny.en"
 VAD_FILE="$MODEL_TMP_DIR/silero_vad.onnx"
@@ -16,10 +16,7 @@ command -v curl >/dev/null 2>&1 || {
   echo "curl is required" >&2
   exit 1
 }
-command -v sha256sum >/dev/null 2>&1 || {
-  echo "sha256sum is required" >&2
-  exit 1
-}
+. "$SCRIPT_DIR/sha256_verify.sh"
 
 curl --fail --location --retry 3 --output "$WHISPER_ARCHIVE" "$WHISPER_URL"
 curl --fail --location --retry 3 --output "$VAD_FILE" "$VAD_URL"
@@ -28,7 +25,7 @@ tar -xjf "$WHISPER_ARCHIVE" -C "$MODEL_TMP_DIR"
 check_hash() {
   expected=$1
   file=$2
-  printf '%s  %s\n' "$expected" "$file" | sha256sum --check --status
+  printf '%s  %s\n' "$expected" "$file" | sha256_verify
 }
 
 check_hash dc7de696432d97a3d64387800b230ac69d18e5e4efea0eec0613209dd8b7b0c9 \

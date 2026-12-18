@@ -5,6 +5,7 @@ PACKAGE=dev.opensourceglasses.even_g2_r1_poc
 DEVICE_SERIAL=${ANDROID_SERIAL:-}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPOSITORY_MODEL_ROOT=$SCRIPT_DIR/../models/stt
+. "$SCRIPT_DIR/sha256_verify.sh"
 
 usage() {
   echo "Usage: $0 [--device ANDROID_SERIAL] {parakeet-110m|parakeet-0.6b|cohere-transcribe-2-nano}" >&2
@@ -111,7 +112,7 @@ else
     curl --fail --location --retry 5 --retry-all-errors \
       --continue-at - --output "$ARCHIVE" "$MODEL_URL"
     if [ -n "${ARCHIVE_SHA256:-}" ]; then
-      printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256sum --check --status
+      printf '%s  %s\n' "$ARCHIVE_SHA256" "$ARCHIVE" | sha256_verify
     fi
     tar -xjf "$ARCHIVE" -C "$MODEL_CACHE"
   fi
@@ -163,7 +164,7 @@ for file in $MODEL_FILES; do
     exit 1
   fi
   printf '%s  %s\n' "$(expected_hash "$file")" "$SOURCE_DIR/$file" |
-    sha256sum --check --status
+    sha256_verify
 done
 
 if [ "$MODEL_ID" = "cohere-transcribe-2-nano" ] &&

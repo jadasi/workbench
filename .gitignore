@@ -145,6 +145,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/build/
 
 # App-bundled development models remain local. The external Parakeet models
 # used by the Android staging tool live under /models/stt and use Git LFS.
@@ -154,3 +155,11 @@ app.*.map.json
 /assets/models/**/*.bin
 /assets/models/whisper/tiny.en-tokens.txt
 *.litertlm
+
+# Personal vision/research documents copied from the formd host. Not for
+# committing until reviewed for personal data per AGENTS.md.
+/research/
+
+# HUD atlas generator (tool/hud_atlas): dependencies and font cache
+/tool/hud_atlas/node_modules/
+/tool/hud_atlas/.cache/

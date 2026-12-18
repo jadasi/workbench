@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -7,16 +9,14 @@ plugins {
 
 android {
     namespace = "dev.opensourceglasses.even_g2_r1_poc"
-    compileSdk = flutter.compileSdkVersion
+    // Flutter 3.50 defaults to 36, but reactive_ble_mobile 5.6.0 publishes
+    // AAR metadata requiring compileSdk >= 37 (Android SDK Platform 17).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -59,6 +59,12 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
