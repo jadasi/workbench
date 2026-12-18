@@ -175,10 +175,11 @@ final class HudCompiler {
       cursor += lines.length;
     }
 
-    for (var blockIndex = 0; blockIndex < document.blocks.length;
+    final blocks = _flattenContainers(document.blocks);
+    for (var blockIndex = 0; blockIndex < blocks.length;
         blockIndex++) {
-      final block = document.blocks[blockIndex];
-      final isLast = blockIndex == document.blocks.length - 1;
+      final block = blocks[blockIndex];
+      final isLast = blockIndex == blocks.length - 1;
 
       switch (block) {
         case HudTextBlock():
@@ -445,7 +446,13 @@ final class HudCompiler {
           elements.add(
             LayoutElement(
               elementId: block.elementId.value,
-              kind: LayoutElementKind.choice,
+              // Design system §5.5: choices with 5..8 options render as a
+              // firmware list (the decision machinery still applies);
+              // <=4 options render inline as a choice. Confirm blocks are
+              // always two options and stay choices.
+              kind: block is HudChoiceBlock && options.length > 4
+                  ? LayoutElementKind.list
+                  : LayoutElementKind.choice,
               rect: CellRect(
                 column: 0,
                 row: cursor,
@@ -499,6 +506,199 @@ final class HudCompiler {
             ),
           );
           cursor += 1;
+
+        case HudHeaderBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final titleLine = block.agent == null
+              ? block.title
+              : '${block.title} · ${block.agent}';
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.header,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(titleLine, columns, metrics),
+            ),
+          );
+          cursor += 1;
+
+        case HudBadgeBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final badgeText = block.count != null
+              ? '[${block.count}]'
+              : block.label ?? '';
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.badge,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: badgeText,
+            ),
+          );
+          cursor += 1;
+
+        case HudFooterBlock():
+          if (block.hints.isEmpty) {
+            // Auto-generation from available actions is pending; an empty
+            // hint bar renders nothing rather than a placeholder.
+            break;
+          }
+          if (!reserve(1)) {
+            break;
+          }
+          final hintText = block.hints
+              .map((hint) => '${hint.gesture} ${hint.label}')
+              .join(' · ');
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.footer,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(hintText, columns, metrics),
+            ),
+          );
+          cursor += 1;
+
+        case HudStatBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final valueText = block.unit == null
+              ? block.value
+              : '${block.value} ${block.unit}';
+          final statParts = <String>[
+            if (block.label != null) '${block.label}:',
+            valueText,
+            if (block.delta != null) block.delta!,
+          ];
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.stat,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(statParts.join(' '), columns, metrics),
+            ),
+          );
+          cursor += 1;
+
+        case HudSparkBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final sparkMin = block.series.reduce((a, b) => a < b ? a : b);
+          final sparkMax = block.series.reduce((a, b) => a > b ? a : b);
+          final sparkLabel =
+              block.label == null ? '' : '${block.label}: ';
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.spark,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(
+                '$sparkLabel${_formatNumber(sparkMin)}-'
+                '${_formatNumber(sparkMax)} (${block.series.length})',
+                columns,
+                metrics,
+              ),
+            ),
+          );
+          cursor += 1;
+
+        case HudLineBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final lineSummaries = block.series.map((series) {
+            final seriesMin = series.points.reduce((a, b) => a < b ? a : b);
+            final seriesMax = series.points.reduce((a, b) => a > b ? a : b);
+            return '${series.name}: ${_formatNumber(seriesMin)}-'
+                '${_formatNumber(seriesMax)} (${series.points.length})';
+          }).join('; ');
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.line,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(lineSummaries, columns, metrics),
+            ),
+          );
+          cursor += 1;
+
+        case HudBarBlock():
+          if (!reserve(1)) {
+            break;
+          }
+          final topBar =
+              block.bars.reduce((a, b) => a.value >= b.value ? a : b);
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.bar,
+              rect: CellRect(
+                column: 0,
+                row: cursor,
+                columnSpan: columns,
+                rowSpan: 1,
+              ),
+              pageIndex: pageIndex,
+              text: _fitLine(
+                '${topBar.label}: ${_formatNumber(topBar.value)} '
+                '(highest of ${block.bars.length})',
+                columns,
+                metrics,
+              ),
+            ),
+          );
+          cursor += 1;
+
+        // Containers never reach this switch: _flattenContainers expands
+        // them first. The cases exist for exhaustiveness; a container that
+        // somehow arrived here degrades to nothing rather than crashing.
+        case HudStackBlock():
+        case HudRowBlock():
+        case HudTilesBlock():
+        case HudCardBlock():
+          break;
       }
 
       // One blank separator row between blocks when space allows.
@@ -610,6 +810,83 @@ _SelectionWindow _selectionWindow({
   final anchor = selectedIndex < 0 ? 0 : selectedIndex;
   final start = (anchor - space ~/ 2).clamp(0, count - space);
   return _SelectionWindow(start: start, space: space, truncated: true);
+}
+
+/// Single-line fit: wrap to [columns], keep the first line, and ellipsize
+/// when the text wrapped. Used for one-row elements (header, footer, stat
+/// fallbacks).
+String _fitLine(String text, int columns, GlyphMetrics metrics) {
+  final lines = wrapTextCells(text, columns, metrics);
+  if (lines.isEmpty) {
+    return '';
+  }
+  if (lines.length == 1) {
+    return lines.first;
+  }
+  return _ellipsizeLast([lines.first], columns, metrics).first;
+}
+
+/// Formats [value] without a trailing `.0` when it is integral.
+String _formatNumber(double value) {
+  if (value == value.roundToDouble()) {
+    return value.toInt().toString();
+  }
+  return value.toStringAsFixed(1);
+}
+
+/// Builds a child element id from [parentId] and [suffix], keeping the
+/// result within the 64-character element-id limit.
+String _childElementId(String parentId, String suffix) {
+  final candidate = '$parentId-$suffix';
+  if (candidate.length <= 64) {
+    return candidate;
+  }
+  return '${parentId.substring(0, 64 - suffix.length - 1)}-$suffix';
+}
+
+/// Expands container blocks into a flat, in-order list of renderable
+/// blocks. Stack and card children keep their order; a card with a title
+/// emits a synthesized title text block (id `${card}-title`) before its
+/// children. Row and tile children are emitted sequentially: packing them
+/// into side-by-side physical bands arrives with the raster-figure and
+/// image-container workstream, so until then they degrade to stack order,
+/// per the compiler's degradation contract.
+List<HudBlock> _flattenContainers(List<HudBlock> blocks) {
+  final result = <HudBlock>[];
+  void flatten(HudBlock block) {
+    switch (block) {
+      case HudStackBlock(:final children):
+        for (final child in children) {
+          flatten(child);
+        }
+      case HudCardBlock(:final children, :final title):
+        if (title != null) {
+          result.add(
+            HudTextBlock(
+              elementId: HudElementId.parse(
+                _childElementId(block.elementId.value, 'title'),
+              ),
+              text: title,
+              style: HudTextStyle.title,
+            ),
+          );
+        }
+        for (final child in children) {
+          flatten(child);
+        }
+      case HudRowBlock(:final children):
+      case HudTilesBlock(:final children):
+        for (final child in children) {
+          flatten(child);
+        }
+      default:
+        result.add(block);
+    }
+  }
+  for (final block in blocks) {
+    flatten(block);
+  }
+  return result;
 }
 
 List<String> _ellipsizeLast(List<String> lines, int maxCells, GlyphMetrics metrics) {

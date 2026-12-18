@@ -12,6 +12,7 @@ import '../websocket/voice_websocket_config.dart';
 import '../websocket/voice_websocket_connections.dart';
 import 'app_version_label.dart';
 import 'audio_system_settings.dart';
+import 'calibration_probes.dart';
 import 'conversation_analysis_settings.dart';
 import 'conversation_enrollment_prompt.dart';
 import 'home_history_panel.dart';
@@ -845,6 +846,17 @@ final class _HomePageState extends State<HomePage> {
                       ? null
                       : () => _run(controller.sendTestDetailThumb),
                   child: const Text('Test detail thumb'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy || !g2.isConnected
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  CalibrationProbesPage(g2: g2),
+                            ),
+                          ),
+                  child: const Text('Calibration probes'),
                 ),
               ],
             ),

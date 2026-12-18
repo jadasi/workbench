@@ -5,6 +5,7 @@ import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:flutter/services.dart';
 
 import '../audio/g2_audio_analysis_worker.dart';
+import '../glass/calibration_probe.dart';
 import '../protocol/g2_protocol.dart';
 import '../protocol/g2_display_text.dart';
 import '../util/hex.dart';
@@ -83,6 +84,14 @@ final class G2Connection {
   String _lastPageContent = '';
   bool _memoDisplayActive = false;
   bool _fullPageTextActive = false;
+  // Set while a B0b calibration probe is rebuilding a page or streaming
+  // image fragments into the shared `img-10` container. The Hub visualizer
+  // pulse writes `updateImage` to the same container on every audio-level
+  // change; interleaving those writes with a probe's fragment stream
+  // corrupts firmware reassembly and blanks the image container. Suspending
+  // pulses for the duration of a probe send removes that race (the next
+  // audio-analysis snapshot reschedules pulses automatically).
+  bool _calibrationDisplayActive = false;
   bool _fullPageTextIndicatorActive = false;
   int _fullPageTextPageIndex = 0;
   int _fullPageTextPageCount = 1;
@@ -131,6 +140,14 @@ final class G2Connection {
   String? lastGesture;
   String? lastGestureSource;
   DateTime? lastGestureAt;
+
+  /// Last decoded EvenHub input event, whether or not the application
+  /// consumed it. `lastGesture` only tracks events the app did not consume,
+  /// so the B0b P9 probe monitor reads these to see firmware-consumed holds.
+  String? lastDecodedGesture;
+  int? lastDecodedGestureType;
+  bool? lastDecodedGestureConsumed;
+  DateTime? lastDecodedGestureAt;
   int gestureControlPackets = 0;
   String? lastGestureControlSummary;
   DateTime? lastGestureControlAt;
@@ -1108,6 +1125,205 @@ final class G2Connection {
     _log('G2 drawing TX', 'img-10 • 64x64 • ${bitmap.length} byte 4-bit BMP');
   }
 
+  /// B0b calibration probe (PHASE_B_PLAN.md B0b): sends a raw calibration
+  /// page built by `G2Protocol.calibrationTextPage` without app-side
+  /// sanitization, for the glyph-allowlist and textColor/zOrder probes.
+  Future<void> sendCalibrationTextPage({
+    required String rawContent,
+    required String label,
+    int? textColor,
+    int? zOrderIndex,
+  }) async {
+    _requireConnected();
+    _fullPageTextActive = false;
+    _calibrationDisplayActive = true;
+    try {
+      final payload = _protocol.calibrationTextPage(
+        rawContent: rawContent,
+        textColor: textColor,
+        zOrderIndex: zOrderIndex,
+      );
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        payload,
+        reserveFlag: true,
+      );
+      _pageCreated = true;
+      final detail = <String>[
+        if (textColor != null) 'textColor=$textColor',
+        if (zOrderIndex != null) 'zOrder=$zOrderIndex',
+      ].join(' ');
+      _log(
+        'calibration',
+        'text page $label sent (${payload.length} bytes)'
+        '${detail.isEmpty ? '' : ' • $detail'}',
+      );
+    } finally {
+      _calibrationDisplayActive = false;
+    }
+  }
+
+  /// B0b calibration probe 4: rebuilds a page whose full-height text
+  /// container overlaps a centered 288x144 intensity-ramp image, with the
+  /// candidate `textZOrderIndex` on the text container. Send twice (0 then
+  /// 1) and observe whether the text renders over or behind the image.
+  Future<void> sendCalibrationOverlayPage({
+    required int textZOrderIndex,
+    required String label,
+  }) async {
+    _requireConnected();
+    _fullPageTextActive = false;
+    _calibrationDisplayActive = true;
+    try {
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        _protocol.rebuildPageWithImage(
+          content: 'Z-ORDER $textZOrderIndex',
+          imageX: (576 - 288) ~/ 2,
+          imageY: (288 - 144) ~/ 2,
+          imageWidth: 288,
+          imageHeight: 144,
+          textWidth: 576,
+          textHeight: 288,
+          textZOrderIndex: textZOrderIndex,
+        ),
+        reserveFlag: true,
+      );
+      _pageCreated = true;
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+      await _sendFragments(_protocol.updateImageFragments(
+        CalibrationProbe.intensityRamp().bitmap,
+      ));
+      _log(
+        'calibration',
+        'overlay page $label sent • textZ=$textZOrderIndex over ramp image',
+      );
+    } finally {
+      _calibrationDisplayActive = false;
+    }
+  }
+
+  /// B0b calibration probe: rebuilds the page around an image container of
+  /// the requested geometry, sends [bitmap] through it as application-level
+  /// fragments, and logs the measured total write duration for the
+  /// transfer-timing notes.
+  ///
+  /// [imageX]/[imageY] default to a centered placement; the P10 placement
+  /// probe overrides them to map the firmware's coordinate space.
+  ///
+  /// The 750 ms settle after the structural rebuild matches the documented
+  /// full-page-rebuild pattern; fragments then go out sequentially with a
+  /// short inter-fragment gap. This path does not gate on per-fragment
+  /// ImgResCmd acknowledgements.
+  /// Returns the measured fragment write time in milliseconds.
+  Future<int> sendCalibrationImage({
+    required Uint8List bitmap,
+    required int imageWidth,
+    required int imageHeight,
+    required String label,
+    int? imageX,
+    int? imageY,
+    String? content,
+    int textWidth = 576,
+    int textHeight = 190,
+    int compressMode = 0,
+    Duration packetDelay = _defaultPacketDelay,
+    Duration fragmentDelay = _defaultFragmentDelay,
+  }) async {
+    _requireConnected();
+    _fullPageTextActive = false;
+    _calibrationDisplayActive = true;
+    try {
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        _protocol.rebuildPageWithImage(
+          content: content ?? 'probe $label',
+          imageX: imageX ?? (576 - imageWidth) ~/ 2,
+          imageY: imageY ?? (288 - imageHeight) ~/ 2,
+          imageWidth: imageWidth,
+          imageHeight: imageHeight,
+          textWidth: textWidth,
+          textHeight: textHeight,
+        ),
+        reserveFlag: true,
+      );
+      _pageCreated = true;
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+      final stopwatch = Stopwatch()..start();
+      await _sendFragments(
+        compressMode == 0
+            // Probes measure exactly what they ask for: mode 0 stays raw.
+            ? _protocol.updateImageFragments(bitmap, compress: false)
+            : _protocol.calibrationEncodedImageFragments(
+                bitmap,
+                compressMode: compressMode,
+              ),
+        packetDelay: packetDelay,
+        fragmentDelay: fragmentDelay,
+      );
+      stopwatch.stop();
+      _log(
+        'calibration timing',
+        '$label • ${imageWidth}x$imageHeight • ${bitmap.length} bytes • '
+        'mode $compressMode • packet ${packetDelay.inMilliseconds} ms • '
+        'fragment ${fragmentDelay.inMilliseconds} ms • '
+        '${stopwatch.elapsedMilliseconds} ms write',
+      );
+      return stopwatch.elapsedMilliseconds;
+    } finally {
+      _calibrationDisplayActive = false;
+    }
+  }
+
+  static const Duration _defaultFragmentDelay = Duration(milliseconds: 40);
+
+  Future<void> _sendFragments(
+    List<Uint8List> fragments, {
+    Duration packetDelay = _defaultPacketDelay,
+    Duration fragmentDelay = _defaultFragmentDelay,
+  }) async {
+    for (var index = 0; index < fragments.length; index++) {
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        fragments[index],
+        reserveFlag: true,
+        packetDelay: packetDelay,
+      );
+      if (index < fragments.length - 1 && fragmentDelay > Duration.zero) {
+        await Future<void>.delayed(fragmentDelay);
+      }
+    }
+  }
+
+  /// Proposed probe P17: rebuilds the current calibration page with the SAME
+  /// container geometry and new text, sending no image, so the wearer can
+  /// see whether an image survives a same-shape rebuild.
+  Future<void> sendCalibrationSameShapeRebuild({
+    required int imageWidth,
+    required int imageHeight,
+    required String content,
+    required String label,
+  }) async {
+    _requireConnected();
+    _calibrationDisplayActive = true;
+    try {
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        _protocol.rebuildPageWithImage(
+          content: content,
+          imageX: (576 - imageWidth) ~/ 2,
+          imageY: (288 - imageHeight) ~/ 2,
+          imageWidth: imageWidth,
+          imageHeight: imageHeight,
+        ),
+        reserveFlag: true,
+      );
+      _log('calibration', 'same-shape rebuild $label sent (no image)');
+    } finally {
+      _calibrationDisplayActive = false;
+    }
+  }
+
   /// Exercises the exact detail-thumb page and image sequence without opening
   /// private history or requiring a wearable gesture.
   Future<void> sendTestDetailThumb() async {
@@ -1438,6 +1654,7 @@ final class G2Connection {
     AsyncWritePriority priority = AsyncWritePriority.normal,
     bool Function()? shouldContinue,
     void Function()? onCanceled,
+    Duration packetDelay = _defaultPacketDelay,
   }) {
     return _writePackets(
       _protocol.frame(service, payload, reserveFlag: reserveFlag),
@@ -1446,8 +1663,13 @@ final class G2Connection {
       priority: priority,
       shouldContinue: shouldContinue,
       onCanceled: onCanceled,
+      packetDelay: packetDelay,
     );
   }
+
+  /// Pause after each BLE packet. Only the P15 throughput probe passes a
+  /// different value; every production write uses this default.
+  static const Duration _defaultPacketDelay = Duration(milliseconds: 8);
 
   Future<void> _writePackets(
     List<Uint8List> packets, {
@@ -1456,6 +1678,7 @@ final class G2Connection {
     AsyncWritePriority priority = AsyncWritePriority.normal,
     bool Function()? shouldContinue,
     void Function()? onCanceled,
+    Duration packetDelay = _defaultPacketDelay,
   }) async {
     final writes = <Future<void>>[];
     if (left) {
@@ -1466,6 +1689,7 @@ final class G2Connection {
           priority: priority,
           shouldContinue: shouldContinue,
           onCanceled: onCanceled,
+          packetDelay: packetDelay,
         ),
       );
     }
@@ -1477,6 +1701,7 @@ final class G2Connection {
           priority: priority,
           shouldContinue: shouldContinue,
           onCanceled: onCanceled,
+          packetDelay: packetDelay,
         ),
       );
     }
@@ -1489,6 +1714,7 @@ final class G2Connection {
     required AsyncWritePriority priority,
     bool Function()? shouldContinue,
     void Function()? onCanceled,
+    Duration packetDelay = _defaultPacketDelay,
   }) {
     final characteristic = lens.write;
     if (characteristic == null) {
@@ -1503,7 +1729,7 @@ final class G2Connection {
           ),
       ],
       priority: priority,
-      interOperationDelay: const Duration(milliseconds: 8),
+      interOperationDelay: packetDelay,
       shouldContinue: shouldContinue,
       onCanceled: onCanceled,
     );
@@ -1669,6 +1895,9 @@ final class G2Connection {
         );
       }
       if (event != null) {
+        lastDecodedGesture = event.name;
+        lastDecodedGestureType = event.type;
+        lastDecodedGestureAt = receivedAt;
         if (event.isFromR1 && !event.isLifecycle && !event.typeWasOmitted) {
           // A typed R1 event consumes the preceding source=2 activity marker.
           // Leaving it pending could make a later, unrelated page exit look
@@ -1701,6 +1930,7 @@ final class G2Connection {
               );
             }
           }
+          lastDecodedGestureConsumed = consumed;
           if (!event.isLifecycle && !consumed) {
             _setVisibleGesture(
               event.name,
@@ -2498,6 +2728,7 @@ final class G2Connection {
         !_pageCreated ||
         _memoDisplayActive ||
         _fullPageTextActive ||
+        _calibrationDisplayActive ||
         terminalModeEnabled ||
         _pulseTimer != null) {
       return;
@@ -2537,6 +2768,7 @@ final class G2Connection {
         !_pageCreated ||
         _memoDisplayActive ||
         _fullPageTextActive ||
+        _calibrationDisplayActive ||
         terminalModeEnabled ||
         (!audioEnabled && !force)) {
       return;
@@ -2553,6 +2785,7 @@ final class G2Connection {
           _pageCreated &&
           !_memoDisplayActive &&
           !_fullPageTextActive &&
+          !_calibrationDisplayActive &&
           !terminalModeEnabled;
       final streaming = audioEnabled && lastAudioAt != null;
       final signature = streaming
@@ -2783,6 +3016,10 @@ final class G2Connection {
     _visibleGesturePageLabel = null;
     lastGesture = null;
     lastGestureSource = null;
+    lastDecodedGesture = null;
+    lastDecodedGestureType = null;
+    lastDecodedGestureConsumed = null;
+    lastDecodedGestureAt = null;
     _cancelInferredHoldAudio();
     _stopHeartbeats();
     if (audioEnabled && _right.write != null) {

@@ -1,0 +1,14 @@
+{
+  "name": "workbench-hud-atlas",
+  "private": true,
+  "description": "Generates lib/src/glass/preview/hud_atlas.dart (Inter glyphs, Phosphor duotone icons, gesture glyphs) for the G2 HUD renderer.",
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "dependencies": {
+    "@phosphor-icons/core": "2.1.1",
+    "@resvg/resvg-js": "2.6.2",
+    "opentype.js": "1.3.4"
+  }
+}

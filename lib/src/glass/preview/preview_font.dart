@@ -10,7 +10,8 @@ library;
 /// Flat row-major table of the basic latin 8x8 font (U+0000..U+007F).
 ///
 /// Glyph `g` occupies bytes `[g * 8, g * 8 + 8)`; each byte is one
-/// scanline, top to bottom, with bit 7 the leftmost pixel.
+/// scanline, top to bottom, with bit 0 the leftmost pixel (the upstream
+/// font8x8 LSB-first convention).
 const List<int> kFont8x8Basic = <int>[
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // U+0000 (nul)
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // U+0001

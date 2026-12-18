@@ -1,0 +1,195 @@
+/// Design-system tokens for the G2 HUD: the ONLY file that may hold literal
+/// intensity, pixel, and budget numbers (see docs/glass-driver/
+/// G2_HUD_DESIGN_SYSTEM.md §2).
+///
+/// Values here are CALIBRATED: the B0b probes measured results are recorded
+/// in docs/glass-driver/CALIBRATION.md and [HudTokens.isProvisional] is
+/// false. The owner's golden review is the final approval gate and is tracked
+/// there. No other renderer file may embed a literal intensity or pixel
+/// value; it references a token instead.
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+/// Intensity, grid, stroke, budget, and raster-typography tokens.
+///
+/// Intensity levels are 0..15 (G2 image/border levels; black = 0 = off =
+/// transparent). The `textColor` brightness mapping (field 13) is dormant:
+/// B0b probe 3 proved field 13 breaks the page on this firmware path, so
+/// text hierarchy is position + borders only.
+abstract final class HudTokens {
+  const HudTokens._();
+
+  /// False once the B0b calibration probes have recorded measured results
+  /// and the final token values are set (see G2_HUD_DESIGN_SYSTEM.md §10).
+  /// The owner's golden review is the remaining approval gate, tracked in
+  /// docs/glass-driver/CALIBRATION.md.
+  static const bool isProvisional = false;
+
+  // --- Canvas -----------------------------------------------------------------
+
+  /// Renderable page area per eye, in pixels.
+  static const int canvasWidth = 576;
+  static const int canvasHeight = 288;
+
+  // --- Intensity (calibrated: B0b probe 1) ------------------------------------
+
+  /// At most one element per screen may use this level.
+  static const int intensityFocus = 15;
+
+  /// Main content, values, titles.
+  static const int intensityPrimary = 11;
+
+  /// Labels, units, timestamps, captions.
+  static const int intensitySecondary = 7;
+
+  /// Separators, card borders, axis lines.
+  static const int intensityRule = 4;
+
+  /// Chart gridlines only; never text.
+  static const int intensityGhost = 2;
+
+  /// Absence (black = transparent).
+  static const int intensityOff = 0;
+
+  /// Maximum intensity level on G2 images and borders.
+  static const int intensityMax = 15;
+
+  /// Elements that must survive direct sunlight or a bright room never drop
+  /// below this level (B0b probe 1: sun + max brightness distinguishes only
+  /// L15/L11/L8/L6; the high-visibility floor is the lowest survivor).
+  static const int intensityHighVisibilityFloor = 6;
+
+  // --- Text brightness mapping (DORMANT: B0b probe 3) --------------------------
+
+  /// B0b probe 3 proved field 13 (`textColor`) breaks the page on this
+  /// firmware path, so these levels are never sent; they are kept only as
+  /// the recorded mapping. Text hierarchy is position + borders only.
+
+  /// `textColor` level for `focus`/`primary` text. Dormant — never send.
+  static const int textLevelFocus = 4;
+
+  /// `textColor` level for `secondary` text. Dormant — never send.
+  /// Never allowed: ghost for text.
+  static const int textLevelSecondary = 2;
+
+  /// Mapped text levels must stay at least this far apart. Dormant.
+  static const int textLevelMinSeparation = 2;
+
+  // --- Grid (calibrated: B0b probe 6) ------------------------------------------
+
+  /// Base layout unit, in pixels.
+  static const int baseUnit = 8;
+
+  /// Outer safe margin range, in pixels. B0b probe 6 verified the interior
+  /// 8 px and 16 px borders render and stay distinguishable; token
+  /// finalization keeps the conservative 16 px margin. A display-edge
+  /// safe-area read (corner-placed payload) is an optional, non-blocking
+  /// follow-up.
+  static const int safeMarginMin = 8;
+  static const int safeMarginMax = 16;
+
+  /// Header: one row, title left, status glyphs right.
+  static const int headerRowHeight = 32;
+
+  /// Footer: one hint row (`tap select · hold focus · 2×tap back · ...`).
+  static const int footerRowHeight = 32;
+
+  /// Body height without a footer (7 rows of 32 px).
+  static const int bodyHeight = 224;
+
+  /// Body height with a footer present.
+  static const int bodyHeightWithFooter = 192;
+
+  /// Body split: half width (matches max image width).
+  static const int bodySplitHalf = 288;
+
+  /// Body split: third width.
+  static const int bodySplitThird = 192;
+
+  /// 2×2 dashboard tile size without a footer.
+  static const int tileWidth = 288;
+  static const int tileHeight = 112;
+
+  /// 2×2 dashboard tile size with a footer present.
+  static const int tileHeightWithFooter = 96;
+
+  // --- Strokes and fills (calibrated: B0b probe 2) ------------------------------
+
+  /// Data lines are at least this thick, in pixels.
+  static const int dataLineMinPx = 2;
+
+  /// 1 px strokes are only allowed at this intensity or brighter.
+  static const int hairlineMinIntensity = intensityRule;
+
+  /// Rule and secondary strokes never exceed this intensity (B0b probe 2:
+  /// at L11 only a 3 px stroke was legible; the owner capped usable
+  /// darkness at L7 so 1 px hairlines stay safe).
+  static const int strokeIntensityCap = 7;
+
+  // --- Lit-pixel budget (design target; B0c lint enforcement) -------------------
+
+  /// Warn when lit area at `primary` or brighter exceeds this fraction.
+  static const double litBudgetTarget = 0.15;
+
+  /// Error above this fraction of screen area at `primary` or brighter.
+  static const double litBudgetHardCap = 0.20;
+
+  // --- Raster typography, figures only (calibrated: B0b probe 8) ---------------
+
+  /// B0b probe 8 verified the bundled 8x8 font is legible at 1x (8 px) on
+  /// the glass; these design ranges sit above that verified floor.
+
+  /// `label` size range, in pixels.
+  static const int rasterLabelMinPx = 12;
+  static const int rasterLabelMaxPx = 14;
+
+  /// `value` size range, in pixels.
+  static const int rasterValueMinPx = 20;
+  static const int rasterValueMaxPx = 24;
+
+  /// `hero` size range, in pixels; numerals and a few symbols only.
+  static const int rasterHeroMinPx = 48;
+  static const int rasterHeroMaxPx = 64;
+
+  // --- Icons --------------------------------------------------------------------
+
+  /// Icon sizes drawn at native pixel scale (no scaling), in pixels.
+  static const List<int> iconSizesPx = [16, 24, 32];
+
+  // --- Golden standard, direction B (owner-approved 2026-12-18) ---------------
+  //
+  // Measured by the design probes (CALIBRATION.md "Design probes P12–P20")
+  // and approved with the direction B gallery
+  // (docs/glass-driver/GOLDEN_STANDARD_PROPOSAL.md §10–11). Type sizes live
+  // with the generated atlas (tool/hud_atlas/generate.mjs).
+
+  /// Firmware text renders like raster L8 (P12). Not a ladder step: words
+  /// sit between `primary` and `secondary`, so raster values lead.
+  static const int firmwareTextLevel = 8;
+
+  /// Firmware text line pitch, in pixels (history layout: 9 rows per full
+  /// page, ~31 px each).
+  static const int firmwareTextLinePx = 32;
+
+  /// Two-ink icon tones (P21 column D): meaning ink at the top of the ladder
+  /// over a near-dark body. Icon ink is a mark, not a focus element, so it
+  /// does not count toward one-focus-per-screen.
+  static const int iconInkLevel = intensityFocus;
+  static const int iconBodyLevel = intensityGhost;
+
+  /// Texture dots are at least this size (P20: 1 px dots visible but not
+  /// legible; 2 px dots read).
+  static const int textureDotMinPx = 2;
+
+  /// Measured direct-BLE image throughput (P5, P22): ~7.2 KB/s for the
+  /// bytes actually sent, raw or LZ4, at the default pacing.
+  static const int imageBytesPerSecond = 7200;
+
+  /// Header + 16-entry palette of the 4-bit BMP an image container carries.
+  static const int imageBmpHeaderBytes = 118;
+
+  /// Settle after a page rebuild before image fragments. A rebuild clears
+  /// every image (P17), so all images are re-sent after it.
+  static const int rebuildSettleMs = 750;
+}

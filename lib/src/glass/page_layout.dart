@@ -82,6 +82,13 @@ enum LayoutElementKind {
   icon,
   image,
   divider,
+  header,
+  badge,
+  footer,
+  stat,
+  spark,
+  line,
+  bar,
 }
 
 /// One row inside a composite element (key/value pair, list item, choice

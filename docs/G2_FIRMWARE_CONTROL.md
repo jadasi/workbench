@@ -84,9 +84,9 @@ These results describe the decoder only.
 | --- | --- | --- |
 | 0 | Tap | `single_tap` |
 | 5 | Foreground exit | `foreground_exit` |
-| 9 | Hold starts | `unknown_9` |
-| 10 | Hold released | `unknown_10` |
-| 11 | Tap then hold on compatible patched firmware | `unknown_11` |
+| 9 | Hold starts | `hold_start` |
+| 10 | Hold released | `hold_release` |
+| 11 | Tap then hold on compatible patched firmware | `tap_then_hold` |
 
 1. Record the firmware versions of both temples and the ring, without serial
    numbers. With Work Bench as the only phone client, compare plain hold and

@@ -11,6 +11,10 @@ Future<void> main() async {
       .where((value) => value.isNotEmpty)
       .toList(growable: false);
   final token = environment['MOCK_TOKEN'] ?? 'synthetic-token';
+  final proactiveMessage = environment['MOCK_PROACTIVE_MESSAGE'];
+  final proactiveDelayMs = int.parse(
+    environment['MOCK_PROACTIVE_DELAY_MS'] ?? '3000',
+  );
   final acknowledgementDelay = Duration(
     milliseconds: int.parse(environment['MOCK_ACK_DELAY_MS'] ?? '0'),
   );
@@ -24,7 +28,13 @@ Future<void> main() async {
     }
     try {
       final socket = await WebSocketTransformer.upgrade(request);
-      _serveSocket(socket, agents, acknowledgementDelay);
+      _serveSocket(
+        socket,
+        agents,
+        acknowledgementDelay,
+        proactiveMessage: proactiveMessage,
+        proactiveDelay: Duration(milliseconds: proactiveDelayMs),
+      );
     } on Object {
       request.response.statusCode = HttpStatus.badRequest;
       await request.response.close();
@@ -41,8 +51,10 @@ bool _isAuthorized(HttpRequest request, String token) {
 void _serveSocket(
   WebSocket socket,
   List<String> agents,
-  Duration acknowledgementDelay,
-) {
+  Duration acknowledgementDelay, {
+  String? proactiveMessage,
+  Duration proactiveDelay = Duration.zero,
+}) {
   var eventId = 0;
   socket.add(
     jsonEncode(<String, Object>{
@@ -53,6 +65,25 @@ void _serveSocket(
       'session_controls': <String>[],
     }),
   );
+  if (proactiveMessage != null &&
+      proactiveMessage.isNotEmpty &&
+      agents.isNotEmpty) {
+    Future<void>.delayed(proactiveDelay, () {
+      if (socket.readyState != WebSocket.open) {
+        return;
+      }
+      eventId++;
+      stdout.writeln('proactive_message_sent event_id=$eventId');
+      socket.add(
+        jsonEncode(<String, Object>{
+          'type': 'message.progress',
+          'event_id': eventId,
+          'agent': agents.first,
+          'payload': <String, Object>{'message': proactiveMessage},
+        }),
+      );
+    });
+  }
   socket.listen((value) async {
     Object? decoded;
     try {

@@ -412,15 +412,13 @@ final class DisplayArbiter {
     LayoutElement interactive,
     int delta,
   ) {
-    final block = document.blocks.where(
-      (block) => block.elementId.value == interactive.elementId,
-    );
-    if (block.isEmpty) {
+    final block = _findBlock(document.blocks, interactive.elementId);
+    if (block == null) {
       return null;
     }
     final List<String> itemIds;
     final String currentItemId;
-    switch (block.first) {
+    switch (block) {
       case HudListBlock(:final items):
         itemIds = items.map((item) => item.itemId.value).toList();
         currentItemId = interactive.focusItemId ?? '';
@@ -468,11 +466,9 @@ final class DisplayArbiter {
     var confirmed = false;
     final document = _currentDocument;
     if (document != null) {
-      for (final block in document.blocks) {
-        if (block is HudConfirmBlock &&
-            block.elementId.value == interactive.elementId) {
-          confirmed = choiceId == '${block.elementId.value}-confirm';
-        }
+      final block = _findBlock(document.blocks, interactive.elementId);
+      if (block is HudConfirmBlock) {
+        confirmed = choiceId == '${block.elementId.value}-confirm';
       }
     }
     if (_decisions.isClosed) {
@@ -493,6 +489,33 @@ final class DisplayArbiter {
     _currentDocument = null;
     _currentLayout = null;
     _advanceAfterExpiry(_now());
+  }
+
+  /// Finds the block with the given element id anywhere in the tree,
+  /// including blocks nested inside containers.
+  static HudBlock? _findBlock(
+    List<HudBlock> blocks,
+    String elementId,
+  ) {
+    for (final block in blocks) {
+      if (block.elementId.value == elementId) {
+        return block;
+      }
+      final children = switch (block) {
+        HudStackBlock() => block.children,
+        HudRowBlock() => block.children,
+        HudTilesBlock() => block.children,
+        HudCardBlock() => block.children,
+        _ => null,
+      };
+      if (children != null) {
+        final found = _findBlock(children, elementId);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    return null;
   }
 
   LayoutElement? _findInteractive(PageLayout layout) {

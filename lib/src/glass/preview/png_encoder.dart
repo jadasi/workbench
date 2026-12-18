@@ -16,6 +16,7 @@ Uint8List encodeGrayscalePng({
   required int width,
   required int height,
   required Uint8List pixels,
+  Uint8List Function(Uint8List raw)? zlib,
 }) {
   if (width <= 0 || height <= 0) {
     throw ArgumentError('PNG dimensions must be positive.');
@@ -34,7 +35,9 @@ Uint8List encodeGrayscalePng({
     raw.setRange(rawOffset + 1, rawOffset + 1 + width, pixels, row * width);
   }
 
-  final idat = _zlibStored(raw);
+  // Callers with a real deflater (tests and tools on the Dart VM) pass
+  // [zlib]; the default stays dependency-free with stored blocks.
+  final idat = zlib == null ? _zlibStored(raw) : zlib(raw);
 
   final builder = BytesBuilder(copy: false);
   builder.add(_pngSignature);

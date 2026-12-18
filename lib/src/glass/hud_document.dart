@@ -42,6 +42,22 @@ enum HudTextStyle {
   mono,
 }
 
+/// Brightness emphasis of text (G2_HUD_DESIGN_SYSTEM.md §4): a separate axis
+/// from [HudTextStyle], which stays the role and gives the default emphasis
+/// (title→[primary], body→[primary], caption→[secondary]). At most one
+/// element per screen may use [focus]; uniqueness is a lint rule
+/// (`MULTIPLE_FOCUS`), not a validation rule.
+enum HudEmphasis {
+  /// Main content brightness.
+  primary,
+
+  /// Labels, units, captions brightness.
+  secondary,
+
+  /// The one bright thing on the screen; use at most once per document.
+  focus,
+}
+
 /// Thrown when a [HudDocument] fails semantic validation. The document is
 /// rejected before compilation, so no driver ever sees invalid content.
 final class HudValidationException implements Exception {
@@ -98,10 +114,15 @@ final class HudTextBlock extends HudBlock {
     required super.elementId,
     required this.text,
     this.style = HudTextStyle.body,
+    this.emphasis,
   });
 
   final String text;
   final HudTextStyle style;
+
+  /// Brightness emphasis; null means the role default applies (see
+  /// [HudEmphasis]).
+  final HudEmphasis? emphasis;
 }
 
 /// One label/value pair inside a [HudKeyValueBlock].
@@ -225,6 +246,191 @@ final class HudDividerBlock extends HudBlock {
   const HudDividerBlock({required super.elementId});
 }
 
+/// Header row: title left, status glyphs right (design system §5.1). Always
+/// the first row of a document that has one.
+final class HudHeaderBlock extends HudBlock {
+  const HudHeaderBlock({
+    required super.elementId,
+    required this.title,
+    this.statusIconIds = const [],
+    this.agent,
+  });
+
+  final String title;
+
+  /// Icon names for the right-aligned status glyphs.
+  final List<String> statusIconIds;
+
+  /// Owning agent name, shown next to the title.
+  final String? agent;
+}
+
+/// Inline count/label badge; the compiler places it in the header when
+/// present (design system §5.1). Exactly one of [count]/[label] is required;
+/// [count] wins when both are set.
+final class HudBadgeBlock extends HudBlock {
+  const HudBadgeBlock({required super.elementId, this.count, this.label});
+
+  final int? count;
+  final String? label;
+}
+
+/// One gesture hint inside a [HudFooterBlock].
+final class HudFooterHint {
+  const HudFooterHint({required this.gesture, required this.label});
+
+  final String gesture;
+  final String label;
+}
+
+/// Hint bar: what each available gesture does (design system §5.1). Empty
+/// hints means auto-generate from available actions (compiler-side).
+final class HudFooterBlock extends HudBlock {
+  const HudFooterBlock({required super.elementId, this.hints = const []});
+
+  final List<HudFooterHint> hints;
+}
+
+/// Large numeric statistic (design system §5.2, Tier 2). Renders as a raster
+/// figure; the text fallback is `label: value unit delta`.
+final class HudStatBlock extends HudBlock {
+  const HudStatBlock({
+    required super.elementId,
+    required this.value,
+    this.unit,
+    this.label,
+    this.delta,
+    this.trend = const [],
+  });
+
+  /// Display value, pre-formatted by the agent.
+  final String value;
+  final String? unit;
+  final String? label;
+
+  /// Change indicator (for example `+2`); rendered with a trend arrow when
+  /// it starts with a sign or arrow.
+  final String? delta;
+
+  /// Optional sparkline data for the trend.
+  final List<double> trend;
+}
+
+/// Compact trend sparkline (design system §5.2).
+final class HudSparkBlock extends HudBlock {
+  const HudSparkBlock({
+    required super.elementId,
+    required this.series,
+    this.label,
+    this.range,
+  });
+
+  final List<double> series;
+  final String? label;
+
+  /// Optional `[min, max]` display range.
+  final List<double>? range;
+}
+
+/// One series inside a [HudLineBlock].
+final class HudLineSeries {
+  const HudLineSeries({required this.name, required this.points});
+
+  final String name;
+  final List<double> points;
+}
+
+/// Multi-series line chart (design system §5.2). Series are separated by
+/// intensity and dash pattern, never colour.
+final class HudLineBlock extends HudBlock {
+  const HudLineBlock({
+    required super.elementId,
+    required this.series,
+    this.xLabel,
+    this.yLabel,
+  });
+
+  final List<HudLineSeries> series;
+  final String? xLabel;
+  final String? yLabel;
+}
+
+/// Orientation of a [HudBarBlock].
+enum HudBarOrientation {
+  vertical,
+  horizontal,
+}
+
+/// One bar inside a [HudBarBlock].
+final class HudBarEntry {
+  const HudBarEntry({required this.label, required this.value});
+
+  final String label;
+  final double value;
+}
+
+/// Bar chart (design system §5.2). Outlined bars are preferred over filled
+/// when there are more than six.
+final class HudBarBlock extends HudBlock {
+  const HudBarBlock({
+    required super.elementId,
+    required this.bars,
+    this.orientation = HudBarOrientation.vertical,
+  });
+
+  final List<HudBarEntry> bars;
+  final HudBarOrientation orientation;
+}
+
+/// Column split for a [HudRowBlock] (design system §5.4).
+enum HudRowSplit {
+  half,
+  third,
+  twoThirds,
+}
+
+/// Vertical stack container: children render top-to-bottom in place
+/// (design system §5.4). Composition only; no absolute positioning.
+final class HudStackBlock extends HudBlock {
+  const HudStackBlock({required super.elementId, required this.children});
+
+  final List<HudBlock> children;
+}
+
+/// Horizontal row container with a fixed column split. Exactly two children;
+/// the split decides their column widths.
+final class HudRowBlock extends HudBlock {
+  const HudRowBlock({
+    required super.elementId,
+    required this.split,
+    required this.children,
+  });
+
+  final HudRowSplit split;
+  final List<HudBlock> children;
+}
+
+/// 2×2 tile grid container: one to four children, each tile maps to at most
+/// one image container on devices that support it (design system §5.4).
+final class HudTilesBlock extends HudBlock {
+  const HudTilesBlock({required super.elementId, required this.children});
+
+  final List<HudBlock> children;
+}
+
+/// Bordered region container: border `rule` token, radius token, optional
+/// title (design system §5.4). Never a filled panel.
+final class HudCardBlock extends HudBlock {
+  const HudCardBlock({
+    required super.elementId,
+    required this.children,
+    this.title,
+  });
+
+  final List<HudBlock> children;
+  final String? title;
+}
+
 /// A complete semantic UI request: a prioritized, optionally expiring bundle
 /// of [HudBlock]s.
 final class HudDocument {
@@ -235,6 +441,8 @@ final class HudDocument {
     this.ttl,
     this.nonce,
     this.title,
+    this.revision,
+    this.dataModel,
   }) {
     validate();
   }
@@ -257,19 +465,44 @@ final class HudDocument {
   /// Optional short title shown in the page indicator/footer when present.
   final String? title;
 
+  /// Per-`documentId` revision that only increases, carried on `ui.render`
+  /// and `ui.update` (G2_HUD_DESIGN_SYSTEM.md §3). Null when unset. The wire
+  /// layer drops stale or duplicate revisions; the document model only
+  /// carries the value.
+  final int? revision;
+
+  /// Initial surface data model (A2UI-style structure/data split, design
+  /// system §3). `ui.update` patches it; blocks bound into it resolve their
+  /// values at wire-mapping time. Null when the document is self-contained.
+  final Map<String, Object?>? dataModel;
+
   /// Maximum total UTF-8 text bytes across all blocks. Mirrors the G2
   /// full-page text limit (`g2MaximumTextPageUtf8Bytes`) so a document that
   /// validates here also fits the strictest current driver.
   static const int maximumTextBytes = 2000;
 
-  /// Maximum blocks per document.
+  /// Maximum blocks per document, counting blocks nested inside containers.
   static const int maximumBlocks = 24;
+
+  /// Maximum children per [HudTilesBlock] (2×2 grid).
+  static const int maximumTilesPerGrid = 4;
 
   /// Maximum options per choice/confirm UI.
   static const int maximumOptions = 8;
 
   /// Maximum list items per list block.
   static const int maximumListItems = 32;
+
+  /// Maximum series per [HudLineBlock] (design system §5.2).
+  static const int maximumLineSeries = 3;
+
+  /// Maximum bars per [HudBarBlock] (design system §5.2).
+  static const int maximumBarEntries = 12;
+
+  /// Maximum container nesting depth (design system §5.4). A top-level
+  /// container is depth 0; containers may sit at depths
+  /// 0..maximumContainerDepth-1, so this is the number of container levels.
+  static const int maximumContainerDepth = 3;
 
   static final RegExp _controlCharacters = RegExp(r'[\u0000-\u0008\u000b\u000c'
       r'\u000e-\u001f\u007f]');
@@ -283,9 +516,10 @@ final class HudDocument {
     if (blocks.isEmpty) {
       throw const HudValidationException('blocks must not be empty.');
     }
-    if (blocks.length > maximumBlocks) {
+    final totalBlocks = _countBlocks(blocks);
+    if (totalBlocks > maximumBlocks) {
       throw HudValidationException(
-        'Document has ${blocks.length} blocks; maximum is $maximumBlocks.',
+        'Document has $totalBlocks blocks; maximum is $maximumBlocks.',
       );
     }
     if (ttl != null && ttl! < const Duration(seconds: 1)) {
@@ -295,12 +529,7 @@ final class HudDocument {
     final seenIds = <String>{};
     var totalTextBytes = 0;
     for (final block in blocks) {
-      if (!seenIds.add(block.elementId.value)) {
-        throw HudValidationException(
-          'Duplicate element id "${block.elementId.value}".',
-        );
-      }
-      totalTextBytes += _validateBlock(block, seenIds);
+      totalTextBytes += _validateTree(block, seenIds, 0);
     }
     if (totalTextBytes > maximumTextBytes) {
       throw HudValidationException(
@@ -310,9 +539,95 @@ final class HudDocument {
     }
   }
 
-  int _validateBlock(HudBlock block, Set<String> seenIds) {
+  /// Counts every block in the tree, including blocks nested inside
+  /// containers. Containers themselves count once, at their own position.
+  static int _countBlocks(Iterable<HudBlock> blocks) {
+    var count = 0;
+    void walk(HudBlock block) {
+      count += 1;
+      final children = switch (block) {
+        HudStackBlock() => block.children,
+        HudRowBlock() => block.children,
+        HudTilesBlock() => block.children,
+        HudCardBlock() => block.children,
+        _ => null,
+      };
+      if (children != null) {
+        for (final child in children) {
+          walk(child);
+        }
+      }
+    }
+    for (final block in blocks) {
+      walk(block);
+    }
+    return count;
+  }
+
+  /// Rejects a container nested deeper than [HudDocument.maximumContainerDepth].
+  /// A top-level container is depth 0; its children depth 1, and so on, so
+  /// containers may sit at depths 0..maximumContainerDepth-1.
+  static void _rejectTooDeep(int depth, HudElementId blockId) {
+    if (depth >= HudDocument.maximumContainerDepth) {
+      throw HudValidationException(
+        'Container "${blockId.value}" nests deeper than the maximum depth '
+        '${HudDocument.maximumContainerDepth}.',
+      );
+    }
+  }
+
+  /// Validates [block] and everything nested inside it; [depth] is the
+  /// block's own nesting depth (top-level is 0). Returns the UTF-8 text
+  /// bytes of the block and its descendants.
+  int _validateTree(HudBlock block, Set<String> seenIds, int depth) {
+    if (!seenIds.add(block.elementId.value)) {
+      throw HudValidationException(
+        'Duplicate element id "${block.elementId.value}".',
+      );
+    }
     var bytes = 0;
     switch (block) {
+      case HudStackBlock(:final children):
+        _rejectTooDeep(depth, block.elementId);
+        if (children.isEmpty) {
+          throw const HudValidationException('Stack has no children.');
+        }
+        for (final child in children) {
+          bytes += _validateTree(child, seenIds, depth + 1);
+        }
+      case HudRowBlock(:final children):
+        _rejectTooDeep(depth, block.elementId);
+        if (children.length != 2) {
+          throw HudValidationException(
+            'Row needs exactly 2 children; got ${children.length}.',
+          );
+        }
+        for (final child in children) {
+          bytes += _validateTree(child, seenIds, depth + 1);
+        }
+      case HudTilesBlock(:final children):
+        _rejectTooDeep(depth, block.elementId);
+        if (children.isEmpty || children.length > maximumTilesPerGrid) {
+          throw HudValidationException(
+            'Tiles needs 1..$maximumTilesPerGrid children; got '
+            '${children.length}.',
+          );
+        }
+        for (final child in children) {
+          bytes += _validateTree(child, seenIds, depth + 1);
+        }
+      case HudCardBlock(:final children, :final title):
+        _rejectTooDeep(depth, block.elementId);
+        if (children.isEmpty) {
+          throw const HudValidationException('Card has no children.');
+        }
+        if (title != null) {
+          _rejectControlCharacters(title, block.elementId);
+          bytes += title.length;
+        }
+        for (final child in children) {
+          bytes += _validateTree(child, seenIds, depth + 1);
+        }
       case HudTextBlock(:final text):
         _rejectControlCharacters(text, block.elementId);
         bytes += text.length;
@@ -391,6 +706,100 @@ final class HudDocument {
         }
       case HudDividerBlock():
         break;
+      case HudHeaderBlock(:final title, :final statusIconIds, :final agent):
+        _rejectControlCharacters(title, block.elementId);
+        if (title.trim().isEmpty) {
+          throw const HudValidationException('Header title must not be empty.');
+        }
+        for (final iconId in statusIconIds) {
+          if (iconId.trim().isEmpty) {
+            throw const HudValidationException(
+              'Header status icon has no id.',
+            );
+          }
+        }
+        if (agent != null) {
+          _rejectControlCharacters(agent, block.elementId);
+        }
+        bytes += title.length + (agent?.length ?? 0);
+      case HudBadgeBlock(:final count, :final label):
+        if (count == null && label == null) {
+          throw const HudValidationException('Badge needs count or label.');
+        }
+        if (count != null && count < 0) {
+          throw const HudValidationException('Badge count must be >= 0.');
+        }
+        if (label != null) {
+          _rejectControlCharacters(label, block.elementId);
+          bytes += label.length;
+        }
+      case HudFooterBlock(:final hints):
+        for (final hint in hints) {
+          _rejectControlCharacters(hint.gesture, block.elementId);
+          _rejectControlCharacters(hint.label, block.elementId);
+          bytes += hint.gesture.length + hint.label.length;
+        }
+      case HudStatBlock(:final value, :final unit, :final label, :final delta):
+        _rejectControlCharacters(value, block.elementId);
+        if (value.trim().isEmpty) {
+          throw const HudValidationException('Stat value must not be empty.');
+        }
+        if (unit != null) {
+          _rejectControlCharacters(unit, block.elementId);
+        }
+        if (label != null) {
+          _rejectControlCharacters(label, block.elementId);
+        }
+        if (delta != null) {
+          _rejectControlCharacters(delta, block.elementId);
+        }
+        bytes += value.length +
+            (unit?.length ?? 0) +
+            (label?.length ?? 0) +
+            (delta?.length ?? 0);
+      case HudSparkBlock(:final series, :final label, :final range):
+        if (series.isEmpty) {
+          throw const HudValidationException('Spark series must not be empty.');
+        }
+        if (range != null && (range.length != 2 || range[0] > range[1])) {
+          throw const HudValidationException(
+            'Spark range must be [min, max] with min <= max.',
+          );
+        }
+        if (label != null) {
+          _rejectControlCharacters(label, block.elementId);
+          bytes += label.length;
+        }
+      case HudLineBlock(:final series, :final xLabel, :final yLabel):
+        if (series.isEmpty || series.length > maximumLineSeries) {
+          throw HudValidationException(
+            'Line needs 1..$maximumLineSeries series; got ${series.length}.',
+          );
+        }
+        for (final lineSeries in series) {
+          _rejectControlCharacters(lineSeries.name, block.elementId);
+          if (lineSeries.points.isEmpty) {
+            throw const HudValidationException('Line series has no points.');
+          }
+          bytes += lineSeries.name.length;
+        }
+        if (xLabel != null) {
+          _rejectControlCharacters(xLabel, block.elementId);
+        }
+        if (yLabel != null) {
+          _rejectControlCharacters(yLabel, block.elementId);
+        }
+        bytes += (xLabel?.length ?? 0) + (yLabel?.length ?? 0);
+      case HudBarBlock(:final bars):
+        if (bars.isEmpty || bars.length > maximumBarEntries) {
+          throw HudValidationException(
+            'Bar needs 1..$maximumBarEntries bars; got ${bars.length}.',
+          );
+        }
+        for (final bar in bars) {
+          _rejectControlCharacters(bar.label, block.elementId);
+          bytes += bar.label.length;
+        }
     }
     return bytes;
   }
@@ -433,50 +842,56 @@ final class HudDocument {
     String blockElementId,
     HudElementId selectedItemId,
   ) {
-    final blocks = <HudBlock>[];
     var replaced = false;
-    for (final block in this.blocks) {
-      if (block.elementId.value == blockElementId) {
-        switch (block) {
-          case HudListBlock():
-            blocks.add(
-              HudListBlock(
-                elementId: block.elementId,
-                items: block.items,
-                selectedItemId: selectedItemId,
-              ),
-            );
-            replaced = true;
-          case HudChoiceBlock():
-            blocks.add(
-              HudChoiceBlock(
-                elementId: block.elementId,
-                prompt: block.prompt,
-                options: block.options,
-                selectedOptionId: selectedItemId,
-                decisionId: block.decisionId,
-              ),
-            );
-            replaced = true;
-          case HudConfirmBlock():
-            blocks.add(
-              HudConfirmBlock(
-                elementId: block.elementId,
-                prompt: block.prompt,
-                confirmLabel: block.confirmLabel,
-                cancelLabel: block.cancelLabel,
-                selectedOptionId: selectedItemId,
-                decisionId: block.decisionId,
-              ),
-            );
-            replaced = true;
-          default:
-            blocks.add(block);
+
+    List<HudBlock> rebuild(List<HudBlock> blocks) {
+      final result = <HudBlock>[];
+      for (final block in blocks) {
+        if (block.elementId.value == blockElementId) {
+          switch (block) {
+            case HudListBlock():
+              result.add(
+                HudListBlock(
+                  elementId: block.elementId,
+                  items: block.items,
+                  selectedItemId: selectedItemId,
+                ),
+              );
+              replaced = true;
+            case HudChoiceBlock():
+              result.add(
+                HudChoiceBlock(
+                  elementId: block.elementId,
+                  prompt: block.prompt,
+                  options: block.options,
+                  selectedOptionId: selectedItemId,
+                  decisionId: block.decisionId,
+                ),
+              );
+              replaced = true;
+            case HudConfirmBlock():
+              result.add(
+                HudConfirmBlock(
+                  elementId: block.elementId,
+                  prompt: block.prompt,
+                  confirmLabel: block.confirmLabel,
+                  cancelLabel: block.cancelLabel,
+                  selectedOptionId: selectedItemId,
+                  decisionId: block.decisionId,
+                ),
+              );
+              replaced = true;
+            default:
+              result.add(block);
+          }
+        } else {
+          result.add(_rebuildContainer(block, rebuild));
         }
-      } else {
-        blocks.add(block);
       }
+      return result;
     }
+
+    final blocks = rebuild(this.blocks);
     if (!replaced) {
       throw HudValidationException(
         'No interactive block with element id "$blockElementId".',
@@ -489,11 +904,42 @@ final class HudDocument {
       ttl: ttl,
       nonce: nonce,
       title: title,
+      revision: revision,
+      dataModel: dataModel,
     );
+  }
+
+  /// Returns [block] with [rebuild] applied to its children when it is a
+  /// container; any other block is returned unchanged.
+  static HudBlock _rebuildContainer(
+    HudBlock block,
+    List<HudBlock> Function(List<HudBlock>) rebuild,
+  ) {
+    return switch (block) {
+      HudStackBlock() => HudStackBlock(
+        elementId: block.elementId,
+        children: rebuild(block.children),
+      ),
+      HudRowBlock() => HudRowBlock(
+        elementId: block.elementId,
+        split: block.split,
+        children: rebuild(block.children),
+      ),
+      HudTilesBlock() => HudTilesBlock(
+        elementId: block.elementId,
+        children: rebuild(block.children),
+      ),
+      HudCardBlock() => HudCardBlock(
+        elementId: block.elementId,
+        children: rebuild(block.children),
+        title: block.title,
+      ),
+      _ => block,
+    };
   }
 
   @override
   String toString() =>
       'HudDocument($documentId, blocks: ${blocks.length}, '
-      'priority: $priority, ttl: $ttl)';
+      'priority: $priority, ttl: $ttl, revision: $revision)';
 }

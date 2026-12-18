@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:even_g2_r1_poc/src/protocol/g2_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/g2_image_payload.dart';
+
 void main() {
   test('all text packet paths sanitize and bound the firmware payload', () {
     final protocol = G2Protocol();
@@ -158,7 +160,7 @@ void main() {
       expect(text[8], 4);
       expect(
         rebuild,
-        containsAllInOrder(utf8.encode('Agent   content flowing into row two')),
+        containsAllInOrder(utf8.encode('Agent - content flowing into row two')),
       );
     });
 
@@ -305,10 +307,10 @@ void main() {
         () => G2Protocol.validateDetailPageIndicatorBitmap(invalidSignature),
         throwsArgumentError,
       );
-      expect(
+      final decoded = decodeImageFragments(<Uint8List>[
         protocol.updateDetailPageIndicatorImage(valid),
-        containsAllInOrder(valid),
-      );
+      ]);
+      expect(decoded.bmp, valid);
     });
 
     test('positions one continuous thumb at top, middle, and bottom', () {
@@ -631,6 +633,30 @@ void main() {
       expect(down?.path, G2GesturePath.textEvent);
     });
 
+    test('names the hold and tap-then-hold codes for the P9 probe', () {
+      G2GestureEvent? decodeSystemEvent(int type) {
+        final systemEvent = ProtoWriter()..writeInt32(1, type);
+        final deviceEvent = ProtoWriter()
+          ..writeMessage(3, systemEvent.takeBytes());
+        final payload = ProtoWriter()
+          ..writeInt32(1, 2)
+          ..writeMessage(13, deviceEvent.takeBytes());
+        return decodeG2Gesture(payload.takeBytes());
+      }
+
+      final start = decodeSystemEvent(9);
+      final release = decodeSystemEvent(10);
+      final tapThenHold = decodeSystemEvent(11);
+
+      expect(start?.name, 'hold_start');
+      expect(release?.name, 'hold_release');
+      expect(tapThenHold?.name, 'tap_then_hold');
+      // Holds are user input, not page lifecycle: the probe monitor must
+      // surface them even when the application consumes them.
+      expect(start?.isLifecycle, isFalse);
+      expect(release?.isLifecycle, isFalse);
+    });
+
     test('builds and sends a firmware-compatible test drawing', () {
       final protocol = G2Protocol();
       final bitmap = G2Bitmap.testPattern(width: 20, height: 20);
@@ -643,7 +669,91 @@ void main() {
       expect(header.getInt32(22, Endian.little), 20);
       expect(header.getUint16(28, Endian.little), 4);
       expect(rebuild, containsAllInOrder(utf8.encode('img-10')));
-      expect(update, containsAllInOrder(bitmap));
+      final decoded = decodeImageFragments(<Uint8List>[update]);
+      expect(decoded.bmp, bitmap);
+    });
+
+    test('keeps single-fragment images identical to updateImage', () {
+      final bitmap = G2Bitmap.testPattern(width: 20, height: 20);
+      final fragments = G2Protocol().updateImageFragments(bitmap);
+
+      expect(fragments, hasLength(1));
+      // Fresh protocols start from the same session value, so the
+      // fragmented form must be byte-identical to the single-shot form.
+      expect(fragments.single, G2Protocol().updateImage(bitmap));
+    });
+
+    test('splits large images into one session of ordered fragments', () {
+      final protocol = G2Protocol();
+      final bitmap = G2Bitmap.testPattern(width: 288, height: 144);
+      final fragments = protocol.updateImageFragments(bitmap, compress: false);
+
+      final expectedCount =
+          (bitmap.length + G2Protocol.maximumImageFragmentBytes - 1) ~/
+          G2Protocol.maximumImageFragmentBytes;
+      expect(fragments, hasLength(expectedCount));
+
+      int? session;
+      final reassembled = BytesBuilder(copy: true);
+      for (var index = 0; index < fragments.length; index++) {
+        final outer = ProtoReader(fragments[index]).readFields();
+        expect(outer[1], 3, reason: 'UPDATE_IMAGE command on fragment $index');
+        final inner = ProtoReader(outer[5]! as Uint8List).readFields();
+        expect(inner[1], 10, reason: 'container id on fragment $index');
+        expect(inner[2], utf8.encode('img-10'));
+        expect(inner[5], 0, reason: 'compress mode on fragment $index');
+        expect(inner[6], index, reason: 'fragment index on fragment $index');
+        final fragment = inner[8]! as Uint8List;
+        expect(inner[7], fragment.length);
+        expect(fragment.length, lessThanOrEqualTo(4096));
+        session ??= inner[3] as int?;
+        expect(inner[3], session, reason: 'shared session');
+        expect(inner[4], bitmap.length, reason: 'total size');
+        reassembled.add(fragment);
+      }
+      expect(reassembled.toBytes(), bitmap);
+    });
+
+    test('compresses images as one LZ4 block with compressMode 2', () {
+      final bitmap = G2Bitmap.testPattern(width: 288, height: 144);
+      final fragments = G2Protocol().updateImageFragments(bitmap);
+      final decoded = decodeImageFragments(fragments);
+
+      expect(decoded.compressMode, 2);
+      expect(decoded.bmp, bitmap);
+      final first = ProtoReader(fragments.first).readFields();
+      final inner = ProtoReader(first[5]! as Uint8List).readFields();
+      // Field 4 carries the size of the payload actually sent.
+      final sent = fragments.fold<int>(0, (sum, fragment) {
+        final o = ProtoReader(fragment).readFields();
+        final i = ProtoReader(o[5]! as Uint8List).readFields();
+        return sum + (i[8]! as Uint8List).length;
+      });
+      expect(inner[4], sent);
+      expect(sent, lessThan(bitmap.length));
+    });
+
+    test('never sends more than raw and always decodes exactly', () {
+      // Pseudo-random levels leave LZ4 almost nothing to remove.
+      var seed = 7;
+      final noise = G2Bitmap.build4Bit(
+        width: 64,
+        height: 64,
+        grayscale: List<int>.generate(64 * 64, (_) {
+          seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+          return (seed >> 16) & 0xff;
+        }),
+      );
+      final fragments = G2Protocol().updateImageFragments(noise);
+      final decoded = decodeImageFragments(fragments);
+      expect(decoded.bmp, noise);
+      final sent = fragments.fold<int>(0, (sum, fragment) {
+        final o = ProtoReader(fragment).readFields();
+        final i = ProtoReader(o[5]! as Uint8List).readFields();
+        return sum + (i[8]! as Uint8List).length;
+      });
+      expect(sent, lessThanOrEqualTo(noise.length));
+      expect(decoded.compressMode, sent < noise.length ? 2 : 0);
     });
 
     test('rejects invalid source values and out-of-range G2 dimensions', () {

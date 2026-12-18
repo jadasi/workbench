@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_compiler.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_lint.dart';
 import 'package:even_g2_r1_poc/src/glass/preview/hud_preview_renderer.dart';
 import 'package:even_g2_r1_poc/src/glass/preview/preview_samples.dart';
 
@@ -41,5 +42,15 @@ Future<void> main(List<String> arguments) async {
     final file = File('${directory.path}/$key.png');
     file.writeAsBytesSync(png);
     stdout.writeln('wrote ${file.path} (${png.length} bytes, $layout)');
+
+    // Report design-system lint findings so gallery regressions surface as
+    // readable codes, not just a PNG diff.
+    final report = HudLintReport([
+      ...lintDocument(document).findings,
+      ...lintLayout(document, layout).findings,
+    ]);
+    for (final finding in report.findings) {
+      stdout.writeln('  lint $finding');
+    }
   }
 }

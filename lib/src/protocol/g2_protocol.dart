@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'g2_display_text.dart';
+import 'g2_lz4.dart';
 
 /// Even Realities G2 BLE identifiers recovered in MentraOS.
 abstract final class G2Ids {
@@ -595,6 +596,12 @@ String _g2GestureName(int type) {
     6 => 'abnormal_exit',
     7 => 'system_exit',
     8 => 'imu_data',
+    // Hold codes per docs/G2_FIRMWARE_CONTROL.md; named for B0b probe 9
+    // (PHASE_B_PLAN.md), which must tell a delivered hold apart from an
+    // unknown event on the probe monitor.
+    9 => 'hold_start',
+    10 => 'hold_release',
+    11 => 'tap_then_hold',
     _ => 'unknown_$type',
   };
 }
@@ -1011,6 +1018,45 @@ final class G2Protocol {
     );
   }
 
+  /// Probe-only page builder for the B0b calibration steps 3, 4, and 7
+  /// (PHASE_B_PLAN.md). Unlike the production page paths this method does
+  /// NOT sanitize [rawContent], so the glyph-allowlist probe can observe
+  /// the firmware's own glyph handling instead of the app sanitizer's.
+  ///
+  /// Candidate wire fields, inferred from the SDK `TextContainerProperty`
+  /// order that the existing text object (fields 1..12) already matches:
+  /// field 11 = `zOrderIndex` (SDK 0.0.12+, all-or-nothing per page, so
+  /// keep pages free of other containers when probing it) and field 13 =
+  /// `textColor` brightness 0..4 (SDK 0.0.14+). Observation on hardware
+  /// decides; the numbers are candidates, not confirmed.
+  Uint8List calibrationTextPage({
+    required String rawContent,
+    int? textColor,
+    int? zOrderIndex,
+  }) {
+    if (textColor != null && (textColor < 0 || textColor > 4)) {
+      throw ArgumentError.value(
+        textColor,
+        'textColor',
+        'Text brightness must be in the inclusive 0..4 range.',
+      );
+    }
+    return _textPageMessage(
+      rawContent,
+      command: 7,
+      subField: 7,
+      showPageIndicator: false,
+      pageIndex: 0,
+      pageCount: 1,
+      borderWidth: fullPageTextBorderWidth,
+      borderColor: fullPageTextBorderColor,
+      paddingLength: fullPageTextPaddingLength,
+      rawContent: true,
+      textColor: textColor,
+      zOrderIndex: zOrderIndex,
+    );
+  }
+
   /// Replaces an existing Hub page with the full-height text surface.
   ///
   /// The startup create command is only accepted once for a page session.
@@ -1049,8 +1095,11 @@ final class G2Protocol {
     required int borderWidth,
     required int borderColor,
     required int paddingLength,
+    bool rawContent = false,
+    int? textColor,
+    int? zOrderIndex,
   }) {
-    content = sanitizeG2DisplayText(content);
+    content = rawContent ? content : sanitizeG2DisplayText(content);
     final renderPageIndicator = showPageIndicator && pageCount > 1;
     final resolvedBorderWidth = borderWidth.clamp(0, 32);
     final resolvedBorderColor = borderColor.clamp(0, 15);
@@ -1079,8 +1128,14 @@ final class G2Protocol {
       ..writeInt32(8, resolvedPadding)
       ..writeInt32(9, 1)
       ..writeString(10, 'poc-text')
-      ..writeInt32(11, 0)
+      ..writeInt32(11, zOrderIndex ?? 0)
       ..writeString(12, content);
+    if (textColor != null) {
+      // Candidate wire field for SDK `textColor` (brightness 0..4,
+      // SDK 0.0.14+): inferred from the SDK TextContainerProperty order,
+      // where content is field 12. Probe-only; observation decides.
+      text.writeInt32(13, textColor);
+    }
 
     final page = ProtoWriter()
       ..writeInt32(1, renderPageIndicator ? 3 : 2)
@@ -1331,6 +1386,7 @@ final class G2Protocol {
     int textY = 0,
     int textWidth = 576,
     int textHeight = 190,
+    int textZOrderIndex = 0,
   }) {
     content = sanitizeG2DisplayText(content);
     final eventCapture = ProtoWriter()
@@ -1357,7 +1413,7 @@ final class G2Protocol {
       ..writeInt32(8, 4)
       ..writeInt32(9, 1)
       ..writeString(10, 'poc-text')
-      ..writeInt32(11, 0)
+      ..writeInt32(11, textZOrderIndex)
       ..writeString(12, content);
     final image = ProtoWriter()
       ..writeInt32(1, imageX)
@@ -1399,17 +1455,128 @@ final class G2Protocol {
   /// so it uses one image fragment. The outer 0xAA transport still fragments
   /// it across the negotiated BLE MTU.
   Uint8List updateImage(Uint8List bmp) {
+    final fragments = updateImageFragments(bmp);
+    return fragments.single;
+  }
+
+  /// Application-level fragment limit for one image-update message.
+  /// Larger images must cross the wire as several fragments sharing one
+  /// session id (the firmware keys its reassembly buffer on the session and
+  /// counts fragments with the fragment index).
+  static const int maximumImageFragmentBytes = 4096;
+
+  /// Splits [bmp] into application-level image fragments of at most
+  /// [maximumImageFragmentBytes] bytes each, in wire order.
+  ///
+  /// Fragment contract (recovered from the MentraOS direct-BLE client):
+  /// field 1 container id, field 2 container name, field 3 one session id
+  /// for the WHOLE image, field 4 total image size, field 5 compress mode
+  /// (0 = raw), field 6 zero-based fragment index, field 7 fragment size,
+  /// field 8 fragment bytes. The glasses acknowledge each fragment with an
+  /// ImgResCmd error code; this client sends fragments sequentially and
+  /// does not gate on those acknowledgements.
+  List<Uint8List> updateImageFragments(
+    Uint8List bmp, {
+    int fragmentSize = maximumImageFragmentBytes,
+    bool compress = true,
+  }) {
     G2Bitmap.validateG2Image(bmp);
+    if (fragmentSize <= 0) {
+      throw ArgumentError.value(fragmentSize, 'fragmentSize');
+    }
+    // LZ4 (compressMode 2) is the stock-firmware compression (P14/P22): the
+    // validated BMP crosses the link as one LZ4 block, typically 4–8x
+    // smaller. A payload that would not shrink goes raw (mode 0).
+    var payload = bmp;
+    var compressMode = g2ImageCompressModeRaw;
+    if (compress) {
+      final encoded = g2Lz4BlockEncode(bmp);
+      if (encoded.length < bmp.length) {
+        payload = encoded;
+        compressMode = g2ImageCompressModeLz4;
+      }
+    }
     _imageSession = (_imageSession + 1) & 0xff;
+    final session = _imageSession;
+    final total = payload.length;
+    final fragmentCount = (total + fragmentSize - 1) ~/ fragmentSize;
+    return <Uint8List>[
+      for (var index = 0; index < fragmentCount; index++)
+        _imageFragmentPayload(
+          containerId: 10,
+          containerName: 'img-10',
+          session: session,
+          totalSize: total,
+          fragmentIndex: index,
+          compressMode: compressMode,
+          fragment: Uint8List.sublistView(
+            payload,
+            index * fragmentSize,
+            total < (index + 1) * fragmentSize
+                ? total
+                : (index + 1) * fragmentSize,
+          ),
+        ),
+    ];
+  }
+
+  /// Calibration-only (proposed probe P14): fragments arbitrary encoded
+  /// bytes with an explicit `compressMode` (field 5). The enterprise SDK
+  /// documents modes 0–2 with an undocumented format, so the probe sends
+  /// candidate encodings and records which the firmware renders. Production
+  /// sends go through [updateImageFragments], which tries an LZ4 block
+  /// (mode 2, owner-approved 2026-12-18) and falls back to the raw BMP
+  /// (mode 0) when it does not shrink.
+  List<Uint8List> calibrationEncodedImageFragments(
+    Uint8List encoded, {
+    required int compressMode,
+    int fragmentSize = maximumImageFragmentBytes,
+  }) {
+    if (encoded.isEmpty) {
+      throw ArgumentError.value(encoded.length, 'encoded');
+    }
+    _imageSession = (_imageSession + 1) & 0xff;
+    final session = _imageSession;
+    final total = encoded.length;
+    final fragmentCount = (total + fragmentSize - 1) ~/ fragmentSize;
+    return <Uint8List>[
+      for (var index = 0; index < fragmentCount; index++)
+        _imageFragmentPayload(
+          containerId: 10,
+          containerName: 'img-10',
+          session: session,
+          totalSize: total,
+          fragmentIndex: index,
+          compressMode: compressMode,
+          fragment: Uint8List.sublistView(
+            encoded,
+            index * fragmentSize,
+            total < (index + 1) * fragmentSize
+                ? total
+                : (index + 1) * fragmentSize,
+          ),
+        ),
+    ];
+  }
+
+  Uint8List _imageFragmentPayload({
+    required int containerId,
+    required String containerName,
+    required int session,
+    required int totalSize,
+    required int fragmentIndex,
+    required Uint8List fragment,
+    int compressMode = 0,
+  }) {
     final update = ProtoWriter()
-      ..writeInt32(1, 10)
-      ..writeString(2, 'img-10')
-      ..writeInt32(3, _imageSession)
-      ..writeInt32(4, bmp.length)
-      ..writeInt32(5, 0)
-      ..writeInt32(6, 0)
-      ..writeInt32(7, bmp.length)
-      ..writeBytes(8, bmp);
+      ..writeInt32(1, containerId)
+      ..writeString(2, containerName)
+      ..writeInt32(3, session)
+      ..writeInt32(4, totalSize)
+      ..writeInt32(5, compressMode)
+      ..writeInt32(6, fragmentIndex)
+      ..writeInt32(7, fragment.length)
+      ..writeBytes(8, fragment);
     return _evenHubMessage(
       command: 3,
       subField: 5,

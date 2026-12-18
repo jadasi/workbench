@@ -271,4 +271,482 @@ void main() {
       );
     });
   });
+
+  group('HudEmphasis and revision (B0c additions)', () {
+    test('text block carries optional emphasis, defaulting to null', () {
+      final plain = HudTextBlock(elementId: id('t'), text: 'a');
+      expect(plain.emphasis, isNull);
+
+      final focused = HudTextBlock(
+        elementId: id('t'),
+        text: 'a',
+        emphasis: HudEmphasis.focus,
+      );
+      expect(focused.emphasis, HudEmphasis.focus);
+    });
+
+    test('emphasis does not affect validation', () {
+      // Two focus elements are a lint concern (MULTIPLE_FOCUS), not a
+      // validation error; the document must still construct.
+      final document = HudDocument(
+        documentId: 'doc',
+        blocks: <HudBlock>[
+          HudTextBlock(
+            elementId: id('a'),
+            text: 'a',
+            emphasis: HudEmphasis.focus,
+          ),
+          HudTextBlock(
+            elementId: id('b'),
+            text: 'b',
+            emphasis: HudEmphasis.focus,
+          ),
+        ],
+      );
+      expect(document.blocks.length, 2);
+    });
+
+    test('document carries an optional revision', () {
+      final document = HudDocument(
+        documentId: 'doc',
+        revision: 7,
+        blocks: <HudBlock>[
+          HudTextBlock(elementId: id('t'), text: 'hi'),
+        ],
+      );
+      expect(document.revision, 7);
+      expect(document.toString(), contains('revision: 7'));
+    });
+
+    test('revision defaults to null', () {
+      final document = HudDocument(
+        documentId: 'doc',
+        blocks: <HudBlock>[
+          HudTextBlock(elementId: id('t'), text: 'hi'),
+        ],
+      );
+      expect(document.revision, isNull);
+    });
+
+    test('withSelection preserves revision and emphasis', () {
+      final document = HudDocument(
+        documentId: 'doc',
+        revision: 3,
+        blocks: <HudBlock>[
+          HudTextBlock(
+            elementId: id('t'),
+            text: 'hi',
+            emphasis: HudEmphasis.secondary,
+          ),
+          HudListBlock(
+            elementId: id('list'),
+            items: [
+              HudListItem(itemId: id('i1'), text: 'one'),
+              HudListItem(itemId: id('i2'), text: 'two'),
+            ],
+          ),
+        ],
+      );
+      final updated = document.withSelection('list', id('i2'));
+      expect(updated.revision, 3);
+      final text = updated.blocks.whereType<HudTextBlock>().single;
+      expect(text.emphasis, HudEmphasis.secondary);
+    });
+  });
+
+  group('Tier 1 and Tier 2 block validation', () {
+    HudDocument docWith(HudBlock block) =>
+        HudDocument(documentId: 'doc', blocks: <HudBlock>[block]);
+
+    test('header rejects empty title, control chars, blank icon ids', () {
+      expect(
+        () => docWith(
+          HudHeaderBlock(elementId: id('h'), title: '   '),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudHeaderBlock(elementId: id('h'), title: 'a\u0007b'),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudHeaderBlock(elementId: id('h'), title: 'ok', statusIconIds: ['']),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(
+          HudHeaderBlock(
+            elementId: id('h'),
+            title: 'Status',
+            statusIconIds: const ['battery', 'mic'],
+            agent: 'Hermes',
+          ),
+        ).blocks.length,
+        1,
+      );
+    });
+
+    test('badge requires count or label, rejects negative count', () {
+      expect(
+        () => docWith(HudBadgeBlock(elementId: id('b'))),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(HudBadgeBlock(elementId: id('b'), count: -1)),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(HudBadgeBlock(elementId: id('b'), count: 3, label: 'x')),
+        returnsNormally,
+      );
+      expect(docWith(HudBadgeBlock(elementId: id('b'), count: 3)).blocks, hasLength(1));
+    });
+
+    test('footer accepts empty hints and rejects control chars', () {
+      expect(
+        docWith(HudFooterBlock(elementId: id('f'))).blocks,
+        hasLength(1),
+      );
+      expect(
+        () => docWith(
+          HudFooterBlock(
+            elementId: id('f'),
+            hints: const [HudFooterHint(gesture: 'tap', label: 'a\u0007b')],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('stat rejects empty value and control chars in fields', () {
+      expect(
+        () => docWith(HudStatBlock(elementId: id('s'), value: ' ')),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudStatBlock(elementId: id('s'), value: '42', unit: '\u0000'),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(HudStatBlock(elementId: id('s'), value: '42', unit: '%')).blocks,
+        hasLength(1),
+      );
+    });
+
+    test('spark rejects empty series and invalid range', () {
+      expect(
+        () => docWith(HudSparkBlock(elementId: id('sp'), series: const [])),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudSparkBlock(
+            elementId: id('sp'),
+            series: const [1, 2],
+            range: const [5],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudSparkBlock(
+            elementId: id('sp'),
+            series: const [1, 2],
+            range: const [9, 1],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(
+          HudSparkBlock(
+            elementId: id('sp'),
+            series: const [1, 2],
+            range: const [0, 9],
+          ),
+        ).blocks,
+        hasLength(1),
+      );
+    });
+
+    test('line enforces series bounds and non-empty points', () {
+      expect(
+        () => docWith(HudLineBlock(elementId: id('l'), series: const [])),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudLineBlock(
+            elementId: id('l'),
+            series: List.generate(
+              HudDocument.maximumLineSeries + 1,
+              (i) => HudLineSeries(name: 's$i', points: const [1]),
+            ),
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudLineBlock(
+            elementId: id('l'),
+            series: const [HudLineSeries(name: 's', points: [])],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(
+          HudLineBlock(
+            elementId: id('l'),
+            series: List.generate(
+              HudDocument.maximumLineSeries,
+              (i) => HudLineSeries(name: 's$i', points: const [1, 2]),
+            ),
+          ),
+        ).blocks,
+        hasLength(1),
+      );
+    });
+
+    test('bar enforces entry bounds', () {
+      expect(
+        () => docWith(HudBarBlock(elementId: id('bar'), bars: const [])),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(
+          HudBarBlock(
+            elementId: id('bar'),
+            bars: List.generate(
+              HudDocument.maximumBarEntries + 1,
+              (i) => HudBarEntry(label: 'b$i', value: i.toDouble()),
+            ),
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(
+          HudBarBlock(
+            elementId: id('bar'),
+            bars: List.generate(
+              HudDocument.maximumBarEntries,
+              (i) => HudBarEntry(label: 'b$i', value: i.toDouble()),
+            ),
+          ),
+        ).blocks,
+        hasLength(1),
+      );
+    });
+
+    test('figure labels count toward the text budget', () {
+      final huge = 'x' * (HudDocument.maximumTextBytes + 1);
+      expect(
+        () => docWith(HudStatBlock(elementId: id('s'), value: '1', label: huge)),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+  });
+
+  group('Container block validation', () {
+    HudDocument docWith(HudBlock block) =>
+        HudDocument(documentId: 'doc', blocks: <HudBlock>[block]);
+
+    test('stack validates nested children', () {
+      final document = docWith(
+        HudStackBlock(
+          elementId: id('s'),
+          children: [
+            HudTextBlock(elementId: id('a'), text: 'hello'),
+            HudTextBlock(elementId: id('b'), text: 'world'),
+          ],
+        ),
+      );
+      expect(document.blocks.single, isA<HudStackBlock>());
+    });
+
+    test('stack, card, and tiles reject empty children', () {
+      expect(
+        () => docWith(HudStackBlock(elementId: id('s'), children: [])),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(HudCardBlock(elementId: id('c'), children: [])),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        () => docWith(HudTilesBlock(elementId: id('t'), children: [])),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('row needs exactly two children', () {
+      expect(
+        () => docWith(
+          HudRowBlock(
+            elementId: id('r'),
+            split: HudRowSplit.half,
+            children: [HudTextBlock(elementId: id('a'), text: 'x')],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      expect(
+        docWith(
+          HudRowBlock(
+            elementId: id('r'),
+            split: HudRowSplit.half,
+            children: [
+              HudTextBlock(elementId: id('a'), text: 'x'),
+              HudTextBlock(elementId: id('b'), text: 'y'),
+            ],
+          ),
+        ).blocks,
+        hasLength(1),
+      );
+    });
+
+    test('tiles allow 1..4 children', () {
+      HudTilesBlock tiles(int count) => HudTilesBlock(
+        elementId: id('t'),
+        children: List.generate(
+          count,
+          (i) => HudTextBlock(elementId: id('c$i'), text: '$i'),
+        ),
+      );
+      expect(() => docWith(tiles(0)), throwsA(isA<HudValidationException>()));
+      expect(() => docWith(tiles(5)), throwsA(isA<HudValidationException>()));
+      expect(docWith(tiles(4)).blocks, hasLength(1));
+    });
+
+    test('container nesting beyond maximumContainerDepth is rejected', () {
+      HudBlock nest(int levels) {
+        if (levels == 0) {
+          return HudTextBlock(elementId: id('leaf'), text: 'x');
+        }
+        return HudStackBlock(
+          elementId: id('s$levels'),
+          children: [nest(levels - 1)],
+        );
+      }
+      // maximumContainerDepth container levels are allowed...
+      expect(docWith(nest(HudDocument.maximumContainerDepth)).blocks, hasLength(1));
+      // ...one level too deep is rejected.
+      expect(
+        () => docWith(nest(HudDocument.maximumContainerDepth + 1)),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('nested element ids must be unique across the tree', () {
+      expect(
+        () => docWith(
+          HudStackBlock(
+            elementId: id('s'),
+            children: [
+              HudTextBlock(elementId: id('a'), text: 'x'),
+              HudCardBlock(
+                elementId: id('c'),
+                children: [HudTextBlock(elementId: id('a'), text: 'y')],
+              ),
+            ],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('card title rejects control characters and counts bytes', () {
+      expect(
+        () => docWith(
+          HudCardBlock(
+            elementId: id('c'),
+            title: 'a\u0007b',
+            children: [HudTextBlock(elementId: id('t'), text: 'x')],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+      final huge = 'x' * (HudDocument.maximumTextBytes + 1);
+      expect(
+        () => docWith(
+          HudCardBlock(
+            elementId: id('c'),
+            title: huge,
+            children: [HudTextBlock(elementId: id('t'), text: 'x')],
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('total block count includes nested blocks', () {
+      final children = List.generate(
+        HudDocument.maximumBlocks,
+        (i) => HudTextBlock(elementId: id('c$i'), text: '$i'),
+      );
+      // 1 stack + maximumBlocks children = one block over the limit.
+      expect(
+        () => docWith(HudStackBlock(elementId: id('s'), children: children)),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+
+    test('withSelection moves selection inside nested containers', () {
+      final document = HudDocument(
+        documentId: 'doc',
+        dataModel: const {'k': 'v'},
+        blocks: [
+          HudStackBlock(
+            elementId: id('s'),
+            children: [
+              HudCardBlock(
+                elementId: id('c'),
+                title: 'List',
+                children: [
+                  HudListBlock(
+                    elementId: id('list'),
+                    items: [
+                      HudListItem(itemId: id('i1'), text: 'one'),
+                      HudListItem(itemId: id('i2'), text: 'two'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+      final updated = document.withSelection('list', id('i2'));
+      final stack = updated.blocks.single as HudStackBlock;
+      final card = stack.children.single as HudCardBlock;
+      final list = card.children.single as HudListBlock;
+      expect(list.selectedItemId, id('i2'));
+      expect(updated.dataModel, {'k': 'v'});
+    });
+
+    test('withSelection still rejects unknown ids', () {
+      final document = HudDocument(
+        documentId: 'doc',
+        blocks: [
+          HudStackBlock(
+            elementId: id('s'),
+            children: [HudTextBlock(elementId: id('t'), text: 'x')],
+          ),
+        ],
+      );
+      expect(
+        () => document.withSelection('missing', id('i')),
+        throwsA(isA<HudValidationException>()),
+      );
+    });
+  });
 }

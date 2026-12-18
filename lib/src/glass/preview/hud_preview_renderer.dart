@@ -148,6 +148,13 @@ final class HudPreviewRenderer {
       final row = element.rect.row;
       switch (element.kind) {
         case LayoutElementKind.text:
+        case LayoutElementKind.header:
+        case LayoutElementKind.badge:
+        case LayoutElementKind.footer:
+        case LayoutElementKind.stat:
+        case LayoutElementKind.spark:
+        case LayoutElementKind.line:
+        case LayoutElementKind.bar:
           final lines = (element.text ?? '').split('\n');
           for (var i = 0; i < lines.length; i++) {
             drawText(lines[i], element.rect.column, row + i);
@@ -303,7 +310,9 @@ final class HudPreviewRenderer {
     for (var row = 0; row < kFont8x8Height; row++) {
       final byte = kFont8x8Basic[base + row];
       for (var column = 0; column < 8; column++) {
-        if ((byte & (1 << (7 - column))) != 0) {
+        // Font rows are stored LSB-first (bit 0 = leftmost pixel); blitting
+        // MSB-first mirrors every glyph.
+        if ((byte & (1 << column)) != 0) {
           setPixel(x + column * scale, y + row * scale, value);
           if (scale > 1) {
             // Fill the scale block.

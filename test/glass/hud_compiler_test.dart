@@ -356,4 +356,417 @@ void main() {
       );
     });
   });
+
+  group('HudCompiler Tier 1 and Tier 2 blocks', () {
+    PageLayout compileDoc(HudDocument document,
+            {bool paging = false}) =>
+        HudCompiler(profile: profileWithout(paging: paging))
+            .compile(document, now: fixedNow);
+
+    test('header compiles to one row with title and agent', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudHeaderBlock(
+              elementId: id('h'),
+              title: 'Status',
+              agent: 'Hermes',
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.kind, LayoutElementKind.header);
+      expect(element.text, 'Status · Hermes');
+      expect(element.rect.rowSpan, 1);
+    });
+
+    test('header without agent is just the title', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudHeaderBlock(elementId: id('h'), title: 'Status'),
+          ],
+        ),
+      );
+      expect(layout.elements.single.text, 'Status');
+    });
+
+    test('badge renders count or label', () {
+      final withCount = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudBadgeBlock(elementId: id('b'), count: 3),
+          ],
+        ),
+      );
+      expect(withCount.elements.single.kind, LayoutElementKind.badge);
+      expect(withCount.elements.single.text, '[3]');
+
+      final withLabel = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudBadgeBlock(elementId: id('b'), label: 'new'),
+          ],
+        ),
+      );
+      expect(withLabel.elements.single.text, 'new');
+    });
+
+    test('footer joins hints and skips empty hint bars', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(
+              elementId: id('f'),
+              hints: const [
+                HudFooterHint(gesture: 'tap', label: 'select'),
+                HudFooterHint(gesture: '2×tap', label: 'back'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.single.kind, LayoutElementKind.footer);
+      expect(layout.elements.single.text, 'tap select · 2×tap back');
+
+      final empty = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudFooterBlock(elementId: id('f')),
+          ],
+        ),
+      );
+      expect(empty.elements, isEmpty);
+    });
+
+    test('stat text fallback is label: value unit delta', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudStatBlock(
+              elementId: id('s'),
+              value: '42',
+              unit: '%',
+              label: 'CPU',
+              delta: '+3',
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.kind, LayoutElementKind.stat);
+      expect(element.text, 'CPU: 42 % +3');
+    });
+
+    test('stat without label or unit is just the value', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudStatBlock(elementId: id('s'), value: '42'),
+          ],
+        ),
+      );
+      expect(layout.elements.single.text, '42');
+    });
+
+    test('spark fallback summarizes range and sample count', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudSparkBlock(
+              elementId: id('sp'),
+              label: 'temp',
+              series: const [1, 5, 9, 3, 2],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.kind, LayoutElementKind.spark);
+      expect(element.text, 'temp: 1-9 (5)');
+    });
+
+    test('line fallback summarizes each series', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudLineBlock(
+              elementId: id('l'),
+              series: const [
+                HudLineSeries(name: 'A', points: [0, 10, 4]),
+                HudLineSeries(name: 'B', points: [2.5, 3]),
+              ],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.kind, LayoutElementKind.line);
+      expect(element.text, 'A: 0-10 (3); B: 2.5-3 (2)');
+    });
+
+    test('bar fallback names the highest bar', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudBarBlock(
+              elementId: id('bar'),
+              bars: const [
+                HudBarEntry(label: 'A', value: 3),
+                HudBarEntry(label: 'B', value: 7),
+                HudBarEntry(label: 'C', value: 1),
+              ],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.kind, LayoutElementKind.bar);
+      expect(element.text, 'B: 7 (highest of 3)');
+    });
+
+    test('long header lines ellipsize to one row', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudHeaderBlock(elementId: id('h'), title: 'word ' * 30),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      expect(element.text!.length, lessThanOrEqualTo(48));
+      expect(element.text, endsWith('...'));
+    });
+  });
+
+  group('HudCompiler containers', () {
+    PageLayout compileDoc(HudDocument document) =>
+        HudCompiler(profile: profileWithout()).compile(document, now: fixedNow);
+
+    test('stack children compile in order', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudStackBlock(
+              elementId: id('s'),
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'alpha'),
+                HudStatusBlock(
+                  elementId: id('b'),
+                  label: 'beta',
+                  state: HudStatusState.active,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.map((element) => element.elementId), <String>[
+        'a',
+        'b',
+      ]);
+    });
+
+    test('card emits its title then children', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudCardBlock(
+              elementId: id('c'),
+              title: 'Vitals',
+              children: <HudBlock>[
+                HudStatBlock(elementId: id('s'), value: '72', unit: 'bpm'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.map((element) => element.elementId), <String>[
+        'c-title',
+        's',
+      ]);
+      expect(layout.elements.first.kind, LayoutElementKind.text);
+      expect(layout.elements.first.text, 'Vitals');
+    });
+
+    test('row and tiles degrade to sequential order', () {
+      final row = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudRowBlock(
+              elementId: id('r'),
+              split: HudRowSplit.half,
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: 'left'),
+                HudTextBlock(elementId: id('b'), text: 'right'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(row.elements.map((element) => element.elementId), <String>[
+        'a',
+        'b',
+      ]);
+
+      final tiles = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudTilesBlock(
+              elementId: id('t'),
+              children: <HudBlock>[
+                HudTextBlock(elementId: id('a'), text: '1'),
+                HudTextBlock(elementId: id('b'), text: '2'),
+                HudTextBlock(elementId: id('c'), text: '3'),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(tiles.elements.map((element) => element.elementId), <String>[
+        'a',
+        'b',
+        'c',
+      ]);
+    });
+
+    test('nested containers flatten recursively', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudStackBlock(
+              elementId: id('s'),
+              children: <HudBlock>[
+                HudCardBlock(
+                  elementId: id('c'),
+                  children: <HudBlock>[
+                    HudStackBlock(
+                      elementId: id('inner'),
+                      children: <HudBlock>[
+                        HudTextBlock(elementId: id('x'), text: 'deep'),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(layout.elements.map((element) => element.elementId), <String>[
+        'x',
+      ]);
+    });
+  });
+
+  group('HudCompiler choice paging (design system §5.5)', () {
+    PageLayout compileDoc(HudDocument document) =>
+        HudCompiler(profile: profileWithout()).compile(document, now: fixedNow);
+
+    HudChoiceBlock choiceWithOptions(int count, {String? selected}) =>
+        HudChoiceBlock(
+          elementId: id('c'),
+          prompt: 'Pick one',
+          decisionId: 'decision-1',
+          options: <HudChoiceOption>[
+            for (var i = 1; i <= count; i++)
+              HudChoiceOption(optionId: id('o$i'), label: 'option $i'),
+          ],
+          selectedOptionId: selected == null ? null : id(selected),
+        );
+
+    test('four options render inline as a choice', () {
+      final layout = compileDoc(
+        HudDocument(documentId: 'doc', blocks: [choiceWithOptions(4)]),
+      );
+      final element = layout.elements
+          .firstWhere((element) => element.elementId == 'c');
+      expect(element.kind, LayoutElementKind.choice);
+      expect(element.subRows, hasLength(4));
+      expect(element.truncated, isFalse);
+      expect(element.decisionId, 'decision-1');
+    });
+
+    test('five options render as a firmware list with decision state', () {
+      final layout = compileDoc(
+        HudDocument(documentId: 'doc', blocks: [choiceWithOptions(5)]),
+      );
+      final element = layout.elements
+          .firstWhere((element) => element.elementId == 'c');
+      expect(element.kind, LayoutElementKind.list);
+      expect(element.decisionId, 'decision-1');
+      expect(element.focusItemId, isNotNull);
+    });
+
+    test('eight options page a window around the selection', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: [choiceWithOptions(8, selected: 'o8')],
+        ),
+      );
+      final element = layout.elements
+          .firstWhere((element) => element.elementId == 'c');
+      expect(element.kind, LayoutElementKind.list);
+      // The selection window is centred on the selected item and the
+      // hidden neighbours are flagged as truncated.
+      expect(element.subRows, isNotEmpty);
+      expect(element.subRows.length, lessThan(8));
+      expect(element.truncated, isTrue);
+      expect(element.focusItemId, 'o8');
+    });
+
+    test('confirm stays an inline choice', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: [
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Sure?',
+              decisionId: 'decision-2',
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements
+          .firstWhere((element) => element.elementId == 'k');
+      expect(element.kind, LayoutElementKind.choice);
+      expect(element.subRows, hasLength(2));
+    });
+
+    test('more than eight options are rejected by validation', () {
+      expect(
+        () => HudDocument(
+          documentId: 'doc',
+          blocks: [choiceWithOptions(HudDocument.maximumOptions + 1)],
+        ),
+        throwsA(
+          isA<HudValidationException>().having(
+            (error) => error.message,
+            'message',
+            contains('maximum'),
+          ),
+        ),
+      );
+    });
+  });
 }
