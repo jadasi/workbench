@@ -1162,6 +1162,20 @@ final class HudDocument {
     );
   }
 
+  /// This document under another [documentId]. Every other field is kept.
+  /// The bridge router uses it to namespace ids per endpoint.
+  HudDocument withDocumentId(String documentId) => HudDocument(
+    documentId: documentId,
+    blocks: blocks,
+    priority: priority,
+    ttl: ttl,
+    nonce: nonce,
+    title: title,
+    revision: revision,
+    dataModel: dataModel,
+    binds: binds,
+  );
+
   /// Returns [block] with [rebuild] applied to its children when it is a
   /// container; any other block is returned unchanged.
   static HudBlock _rebuildContainer(

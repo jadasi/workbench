@@ -1,0 +1,482 @@
+/// Phase C0 bridge router: one [HudSession] per voice-bridge endpoint over
+/// the single glasses [DisplayArbiter].
+///
+/// The glasses have one display, owned by the slice runtime, while the
+/// bridge has many independent endpoints. The router keeps them isolated:
+///
+/// - Each endpoint gets its own session, revision registry, and scoped view
+///   of the arbiter. No endpoint shares a session, queue, or timer with
+///   another.
+/// - Inside the arbiter, every document id is namespaced as
+///   `<token>␟<documentId>`, where the token is an opaque router-local id
+///   (`h1`, `h2`, …) and never the configured endpoint id, so arbiter logs
+///   never name an endpoint. Two endpoints that both send `status-card`
+///   never replace, clear, or consume each other's feedback. The prefix is
+///   stripped from everything sent back to an agent.
+/// - The router is the arbiter's only subscriber. It routes each render and
+///   decision only to the endpoint that owns the document, so a decision
+///   answered on the glasses is never broadcast to another endpoint.
+/// - The arbiter exists only while slice mode is on and is replaced on every
+///   activation. [attachArbiter] rebinds and restarts every endpoint's
+///   session, so revision sequences start fresh on the new surface (the
+///   documents they guarded are gone). With no arbiter, inbound HUD
+///   envelopes get feedback only (`ui.rendered` rejected with
+///   `sliceModeOff`), and previews still render because they never touch the
+///   glasses.
+/// - Nothing is persisted. A document or decision exists only in the live
+///   process, so nothing restored after a restart can render or answer.
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+import 'dart:async';
+
+import 'display_arbiter.dart';
+import 'glass_capabilities.dart';
+import 'hud_document.dart';
+import 'hud_session.dart';
+import 'hud_wire.dart';
+
+/// Separator between the endpoint token and the agent's document id. Tokens
+/// never contain it, so scoped ids never collide.
+const String hudScopeSeparator = '␟';
+
+/// Decision lifetime used when neither the decision block nor its document
+/// sets a TTL. It bounds how long an unacknowledged `decision.response` may
+/// be retried.
+const Duration hudDefaultDecisionLifetime = Duration(minutes: 2);
+
+/// Outbound seam to the voice bridge. Implementations own delivery for one
+/// endpoint each and never cross endpoints.
+abstract interface class HudBridgeOutbound {
+  /// Best-effort feedback (`ui.rendered`, `ui.preview.result`,
+  /// `ui.capabilities`). Dropped when the endpoint is not ready.
+  void sendFeedback(String endpointId, Map<String, Object?> message);
+
+  /// A `decision.response`, delivered with acknowledgement and retried with
+  /// the same request id until [expiresAt]. Past [expiresAt] it is dropped
+  /// with no delivery claim.
+  void sendDecision(
+    String endpointId,
+    Map<String, Object?> message, {
+    required DateTime expiresAt,
+  });
+}
+
+/// Routes the voice bridge's HUD envelopes to per-endpoint sessions.
+final class HudBridgeRouter {
+  HudBridgeRouter({
+    required HudBridgeOutbound outbound,
+    GlassCapabilities capabilities = const GlassCapabilities(textPages: true),
+    HudPreviewRender? preview,
+    void Function(String message)? log,
+    DateTime Function()? now,
+  }) : _outbound = outbound,
+       _capabilities = capabilities,
+       _preview = preview,
+       _log = log,
+       _now = now ?? DateTime.now;
+
+  final HudBridgeOutbound _outbound;
+  final GlassCapabilities _capabilities;
+  final HudPreviewRender? _preview;
+  final void Function(String message)? _log;
+  final DateTime Function() _now;
+
+  final Map<String, _EndpointHud> _endpoints = <String, _EndpointHud>{};
+  final Set<String> _readyEndpoints = <String>{};
+  final Map<String, Future<void>> _inboundTails = <String, Future<void>>{};
+  final Map<String, String> _tokens = <String, String>{};
+  final Set<String> _previewInFlight = <String>{};
+  int _nextToken = 0;
+
+  DisplayArbiter? _arbiter;
+  StreamSubscription<ArbiterRender>? _renderSub;
+  StreamSubscription<ArbiterDecision>? _decisionSub;
+  bool _disposed = false;
+
+  /// True while an arbiter is attached (slice mode on).
+  bool get sliceMode => _arbiter != null;
+
+  /// Endpoint ids that currently hold a session, for tests and diagnostics.
+  Iterable<String> get endpointIds => _endpoints.keys;
+
+  /// Attaches the slice runtime's arbiter, or detaches it with null. Every
+  /// ready endpoint gets a fresh `ui.capabilities` reflecting the change.
+  void attachArbiter(DisplayArbiter? arbiter) {
+    if (_disposed || identical(arbiter, _arbiter)) {
+      return;
+    }
+    unawaited(_renderSub?.cancel());
+    unawaited(_decisionSub?.cancel());
+    _renderSub = null;
+    _decisionSub = null;
+    _arbiter = arbiter;
+    if (arbiter != null) {
+      _renderSub = arbiter.renders.listen(_routeRender);
+      _decisionSub = arbiter.decisions.listen(_routeDecision);
+    }
+    // A new surface starts every endpoint fresh: the previous arbiter's
+    // documents are gone, so their revisions must not make a replay of the
+    // agent's last state stale.
+    final previous = _endpoints.values.toList(growable: false);
+    _endpoints.clear();
+    for (final endpoint in previous) {
+      unawaited(endpoint.dispose());
+    }
+    _log?.call(
+      '[WorkBench][HudBridge] state=${arbiter == null ? 'detached' : 'attached'}',
+    );
+    for (final endpointId in _readyEndpoints) {
+      _sendCapabilities(endpointId);
+    }
+  }
+
+  /// Called on every `connection.ready` for [endpointId], including after a
+  /// resume. Sends `ui.capabilities`.
+  void endpointReady(String endpointId) {
+    if (_disposed) {
+      return;
+    }
+    _readyEndpoints.add(endpointId);
+    _sendCapabilities(endpointId);
+  }
+
+  /// Called when [endpointId] loses its connection. Its documents stay on
+  /// the glasses (their TTLs still apply); pending decisions stay queued in
+  /// that endpoint's client.
+  void endpointDisconnected(String endpointId) {
+    _readyEndpoints.remove(endpointId);
+  }
+
+  /// Called when [endpointId] is removed or its configuration changes. That
+  /// endpoint's session is disposed and its documents leave the glasses.
+  /// No other endpoint is touched.
+  Future<void> removeEndpoint(String endpointId) async {
+    _readyEndpoints.remove(endpointId);
+    _inboundTails.remove(endpointId);
+    final token = _tokens.remove(endpointId);
+    final endpoint = _endpoints.remove(endpointId);
+    if (endpoint == null || token == null) {
+      return;
+    }
+    final prefix = '$token$hudScopeSeparator';
+    _arbiter?.dismissMatching((documentId) => documentId.startsWith(prefix));
+    await endpoint.dispose();
+  }
+
+  /// Accepts one envelope from the bridge without blocking it. Envelopes
+  /// from one endpoint are handled in arrival order on that endpoint's own
+  /// tail, so a `ui.update` never overtakes its `ui.render`. Tails are never
+  /// shared across endpoints. `ui.preview` runs outside the tail because it
+  /// never touches the glasses and may take a while to render.
+  void enqueueInbound(String endpointId, Map<String, dynamic> json) {
+    if (_disposed || !isHudWireType(json['type'])) {
+      return;
+    }
+    if (json['type'] == 'ui.preview') {
+      // At most one preview in flight per endpoint: extras are dropped so
+      // an agent cannot queue unbounded render work on the phone.
+      if (!_previewInFlight.add(endpointId)) {
+        _log?.call('[WorkBench][HudBridge] warning=preview_dropped_busy');
+        return;
+      }
+      unawaited(
+        handleInbound(
+          endpointId,
+          json,
+        ).whenComplete(() => _previewInFlight.remove(endpointId)),
+      );
+      return;
+    }
+    final tail = _inboundTails[endpointId] ?? Future<void>.value();
+    _inboundTails[endpointId] = tail.then(
+      (_) => handleInbound(endpointId, json),
+    );
+  }
+
+  /// Handles one decoded inbound envelope from [endpointId]. Returns true
+  /// when it was a HUD wire type. Never throws: a HUD failure must not close
+  /// the endpoint's socket or delay its agent traffic.
+  Future<bool> handleInbound(
+    String endpointId,
+    Map<String, dynamic> json,
+  ) async {
+    if (_disposed || !isHudWireType(json['type'])) {
+      return false;
+    }
+    try {
+      final endpoint = _endpointFor(endpointId);
+      if (_arbiter == null && json['type'] != 'ui.preview') {
+        _rejectSliceModeOff(endpointId, json);
+        return true;
+      }
+      return await endpoint.session.handleInbound(json);
+    } on Object catch (error) {
+      _log?.call(
+        '[WorkBench][HudBridge] state=inbound_failed '
+        'error=${error.runtimeType}',
+      );
+      return true;
+    }
+  }
+
+  /// Disposes every session and detaches the arbiter.
+  Future<void> dispose() async {
+    if (_disposed) {
+      return;
+    }
+    attachArbiter(null);
+    _disposed = true;
+    final endpoints = _endpoints.values.toList(growable: false);
+    _endpoints.clear();
+    _readyEndpoints.clear();
+    _inboundTails.clear();
+    for (final endpoint in endpoints) {
+      await endpoint.dispose();
+    }
+  }
+
+  _EndpointHud _endpointFor(String endpointId) =>
+      _endpoints.putIfAbsent(endpointId, () {
+        final token = _tokens.putIfAbsent(endpointId, () {
+          _nextToken += 1;
+          return 'h$_nextToken';
+        });
+        final surface = _ScopedSurface(
+          router: this,
+          prefix: '$token$hudScopeSeparator',
+        );
+        final session = HudSession(
+          arbiter: surface,
+          send: (message) => _sendFromSession(endpointId, surface, message),
+          preview: _preview == null ? null : (document) => _preview(document),
+          onWarning: (message) =>
+              _log?.call('[WorkBench][HudBridge] warning=$message'),
+        );
+        session.start();
+        return _EndpointHud(surface: surface, session: session);
+      });
+
+  void _sendFromSession(
+    String endpointId,
+    _ScopedSurface surface,
+    Map<String, Object?> message,
+  ) {
+    if (message['type'] == 'decision.response') {
+      final decisionId = message['decisionId'];
+      final expiresAt = decisionId is String
+          ? surface.takeDecisionDeadline(decisionId)
+          : null;
+      _outbound.sendDecision(
+        endpointId,
+        message,
+        expiresAt: expiresAt ?? _now().add(hudDefaultDecisionLifetime),
+      );
+      return;
+    }
+    _outbound.sendFeedback(endpointId, message);
+  }
+
+  void _sendCapabilities(String endpointId) {
+    _outbound.sendFeedback(
+      endpointId,
+      hudCapabilitiesJson(sliceMode: sliceMode, capabilities: _capabilities),
+    );
+  }
+
+  void _rejectSliceModeOff(String endpointId, Map<String, dynamic> json) {
+    final documentId = json['documentId'];
+    _outbound.sendFeedback(
+      endpointId,
+      hudRenderedJson(
+        documentId: documentId is String ? documentId : '',
+        status: HudRenderStatus.rejected,
+        warnings: const <String>[
+          'sliceModeOff: the HUD is not active on the glasses; '
+              'nothing was rendered',
+        ],
+      ),
+    );
+  }
+
+  void _routeRender(ArbiterRender render) {
+    final document = render.document;
+    if (document == null) {
+      return;
+    }
+    _ownerOf(document.documentId)?.surface.deliverRender(render, document);
+  }
+
+  void _routeDecision(ArbiterDecision decision) {
+    final documentId = decision.documentId;
+    if (documentId == null) {
+      return;
+    }
+    _ownerOf(documentId)?.surface.deliverDecision(decision);
+  }
+
+  _EndpointHud? _ownerOf(String scopedDocumentId) {
+    for (final endpoint in _endpoints.values) {
+      if (scopedDocumentId.startsWith(endpoint.surface.prefix)) {
+        return endpoint;
+      }
+    }
+    return null;
+  }
+}
+
+/// True for the inbound envelope types the HUD wire layer owns.
+bool isHudWireType(Object? type) => switch (type) {
+  'ui.render' ||
+  'ui.update' ||
+  'ui.clear' ||
+  'ui.preview' ||
+  'decision.request' => true,
+  _ => false,
+};
+
+final class _EndpointHud {
+  _EndpointHud({required this.surface, required this.session});
+
+  final _ScopedSurface surface;
+  final HudSession session;
+
+  Future<void> dispose() async {
+    await session.dispose();
+    await surface.close();
+  }
+}
+
+/// One endpoint's view of the shared arbiter. Namespaces document ids on
+/// the way in, strips them on the way out, and sees only its own renders
+/// and decisions.
+final class _ScopedSurface implements HudSurface {
+  _ScopedSurface({required this.router, required this.prefix});
+
+  final HudBridgeRouter router;
+  final String prefix;
+
+  final StreamController<ArbiterRender> _renders =
+      StreamController<ArbiterRender>.broadcast();
+  final StreamController<ArbiterDecision> _decisions =
+      StreamController<ArbiterDecision>.broadcast();
+
+  /// Scoped decision id → deadline for its `decision.response` retries.
+  final Map<String, DateTime> _decisionDeadlines = <String, DateTime>{};
+
+  @override
+  Stream<ArbiterRender> get renders => _renders.stream;
+
+  @override
+  Stream<ArbiterDecision> get decisions => _decisions.stream;
+
+  @override
+  void submit(HudDocument document) {
+    final arbiter = router._arbiter;
+    if (arbiter == null) {
+      return;
+    }
+    _recordDecisionDeadlines(document);
+    arbiter.submit(document.withDocumentId('$prefix${document.documentId}'));
+  }
+
+  @override
+  Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message) async {
+    final arbiter = router._arbiter;
+    if (arbiter == null) {
+      return const HudUpdateOutcome(
+        applied: false,
+        textUpdates: [],
+        warnings: [],
+      );
+    }
+    return arbiter.applyUpdate(
+      UiUpdateMessage(
+        documentId: '$prefix${message.documentId}',
+        revision: message.revision,
+        patches: message.patches,
+      ),
+    );
+  }
+
+  @override
+  void dismiss(String documentId) {
+    router._arbiter?.dismiss('$prefix$documentId');
+  }
+
+  void deliverRender(ArbiterRender render, HudDocument scopedDocument) {
+    if (_renders.isClosed) {
+      return;
+    }
+    _renders.add(
+      ArbiterRender(
+        layout: render.layout,
+        reason: render.reason,
+        document: scopedDocument.withDocumentId(
+          scopedDocument.documentId.substring(prefix.length),
+        ),
+      ),
+    );
+  }
+
+  void deliverDecision(ArbiterDecision decision) {
+    if (_decisions.isClosed) {
+      return;
+    }
+    final scopedId = decision.documentId!;
+    _decisions.add(
+      ArbiterDecision(
+        decisionId: decision.decisionId,
+        choiceId: decision.choiceId,
+        confirmed: decision.confirmed,
+        decidedAt: decision.decidedAt,
+        targetElementId: decision.targetElementId,
+        nonce: decision.nonce,
+        documentId: scopedId.substring(prefix.length),
+      ),
+    );
+  }
+
+  /// The retry deadline for [decisionId]'s response, consumed once.
+  DateTime? takeDecisionDeadline(String decisionId) =>
+      _decisionDeadlines.remove(decisionId);
+
+  void _recordDecisionDeadlines(HudDocument document) {
+    final submittedAt = router._now();
+    void visit(List<HudBlock> blocks) {
+      for (final block in blocks) {
+        switch (block) {
+          case HudChoiceBlock(:final decisionId?, :final ttl):
+            _decisionDeadlines[decisionId] = submittedAt.add(
+              ttl ?? document.ttl ?? hudDefaultDecisionLifetime,
+            );
+          case HudConfirmBlock(:final decisionId?, :final ttl):
+            _decisionDeadlines[decisionId] = submittedAt.add(
+              ttl ?? document.ttl ?? hudDefaultDecisionLifetime,
+            );
+          case HudStackBlock(:final children) ||
+              HudRowBlock(:final children) ||
+              HudTilesBlock(:final children) ||
+              HudCardBlock(:final children):
+            visit(children);
+          default:
+            break;
+        }
+      }
+    }
+
+    visit(document.blocks);
+    // Bound the map: a long-lived endpoint that never resolves decisions
+    // must not grow it without limit.
+    while (_decisionDeadlines.length > 64) {
+      _decisionDeadlines.remove(_decisionDeadlines.keys.first);
+    }
+  }
+
+  Future<void> close() async {
+    _decisionDeadlines.clear();
+    await _renders.close();
+    await _decisions.close();
+  }
+}

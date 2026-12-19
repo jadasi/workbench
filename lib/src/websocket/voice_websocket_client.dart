@@ -76,6 +76,22 @@ typedef VoiceWebSocketConnector =
     Future<WebSocket> Function(Uri uri, Map<String, Object> headers);
 
 typedef VoiceWebSocketInboundMessage = Future<void> Function(String message);
+
+/// Receives one decoded HUD wire envelope (`ui.*`, `decision.request`).
+/// The handler owns its own ordering and error containment; the client
+/// never awaits it, so HUD work cannot delay or close agent traffic.
+typedef VoiceWebSocketHudEnvelopeHandler =
+    void Function(Map<String, dynamic> envelope);
+
+/// HUD wire types the client hands to [VoiceWebSocketHudEnvelopeHandler].
+bool isVoiceWebSocketHudType(Object? type) => switch (type) {
+  'ui.render' ||
+  'ui.update' ||
+  'ui.clear' ||
+  'ui.preview' ||
+  'decision.request' => true,
+  _ => false,
+};
 typedef VoiceWebSocketInboundEventHandler =
     Future<void> Function(VoiceWebSocketInboundEvent event);
 
@@ -147,6 +163,11 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     VoiceWebSocketConnector connector = _connect,
     VoiceWebSocketInboundMessage? onInboundMessage,
     VoiceWebSocketInboundEventHandler? onInboundEvent,
+    VoiceWebSocketHudEnvelopeHandler? onHudEnvelope,
+    VoidCallback? onReady,
+    VoidCallback? onConnectionLost,
+    int maximumQueuedDecisions = 8,
+    Duration decisionRetryDelay = const Duration(seconds: 2),
     Duration connectionTimeout = const Duration(seconds: 10),
     Duration readyTimeout = const Duration(seconds: 10),
     Duration acknowledgementTimeout = const Duration(seconds: 10),
@@ -170,6 +191,11 @@ final class VoiceWebSocketClient extends ChangeNotifier {
        _connector = connector,
        _onInboundMessage = onInboundMessage,
        _onInboundEvent = onInboundEvent,
+       _onHudEnvelope = onHudEnvelope,
+       _onReady = onReady,
+       _onConnectionLost = onConnectionLost,
+       _maximumQueuedDecisions = maximumQueuedDecisions,
+       _decisionRetryDelay = decisionRetryDelay,
        _connectionTimeout = connectionTimeout,
        _readyTimeout = readyTimeout,
        _acknowledgementTimeout = acknowledgementTimeout,
@@ -182,6 +208,15 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   final VoiceWebSocketConnector _connector;
   final VoiceWebSocketInboundMessage? _onInboundMessage;
   final VoiceWebSocketInboundEventHandler? _onInboundEvent;
+  final VoiceWebSocketHudEnvelopeHandler? _onHudEnvelope;
+  final VoidCallback? _onReady;
+  final VoidCallback? _onConnectionLost;
+  final int _maximumQueuedDecisions;
+  final Duration _decisionRetryDelay;
+  final Queue<_QueuedDecisionResponse> _decisionQueue =
+      Queue<_QueuedDecisionResponse>();
+  Timer? _decisionRetryTimer;
+  bool _pumpingDecisions = false;
   final Duration _connectionTimeout;
   final Duration _readyTimeout;
   final Duration _acknowledgementTimeout;
@@ -252,6 +287,7 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _cancelOutboundQueue();
+    _clearDecisionQueue();
     await _closeSocket(reconnect: false);
     await _configStore.save(value);
     _manualDisconnect = false;
@@ -368,6 +404,7 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   Future<void> disconnect() async {
     _manualDisconnect = true;
     _cancelOutboundQueue();
+    _clearDecisionQueue();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     await _closeSocket(reconnect: false);
@@ -1034,6 +1071,19 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     if (type == 'message.error') {
       _handleRejection(decoded);
     }
+    if (isVoiceWebSocketHudType(type)) {
+      final hud = _onHudEnvelope;
+      if (hud != null && generation == _generation) {
+        try {
+          hud(decoded);
+        } on Object {
+          // HUD failures are contained so they can never close this
+          // endpoint's socket or delay its agent traffic.
+        }
+      }
+      _captureAndAcknowledgeEvent(decoded);
+      return;
+    }
     if (type is String &&
         (type.startsWith('connection.') || type == 'pong' || type == 'ping')) {
       return;
@@ -1089,6 +1139,12 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     if (ready != null && !ready.isCompleted) {
       ready.complete();
     }
+    try {
+      _onReady?.call();
+    } on Object {
+      // A HUD capability send must never affect connection readiness.
+    }
+    unawaited(_pumpDecisionQueue());
   }
 
   void _handleAcknowledgement(Map<String, dynamic> payload) {
@@ -1310,6 +1366,7 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     _socket = null;
     _subscription = null;
     _completePending(_AcknowledgementOutcome.connectionLost);
+    _notifyConnectionLost();
     final ready = _readyCompleter;
     if (ready != null && !ready.isCompleted) {
       ready.completeError(StateError('The WebSocket connection closed.'));
@@ -1343,6 +1400,9 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     _socket = null;
     await socket?.close();
     _completePending(_AcknowledgementOutcome.connectionLost);
+    if (socket != null) {
+      _notifyConnectionLost();
+    }
     final ready = _readyCompleter;
     if (ready != null && !ready.isCompleted) {
       if (_disposed || _manualDisconnect) {
@@ -1438,6 +1498,150 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     }
   }
 
+  /// Number of `decision.response` envelopes awaiting acknowledgement.
+  int get queuedDecisionCount => _decisionQueue.length;
+
+  /// Sends best-effort HUD feedback (`ui.rendered`, `ui.preview.result`,
+  /// `ui.capabilities`). Returns false, and drops the message, when the
+  /// connection is not ready: stale feedback is worthless after a reconnect.
+  bool sendHudFeedback(Map<String, Object?> message) {
+    final socket = _socket;
+    if (_disposed ||
+        !isReady ||
+        socket == null ||
+        socket.readyState != WebSocket.open) {
+      return false;
+    }
+    try {
+      socket.add(jsonEncode(message));
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Queues a `decision.response` for acknowledged delivery.
+  ///
+  /// The client adds a `request_id` that is reused across ambiguous retries
+  /// (timeout, connection loss). A `message.accepted` with `ok: true` or any
+  /// rejection is terminal: the bridge rejects late or replayed decisions,
+  /// and the phone never retries a rejected one. An explicit `agent_busy`
+  /// retries with a fresh request id. A response still queued at
+  /// [expiresAt] is dropped with no delivery claim. The queue is bounded;
+  /// when it is full the oldest entry is dropped.
+  void enqueueDecisionResponse(
+    Map<String, Object?> message, {
+    required DateTime expiresAt,
+  }) {
+    if (_disposed) {
+      return;
+    }
+    while (_decisionQueue.length >= _maximumQueuedDecisions) {
+      _decisionQueue.removeFirst();
+    }
+    _decisionQueue.add(
+      _QueuedDecisionResponse(
+        message: Map<String, Object?>.of(message),
+        expiresAt: expiresAt,
+      ),
+    );
+    unawaited(_pumpDecisionQueue());
+  }
+
+  Future<void> _pumpDecisionQueue() async {
+    if (_pumpingDecisions) {
+      return;
+    }
+    _pumpingDecisions = true;
+    try {
+      while (!_disposed && _decisionQueue.isNotEmpty) {
+        final head = _decisionQueue.first;
+        if (!DateTime.now().isBefore(head.expiresAt)) {
+          _decisionQueue.removeFirst();
+          continue;
+        }
+        final socket = _socket;
+        if (!isReady || socket == null || socket.readyState != WebSocket.open) {
+          return;
+        }
+        final requestId = head.requestId ??= _newRequestId();
+        final completer = Completer<_AcknowledgementOutcome>();
+        final timer = Timer(_acknowledgementTimeout, () {
+          final pending = _pending.remove(requestId);
+          if (pending != null && !pending.completer.isCompleted) {
+            pending.completer.complete(_AcknowledgementOutcome.timedOut);
+          }
+        });
+        _pending[requestId] = _PendingAcknowledgement(
+          completer: completer,
+          timer: timer,
+        );
+        try {
+          socket.add(
+            jsonEncode(<String, Object?>{
+              ...head.message,
+              'request_id': requestId,
+            }),
+          );
+        } on Object {
+          final pending = _pending.remove(requestId);
+          pending?.timer.cancel();
+          if (!(pending?.completer.isCompleted ?? true)) {
+            pending!.completer.complete(_AcknowledgementOutcome.connectionLost);
+          }
+        }
+        final outcome = await completer.future;
+        switch (outcome) {
+          case _AcknowledgementOutcome.accepted ||
+              _AcknowledgementOutcome.rejected ||
+              _AcknowledgementOutcome.cancelled:
+            if (_decisionQueue.isNotEmpty &&
+                identical(_decisionQueue.first, head)) {
+              _decisionQueue.removeFirst();
+            }
+          case _AcknowledgementOutcome.agentBusy:
+            // An explicit agent_busy is not a rejection: retry with a fresh
+            // request id until the decision expires.
+            head.requestId = null;
+            _decisionRetryTimer?.cancel();
+            _decisionRetryTimer = Timer(_decisionRetryDelay, () {
+              _decisionRetryTimer = null;
+              unawaited(_pumpDecisionQueue());
+            });
+            return;
+          case _AcknowledgementOutcome.connectionLost:
+            // Retried with the same request id on the next ready.
+            return;
+          case _AcknowledgementOutcome.timedOut:
+            // Ambiguous: retry with the same request id. The decision
+            // path never closes the socket, so agent traffic is untouched.
+            _decisionRetryTimer?.cancel();
+            _decisionRetryTimer = Timer(_decisionRetryDelay, () {
+              _decisionRetryTimer = null;
+              unawaited(_pumpDecisionQueue());
+            });
+            return;
+        }
+      }
+    } finally {
+      _pumpingDecisions = false;
+    }
+  }
+
+  void _clearDecisionQueue() {
+    _decisionRetryTimer?.cancel();
+    _decisionRetryTimer = null;
+    _decisionQueue.clear();
+  }
+
+  void _notifyConnectionLost() {
+    try {
+      _onConnectionLost?.call();
+    } on Object {
+      // HUD bookkeeping must never affect reconnect handling.
+    }
+  }
+
   String _newRequestId() {
     final random = List<int>.generate(12, (_) => _random.nextInt(256));
     final suffix = random
@@ -1459,6 +1663,7 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     _disposed = true;
     _manualDisconnect = true;
     _cancelOutboundQueue();
+    _clearDecisionQueue();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _configStore.removeListener(_configChanged);
@@ -1505,6 +1710,14 @@ final class _PendingAcknowledgement {
 
   final Completer<_AcknowledgementOutcome> completer;
   final Timer timer;
+}
+
+final class _QueuedDecisionResponse {
+  _QueuedDecisionResponse({required this.message, required this.expiresAt});
+
+  final Map<String, Object?> message;
+  final DateTime expiresAt;
+  String? requestId;
 }
 
 final class _QueuedAgentMessage {

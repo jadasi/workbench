@@ -43,7 +43,7 @@ typedef HudPreviewRender = Future<String?> Function(HudDocument document);
 /// bridge sender.
 final class HudSession {
   HudSession({
-    required DisplayArbiter arbiter,
+    required HudSurface arbiter,
     required HudOutboundSender send,
     HudRevisionRegistry? revisions,
     HudPreviewRender? preview,
@@ -54,7 +54,7 @@ final class HudSession {
        _preview = preview,
        _onWarning = onWarning;
 
-  final DisplayArbiter _arbiter;
+  final HudSurface _arbiter;
   final HudOutboundSender _send;
   final HudRevisionRegistry _revisions;
   final HudPreviewRender? _preview;

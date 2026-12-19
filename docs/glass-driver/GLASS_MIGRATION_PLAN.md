@@ -21,16 +21,17 @@ except the items below:
   document.
 - B4 hardware-free E2E: `HudSession` + in-process scenario suite +
   env-gated mock-server HUD rehearsal.
+- C0 bridge wiring: `HudSession` is attached to the live voice bridge, one
+  session per endpoint (`lib/src/glass/hud_bridge_router.dart`,
+  `lib/src/websocket/voice_websocket_hud_bridge.dart`), with `ui.capabilities`
+  and acknowledged `decision.response` feedback.
 - B5 documentation: `PHASE_B_WIRE_FORMAT.md`, the additive
   `VOICE_WEBSOCKET.md` section, and this status.
 
 Still open before Phase B is fully closed:
 
-- Bridge wiring: `HudSession` is not yet attached to
-  `voice_websocket_client.dart`; the session is exercised in-process and by
-  the mock server only.
 - Physical HUD validation on the Pixel/G2 pair (decision taps, TTL fallback,
-  slice-mode cycle) once a build with the wiring lands.
+  slice-mode cycle); the wiring is in place, so this is now C1.
 - Golden review waits on calibrated tokens (owner-gated); B6 Hermes tools are
   external work — the Hermes bridge plugin is not in this repository.
 

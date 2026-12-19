@@ -73,6 +73,7 @@ final class ArbiterDecision {
     required this.decidedAt,
     this.targetElementId,
     this.nonce,
+    this.documentId,
   });
 
   /// Correlation id from the semantic document.
@@ -96,6 +97,21 @@ final class ArbiterDecision {
   /// it in `decision.response` so the agent can correlate the answer with
   /// its own request (design system §6).
   final String? nonce;
+
+  /// The document that carried the decision. The bridge router uses it to
+  /// route the answer only to the endpoint that owns the document.
+  final String? documentId;
+}
+
+/// The surface a [HudSession] drives. [DisplayArbiter] implements it
+/// directly; the per-endpoint bridge router implements it with a view that
+/// namespaces document ids and filters both streams to one endpoint.
+abstract interface class HudSurface {
+  Stream<ArbiterRender> get renders;
+  Stream<ArbiterDecision> get decisions;
+  void submit(HudDocument document);
+  Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message);
+  void dismiss(String documentId);
 }
 
 /// The outcome of applying a `ui.update` (design system §3). [applied] is
@@ -123,7 +139,7 @@ final class _QueuedDocument {
 }
 
 /// Arbitrates HUD documents above the glass drivers.
-final class DisplayArbiter {
+final class DisplayArbiter implements HudSurface {
   DisplayArbiter({
     required this.driver,
     HudCompiler? compiler,
@@ -182,9 +198,11 @@ final class DisplayArbiter {
   bool _disposed = false;
 
   /// Emits every layout the arbiter pushes to the driver (preview/UI mirror).
+  @override
   Stream<ArbiterRender> get renders => _renders.stream;
 
   /// Emits user-resolved decisions for the protocol layer to route back.
+  @override
   Stream<ArbiterDecision> get decisions => _decisions.stream;
 
   /// The block-level nonce of the current document's decision block, when
@@ -241,6 +259,7 @@ final class DisplayArbiter {
   /// Submits a document for display. Validation happens in the constructor;
   /// this method applies dedupe, priority, and queue policy, then renders
   /// (immediately or via the queue).
+  @override
   void submit(HudDocument document) {
     if (_disposed) {
       return;
@@ -307,6 +326,7 @@ final class DisplayArbiter {
   /// `HudRevisionRegistry.checkAndRecord` before calling this, so a stale
   /// or duplicate revision never reaches the surface. An update for a
   /// document that is not the current surface is a no-op with a warning.
+  @override
   Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message) async {
     if (_disposed) {
       return const HudUpdateOutcome(
@@ -385,6 +405,7 @@ final class DisplayArbiter {
   /// Dismisses the CURRENT document when its id matches [documentId] — the
   /// `ui.clear` wire path. A non-current id warns and does nothing, so a
   /// stale clear can never tear down another document's surface.
+  @override
   void dismiss(String documentId) {
     if (_disposed) {
       return;
@@ -401,6 +422,21 @@ final class DisplayArbiter {
     _recentNonceKeys.removeWhere(
       (key) => key.startsWith('$documentId#'),
     );
+  }
+
+  /// Removes every queued and current document whose id passes [test].
+  /// The bridge router calls this when an endpoint is removed or edited, so
+  /// that endpoint's surfaces leave the glasses without touching any other
+  /// endpoint's documents.
+  void dismissMatching(bool Function(String documentId) test) {
+    if (_disposed) {
+      return;
+    }
+    _queue.removeWhere((queued) => test(queued.document.documentId));
+    final current = _currentDocument;
+    if (current != null && test(current.documentId)) {
+      dismiss(current.documentId);
+    }
   }
 
   // --- Expiry -----------------------------------------------------------------
@@ -699,6 +735,7 @@ final class DisplayArbiter {
         decidedAt: _now(),
         targetElementId: interactive.elementId,
         nonce: armedNonce,
+        documentId: _currentDocument?.documentId,
       ),
     );
   }

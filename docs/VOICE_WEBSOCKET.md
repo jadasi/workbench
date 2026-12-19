@@ -539,7 +539,7 @@ session ID. Use a synthetic secret and agent name for validation. The fixture
 uses unencrypted `ws://`; never expose its all-interface bind beyond a trusted
 local network.
 
-## HUD wire envelopes (Phase B)
+## HUD wire envelopes
 
 The same bridge carries the agent-driven HUD wire (additive; full reference in
 `docs/glass-driver/PHASE_B_WIRE_FORMAT.md`). Inbound `ui.render`, `ui.update`,
@@ -562,6 +562,21 @@ interference.
   channel and the legacy full-page writers are suspended; slice mode off
   returns to legacy behavior immediately. The phone-side Messages UI and the
   audio pipeline are never touched by HUD envelopes.
+- Attached to the bridge (Phase C0): each endpoint owns its own HUD session
+  and revision registry. Document ids are scoped per endpoint, a decision
+  answer goes only to the endpoint whose document carried it, and removing or
+  editing an endpoint clears only its documents. Nothing is persisted.
+- `ui.capabilities`: sent on every `connection.ready` (including after a
+  resume) and whenever slice mode changes. It carries the contract revision,
+  component catalog, display and document limits. No device identifiers,
+  battery state, or user content.
+- `decision.response` carries a phone-generated `request_id`, reused across
+  ambiguous retries. The bridge answers `message.accepted` (terminal) or
+  `message.error` (terminal, never retried). A response queued past its
+  decision TTL is dropped. The queue holds 8 per endpoint.
+- Slice mode off: HUD envelopes other than `ui.preview` get `ui.rendered`
+  `rejected` with a `sliceModeOff:` warning.
+- `ui.preview.result.png` is a `data:image/png;base64,` URI over the bridge.
 - Privacy: HUD envelopes carry no secrets. Preview images are synthetic
   renders; `decision.response` carries only ids and the block nonce.
 
@@ -575,6 +590,12 @@ MOCK_HUD_SCENARIO=tick MOCK_HUD_STEP_MS=500 \
 Scenarios (`card`, `tick`, `decision`, `stale`, `list`) push the scripted
 `ui.*`/`decision.request` sequence after `connection.ready`; the mock logs
 `hud_push_sent` lines and captured `decision.response` ids only — never
-transcripts, secrets, or payload bodies. The shared scenario builders live in
-`tool/hud_e2e_scenarios.dart`, the same bytes the in-process E2E suite
-asserts.
+transcripts, secrets, or payload bodies. It also logs
+`decision_response_received` (with `request_id_present=true|false`),
+`hud_capabilities_received`, `hud_rendered_received`, and
+`hud_preview_received bytes=<n>`: ids and counts only. A `decision.response`
+with a `request_id` is answered with `message.accepted`; set
+`MOCK_DECISION_REJECT=1` to answer `message.error` (`decision_rejected`)
+instead. `MOCK_ACK_DELAY_MS` delays either answer. The shared scenario
+builders live in `tool/hud_e2e_scenarios.dart`, the same bytes the
+in-process E2E suite asserts.

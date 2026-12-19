@@ -17,6 +17,7 @@
 /// Pure Dart, no Flutter imports.
 library;
 
+import 'glass_capabilities.dart';
 import 'hud_document.dart';
 import 'hud_lint.dart';
 
@@ -1444,4 +1445,71 @@ Map<String, dynamic> decisionResponseJson({
   'nonce': nonce,
   'choiceId': choiceId,
   'confirmed': confirmed,
+};
+
+/// Revision of the agent-facing HUD contract: the wire schema, component
+/// catalog, and lint codes an agent may rely on. Bump it whenever any of
+/// them changes; `ui.capabilities` advertises it and the C4 eval records it.
+const int hudContractRevision = 1;
+
+/// Every component `type` the wire parser accepts, in catalog order.
+/// `test/glass/hud_capabilities_test.dart` keeps this in step with the
+/// parser.
+const List<String> hudWireComponentTypes = <String>[
+  'text',
+  'keyValue',
+  'status',
+  'progress',
+  'list',
+  'choice',
+  'confirm',
+  'icon',
+  'divider',
+  'header',
+  'badge',
+  'footer',
+  'stat',
+  'spark',
+  'line',
+  'bar',
+  'stack',
+  'row',
+  'tiles',
+  'card',
+];
+
+/// Builds the outbound `ui.capabilities` envelope (Phase C0). The phone
+/// sends it on every `connection.ready`, including after a resume, and
+/// again whenever slice mode changes, so an agent can discover what the
+/// HUD supports before it renders.
+///
+/// Every value is static: the contract revision, the component catalog,
+/// document limits, and the device profile's display limits. It never
+/// carries a device identifier, battery state, or user content.
+Map<String, dynamic> hudCapabilitiesJson({
+  required bool sliceMode,
+  required GlassCapabilities capabilities,
+}) => {
+  'type': 'ui.capabilities',
+  'contractRevision': hudContractRevision,
+  'sliceMode': sliceMode,
+  'components': List<String>.unmodifiable(hudWireComponentTypes),
+  'display': <String, Object>{
+    'widthPx': 576,
+    'heightPx': 288,
+    'grayLevels': 16,
+    'maxTextContainers': 8,
+    'maxImageContainers': 4,
+    'holdGestures': capabilities.holdGestures,
+    'inPlaceTextUpdate': capabilities.inPlaceTextUpdate,
+  },
+  'limits': <String, int>{
+    'maxTextBytes': HudDocument.maximumTextBytes,
+    'maxBlocks': HudDocument.maximumBlocks,
+    'maxOptions': HudDocument.maximumOptions,
+    'maxListItems': HudDocument.maximumListItems,
+    'maxLineSeries': HudDocument.maximumLineSeries,
+    'maxBarEntries': HudDocument.maximumBarEntries,
+    'maxContainerDepth': HudDocument.maximumContainerDepth,
+  },
 };

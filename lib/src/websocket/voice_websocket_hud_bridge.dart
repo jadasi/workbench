@@ -1,0 +1,96 @@
+/// Phase C0 glue between the voice bridge and the glasses HUD router.
+///
+/// [VoiceWebSocketConnections] reports each endpoint's HUD envelopes and
+/// lifecycle to this bridge, which forwards them to a [HudBridgeRouter].
+/// The router's outbound feedback and decisions go back through the same
+/// connections, always to the endpoint that owns them. Nothing here shares
+/// a queue, timer, or ready gate across endpoints.
+library;
+
+import 'dart:convert';
+import 'dart:isolate';
+
+import '../glass/display_arbiter.dart';
+import '../glass/g2_driver.dart';
+import '../glass/hud_bridge_router.dart';
+import '../glass/hud_compiler.dart';
+import '../glass/hud_document.dart';
+import '../glass/preview/hud_preview_renderer.dart';
+import 'voice_websocket_connections.dart';
+
+final class VoiceWebSocketHudBridge
+    implements VoiceWebSocketHudListener, HudBridgeOutbound {
+  VoiceWebSocketHudBridge({void Function(String message)? log}) {
+    router = HudBridgeRouter(
+      outbound: this,
+      capabilities: g2DriverProfile.capabilities,
+      preview: renderPreviewDataUri,
+      log: log,
+    );
+  }
+
+  late final HudBridgeRouter router;
+
+  /// Set once the connections registry exists; it is constructed with this
+  /// bridge as its listener.
+  VoiceWebSocketConnections? connections;
+
+  /// Attaches the slice runtime's arbiter (slice mode on) or detaches it.
+  void attachArbiter(DisplayArbiter? arbiter) => router.attachArbiter(arbiter);
+
+  @override
+  void hudEnvelope(String endpointId, Map<String, dynamic> envelope) =>
+      router.enqueueInbound(endpointId, envelope);
+
+  @override
+  void endpointReady(String endpointId) => router.endpointReady(endpointId);
+
+  @override
+  void endpointConnectionLost(String endpointId) =>
+      router.endpointDisconnected(endpointId);
+
+  @override
+  void endpointRemoved(String endpointId) =>
+      router.removeEndpoint(endpointId);
+
+  @override
+  void sendFeedback(String endpointId, Map<String, Object?> message) {
+    connections?.sendHudFeedback(endpointId, message);
+  }
+
+  @override
+  void sendDecision(
+    String endpointId,
+    Map<String, Object?> message, {
+    required DateTime expiresAt,
+  }) {
+    connections?.sendDecisionResponse(
+      endpointId,
+      message,
+      expiresAt: expiresAt,
+    );
+  }
+
+  Future<void> dispose() => router.dispose();
+}
+
+/// Renders [document] at the G2 page size and returns it as a
+/// `data:image/png;base64,` URI. A remote agent cannot open a phone file
+/// path, so the bridge carries the preview inline in `ui.preview.result`'s
+/// `png` field. Pure Dart; never touches the glasses.
+///
+/// Rendering runs on a short-lived isolate so compile and PNG encoding never
+/// occupy the isolate that services BLE and audio callbacks.
+Future<String?> renderPreviewDataUri(HudDocument document) =>
+    Isolate.run(() => _renderPreviewDataUri(document));
+
+String _renderPreviewDataUri(HudDocument document) {
+  final profile = g2DriverProfile;
+  final layout = HudCompiler(profile: profile).compile(document);
+  final png = HudPreviewRenderer(
+    scale: 1,
+    cellWidthPixels: profile.cellWidthPixels,
+    cellHeightPixels: profile.cellHeightPixels,
+  ).renderPng(layout);
+  return 'data:image/png;base64,${base64Encode(png)}';
+}

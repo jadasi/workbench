@@ -20,6 +20,25 @@ final class VoiceWebSocketEndpointState {
   final int queuedMessageCount;
 }
 
+/// Receives one endpoint's HUD wire traffic and lifecycle (Phase C0).
+///
+/// Every call names its endpoint. Implementations keep endpoints isolated:
+/// no shared queue, ready gate, or ordered tail across endpoints.
+abstract interface class VoiceWebSocketHudListener {
+  /// A decoded HUD envelope (`ui.*`, `decision.request`) from [endpointId].
+  /// Never awaited by the client.
+  void hudEnvelope(String endpointId, Map<String, dynamic> envelope);
+
+  /// [endpointId] reached `connection.ready` (first connect or resume).
+  void endpointReady(String endpointId);
+
+  /// [endpointId] lost its socket; it will reconnect on its own.
+  void endpointConnectionLost(String endpointId);
+
+  /// [endpointId] was removed or its configuration replaced.
+  void endpointRemoved(String endpointId);
+}
+
 /// Owns a set of deliberately independent WebSocket clients.
 ///
 /// This class is only a routing registry. Every endpoint client owns its own
@@ -31,6 +50,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
     VoiceWebSocketConfigStore? configStore,
     VoiceWebSocketConnector connector = _connect,
     VoiceWebSocketInboundEventHandler? onInboundEvent,
+    VoiceWebSocketHudListener? hudListener,
     Duration readyTimeout = const Duration(seconds: 10),
     Duration acknowledgementTimeout = const Duration(seconds: 10),
     List<Duration> reconnectDelays = const <Duration>[
@@ -43,6 +63,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
   }) : _configStore = configStore ?? VoiceWebSocketConfigStore(),
        _connector = connector,
        _onInboundEvent = onInboundEvent,
+       _hudListener = hudListener,
        _readyTimeout = readyTimeout,
        _acknowledgementTimeout = acknowledgementTimeout,
        _reconnectDelays = reconnectDelays;
@@ -50,6 +71,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
   final VoiceWebSocketConfigStore _configStore;
   final VoiceWebSocketConnector _connector;
   final VoiceWebSocketInboundEventHandler? _onInboundEvent;
+  final VoiceWebSocketHudListener? _hudListener;
   final Duration _readyTimeout;
   final Duration _acknowledgementTimeout;
   final List<Duration> _reconnectDelays;
@@ -164,6 +186,24 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       throw StateError('The selected agent connection is unavailable.');
     }
     await managed.client.connect();
+  }
+
+  /// Sends best-effort HUD feedback to [endpointId] only. Returns false when
+  /// that endpoint is unknown or not ready.
+  bool sendHudFeedback(String endpointId, Map<String, Object?> message) =>
+      _connections[endpointId]?.client.sendHudFeedback(message) ?? false;
+
+  /// Queues an acknowledged `decision.response` on [endpointId] only. It is
+  /// never sent to, or failed over to, another endpoint.
+  void sendDecisionResponse(
+    String endpointId,
+    Map<String, Object?> message, {
+    required DateTime expiresAt,
+  }) {
+    _connections[endpointId]?.client.enqueueDecisionResponse(
+      message,
+      expiresAt: expiresAt,
+    );
   }
 
   Future<void> disconnectEndpoint(String endpointId) async {
@@ -409,6 +449,15 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       readyTimeout: _readyTimeout,
       acknowledgementTimeout: _acknowledgementTimeout,
       reconnectDelays: _reconnectDelays,
+      onHudEnvelope: _hudListener == null
+          ? null
+          : (envelope) => _hudListener.hudEnvelope(endpoint.id, envelope),
+      onReady: _hudListener == null
+          ? null
+          : () => _hudListener.endpointReady(endpoint.id),
+      onConnectionLost: _hudListener == null
+          ? null
+          : () => _hudListener.endpointConnectionLost(endpoint.id),
       onInboundEvent: (event) {
         final handler = _onInboundEvent;
         if (handler == null) {
@@ -447,6 +496,11 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       return;
     }
     managed.client.removeListener(managed.listener);
+    try {
+      _hudListener?.endpointRemoved(endpointId);
+    } on Object {
+      // HUD teardown failures never block endpoint removal.
+    }
     await managed.client.close();
   }
 

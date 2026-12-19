@@ -45,6 +45,7 @@ import 'websocket/selected_agent_transcript_session.dart';
 import 'websocket/voice_websocket_client.dart';
 import 'websocket/voice_websocket_config.dart';
 import 'websocket/voice_websocket_connections.dart';
+import 'websocket/voice_websocket_hud_bridge.dart';
 import 'websocket/websocket_message_store.dart';
 
 enum WearableGestureAction { ignore, finishMemo, requestAgentSummary }
@@ -436,10 +437,15 @@ base class WearableController extends ChangeNotifier
        _agentExchangeStore = agentExchangeStore ?? AgentExchangeStore() {
     _sharedAudioExportStore.addListener(_sharedStorageChanged);
     _runtime = AppRuntimeCoordinator(log: addLog);
+    _hudBridge = VoiceWebSocketHudBridge(
+      log: (message) => addLog('Glass HUD', message),
+    );
     _voiceWebSocket = VoiceWebSocketConnections(
       configStore: voiceWebSocketConfigStore,
       onInboundEvent: _handleInboundWebSocketEvent,
+      hudListener: _hudBridge,
     );
+    _hudBridge.connections = _voiceWebSocket;
     _voiceWebSocket.addListener(_voiceWebSocketChanged);
     _conversationAnalysis = ConversationAnalysisService(
       log: addLog,
@@ -588,6 +594,7 @@ base class WearableController extends ChangeNotifier
   final AgentExchangeStore _agentExchangeStore;
   late final AppRuntimeCoordinator _runtime;
   late final VoiceWebSocketConnections _voiceWebSocket;
+  late final VoiceWebSocketHudBridge _hudBridge;
   late final ConversationAnalysisService _conversationAnalysis;
   late final MossConversationArchive _mossConversations;
   late final VoiceMemoService _voiceMemo;
@@ -2190,8 +2197,15 @@ base class WearableController extends ChangeNotifier
         log: (message) => addLog('Glass HUD', message),
       );
       _sliceRuntime = runtime;
-      unawaited(runtime.activate());
+      unawaited(
+        runtime.activate().then((_) {
+          if (identical(_sliceRuntime, runtime) && runtime.active) {
+            _hudBridge.attachArbiter(runtime.arbiter);
+          }
+        }),
+      );
     } else {
+      _hudBridge.attachArbiter(null);
       unawaited(_sliceRuntime?.deactivate());
       _glassesStatusQueue.setPaused(false, owner: 'slice');
     }
@@ -3899,6 +3913,7 @@ base class WearableController extends ChangeNotifier
     _sharedAudioExportStore.removeListener(_sharedStorageChanged);
     _voiceWebSocket.removeListener(_voiceWebSocketChanged);
     _glassesStatusQueue.dispose();
+    unawaited(_hudBridge.dispose());
     unawaited(_sliceRuntime?.dispose());
     _sharedAudioExportStore.dispose();
     _scanTimer?.cancel();

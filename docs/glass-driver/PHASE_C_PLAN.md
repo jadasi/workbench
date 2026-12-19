@@ -91,10 +91,11 @@ voice-bridge isolation rules:
 - Inbound HUD types (`ui.render`, `ui.update`, `ui.clear`, `ui.preview`,
   `decision.response` where applicable) route only through the owning
   endpoint's session; unknown inbound types keep today's swallow behavior.
-- Outbound feedback (`ui.rendered`, `ui.preview.result`, `decision.response`)
-  reuses the bounded FIFO, acknowledgement discipline, and request-ID rules
-  already pinned for agent messages. A decision response past TTL is dropped
-  on the phone (no send, no delivery claim).
+- Outbound feedback (`ui.rendered`, `ui.preview.result`) is best-effort.
+  `decision.response` uses its own bounded per-endpoint queue with the
+  acknowledgement discipline and request-ID rules already pinned for agent
+  messages. A decision response past TTL is dropped on the phone (no send,
+  no delivery claim). *(Done, C0: see `PHASE_B_WIRE_FORMAT.md`.)*
 - Never route a HUD document or decision restored after app/process restart;
   only live sessions in the current process render or answer.
 - Slice-mode gate stays the only switch: with slice mode off, HUD inbound is

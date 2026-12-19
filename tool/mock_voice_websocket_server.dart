@@ -20,6 +20,7 @@ Future<void> main() async {
   final acknowledgementDelay = Duration(
     milliseconds: int.parse(environment['MOCK_ACK_DELAY_MS'] ?? '0'),
   );
+  final decisionReject = environment['MOCK_DECISION_REJECT'] == '1';
   final hudScenario = environment['MOCK_HUD_SCENARIO'];
   final hudStepDelay = Duration(
     milliseconds: int.parse(environment['MOCK_HUD_STEP_MS'] ?? '500'),
@@ -42,6 +43,7 @@ Future<void> main() async {
         proactiveDelay: Duration(milliseconds: proactiveDelayMs),
         hudScenario: hudScenario,
         hudStepDelay: hudStepDelay,
+        decisionReject: decisionReject,
       );
     } on Object {
       request.response.statusCode = HttpStatus.badRequest;
@@ -64,6 +66,7 @@ void _serveSocket(
   Duration proactiveDelay = Duration.zero,
   String? hudScenario,
   Duration hudStepDelay = Duration.zero,
+  bool decisionReject = false,
 }) {
   var eventId = 0;
   socket.add(
@@ -84,13 +87,14 @@ void _serveSocket(
         Future<void>.delayed(
           Duration(milliseconds: step.step * hudStepDelay.inMilliseconds),
           () {
-          if (socket.readyState != WebSocket.open) {
-            return;
-          }
-          final type = step.message['type'];
-          stdout.writeln('hud_push_sent step=${step.step} type=$type');
-          socket.add(jsonEncode(step.message));
-        });
+            if (socket.readyState != WebSocket.open) {
+              return;
+            }
+            final type = step.message['type'];
+            stdout.writeln('hud_push_sent step=${step.step} type=$type');
+            socket.add(jsonEncode(step.message));
+          },
+        );
       }
     }
   }
@@ -129,11 +133,66 @@ void _serveSocket(
     }
     if (type == 'decision.response') {
       // Synthetic scenario data only; never log transcripts or secrets.
+      final decisionRequestId = decoded['request_id'];
       stdout.writeln(
         'decision_response_received '
         'decision_id=${decoded['decisionId']} '
         'choice_id=${decoded['choiceId']} '
-        'confirmed=${decoded['confirmed']}',
+        'confirmed=${decoded['confirmed']} '
+        'request_id_present=${decisionRequestId is String}',
+      );
+      if (decisionRequestId is String) {
+        if (acknowledgementDelay > Duration.zero) {
+          await Future<void>.delayed(acknowledgementDelay);
+        }
+        if (socket.readyState != WebSocket.open) {
+          return;
+        }
+        if (decisionReject) {
+          socket.add(
+            jsonEncode(<String, Object>{
+              'type': 'message.error',
+              'request_id': decisionRequestId,
+              'error': <String, Object>{'code': 'decision_rejected'},
+            }),
+          );
+        } else {
+          socket.add(
+            jsonEncode(<String, Object>{
+              'type': 'message.accepted',
+              'request_id': decisionRequestId,
+              'ok': true,
+              'result': <String, Object>{'sent': true},
+            }),
+          );
+        }
+      }
+      return;
+    }
+    if (type == 'ui.capabilities') {
+      final components = decoded['components'];
+      stdout.writeln(
+        'hud_capabilities_received '
+        'contract_revision=${decoded['contractRevision']} '
+        'slice_mode=${decoded['sliceMode']} '
+        'components=${components is List ? components.length : 0}',
+      );
+      return;
+    }
+    if (type == 'ui.rendered') {
+      final lint = decoded['lint'];
+      stdout.writeln(
+        'hud_rendered_received '
+        'document_id=${decoded['documentId']} '
+        'status=${decoded['status']} '
+        'lint=${lint is List ? lint.length : 0}',
+      );
+      return;
+    }
+    if (type == 'ui.preview.result') {
+      final png = decoded['png'];
+      stdout.writeln(
+        'hud_preview_received bytes=${png is String ? png.length : 0}',
       );
       return;
     }
