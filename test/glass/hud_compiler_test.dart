@@ -184,7 +184,7 @@ void main() {
       expect(element.subRows.first.value, '82%');
     });
 
-    test('choice block emits prompt and option elements with bindings', () {
+    test('choice block emits one fixed frame element with bindings', () {
       final compiler = HudCompiler(profile: previewTestProfile);
       final layout = compiler.compile(
         HudDocument(
@@ -209,9 +209,14 @@ void main() {
         ),
         now: fixedNow,
       );
-      expect(layout.elementById('c-prompt'), isNotNull);
+      // The fixed decision frame (design system §5.3, §6) is one element:
+      // the prompt rides in its text above the stacked answers.
+      expect(layout.elementById('c-prompt'), isNull);
       final choice = layout.elementById('c')!;
       expect(choice.kind, LayoutElementKind.choice);
+      expect(choice.text, 'Send it?');
+      expect(choice.subRows, hasLength(2));
+      expect(choice.rect.rowSpan, 3); // 1 prompt row + 2 answers.
       expect(choice.decisionId, 'd1');
       expect(choice.focusItemId, 'yes');
       expect(
@@ -1265,6 +1270,115 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('HudCompiler fixed decision frame (B0c slice 5)', () {
+    PageLayout compileDoc(HudDocument document, {bool paging = false}) =>
+        HudCompiler(profile: profileWithout(paging: paging)).compile(
+          document,
+          now: fixedNow,
+        );
+
+    test('confirm frame keeps prompt, answers, and cancel focus in one rect', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Delete?',
+              decisionId: 'd1',
+            ),
+          ],
+        ),
+      );
+      // One frame element: no separate prompt element, no answer elements.
+      expect(layout.elements, hasLength(1));
+      final frame = layout.elements.single;
+      expect(frame.elementId, 'k');
+      expect(frame.kind, LayoutElementKind.choice);
+      expect(frame.text, 'Delete?');
+      expect(frame.subRows.map((row) => row.itemId), <String>[
+        'k-confirm',
+        'k-cancel',
+      ]);
+      // Safe default: focus starts on cancel.
+      expect(frame.focusItemId, 'k-cancel');
+      expect(frame.rect.rowSpan, 3); // 1 prompt row + 2 answers.
+      expect(frame.decisionId, 'd1');
+    });
+
+    test('a wrapped prompt stays inside the frame rect', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'word ' * 20, // wraps across several rows at 48 cols
+              options: <HudChoiceOption>[
+                HudChoiceOption(optionId: id('a'), label: 'A'),
+                HudChoiceOption(optionId: id('b'), label: 'B'),
+              ],
+            ),
+          ],
+        ),
+      );
+      final frame = layout.elements.single;
+      final promptLines = frame.text!.split('\n');
+      expect(promptLines.length, greaterThan(1));
+      expect(frame.rect.rowSpan, promptLines.length + 2);
+      expect(frame.subRows, hasLength(2));
+    });
+
+    test('paged choices keep the frame with a windowed answer stack', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'Pick one',
+              decisionId: 'd1',
+              options: <HudChoiceOption>[
+                for (var i = 1; i <= 8; i++)
+                  HudChoiceOption(optionId: id('o$i'), label: 'option $i'),
+              ],
+              selectedOptionId: id('o8'),
+            ),
+          ],
+        ),
+        paging: true,
+      );
+      final frame = layout.elements.single;
+      expect(frame.kind, LayoutElementKind.list);
+      expect(frame.text, 'Pick one');
+      expect(frame.subRows, isNotEmpty);
+      expect(frame.subRows.length, lessThan(8));
+      expect(frame.truncated, isTrue);
+      expect(frame.focusItemId, 'o8');
+      expect(frame.rect.rowSpan, 1 + frame.subRows.length);
+    });
+
+    test('content after a decision starts below the frame', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Delete?',
+              decisionId: 'd1',
+            ),
+            HudTextBlock(elementId: id('t'), text: 'after'),
+          ],
+        ),
+      );
+      final frame = layout.elementById('k')!;
+      final after = layout.elementById('t')!;
+      // One blank separator row sits between adjacent top-level blocks.
+      expect(after.rect.row, frame.rect.row + frame.rect.rowSpan + 1);
     });
   });
 

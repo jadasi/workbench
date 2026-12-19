@@ -388,15 +388,13 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
 
 /// Characters dropped from [element] relative to its source block text,
 /// when the element's text is recoverable. The compiler synthesizes some
-/// element ids (`<block>-prompt`); strip those suffixes to find the
-/// source. Returns null when no character count is meaningful.
+/// element ids (`<block>-title` for card titles); strip those suffixes to
+/// find the source. Returns null when no character count is meaningful.
 int? _droppedCharacters(HudDocument document, LayoutElement element) {
   var elementId = element.elementId;
-  for (final suffix in ['-prompt', '-title']) {
-    if (elementId.endsWith(suffix)) {
-      elementId = elementId.substring(0, elementId.length - suffix.length);
-      break;
-    }
+  const titleSuffix = '-title';
+  if (elementId.endsWith(titleSuffix)) {
+    elementId = elementId.substring(0, elementId.length - titleSuffix.length);
   }
   final source = _findBlock(document.blocks, elementId);
   final sourceText = switch (source) {

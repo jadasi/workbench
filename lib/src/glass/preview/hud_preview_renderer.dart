@@ -220,17 +220,29 @@ final class HudPreviewRenderer {
           drawText('$percent%', element.rect.column + trackCells + 1, barRow);
         case LayoutElementKind.list:
         case LayoutElementKind.choice:
+          // Fixed decision frame (design system §5.3, §6): the prompt
+          // rides in the frame element's text above the stacked answers;
+          // the selected row carries the text-path cursor.
+          final promptLines =
+              (element.text == null || element.text!.isEmpty)
+                  ? const <String>[]
+                  : element.text!.split('\n');
+          var answerRow = row;
+          for (final promptLine in promptLines) {
+            drawText(promptLine, element.rect.column, answerRow);
+            answerRow += 1;
+          }
           for (var i = 0; i < element.subRows.length; i++) {
             final subRow = element.subRows[i];
             if (subRow.selected) {
-              drawText('> ${subRow.label}', element.rect.column, row + i, invert: true);
+              drawText('> ${subRow.label}', element.rect.column, answerRow + i, invert: true);
             } else {
-              drawText('  ${subRow.label}', element.rect.column, row + i);
+              drawText('  ${subRow.label}', element.rect.column, answerRow + i);
             }
           }
           if (element.truncated && element.subRows.isNotEmpty) {
             // Mark that the window hides more items.
-            final lastRow = row + element.subRows.length - 1;
+            final lastRow = answerRow + element.subRows.length - 1;
             drawText(
               '...',
               columns - 3,

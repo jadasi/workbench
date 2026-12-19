@@ -231,7 +231,7 @@ current document model cannot produce:
 | Screen | Gap |
 | --- | --- |
 | confirm_high_risk | `HudConfirmBlock` now carries `risk`, `ttl`, and `nonce` (B0c slice 1), but has no amount or stakes field. |
-| All decisions | Deadline and risk reach the header status strip (B0c slice 1). The fixed decision frame (subject, prompt, stacked answers, cursor) is not a compiler layout. |
+| All decisions | The fixed decision frame (prompt, stacked answers, cursor) is now one compiler layout (B0c slice 5); deadline and risk ride the header status strip (slice 1). The subject band raster waits on the image path, and the agent-name header needs an agent field on decision blocks (wire B2). |
 | choice_paged | §5.5 calls for a firmware list. Direct BLE has no list container, so the target is text plus a raster cursor. |
 | Read-only footers | Provenance (source, freshness) now compiles to the footer (B0c slice 1). |
 | Header status strip | Countdown and risk tags now render in the header status line (B0c slice 1). `statusIconIds` exist but nothing renders them for pixel drivers. |

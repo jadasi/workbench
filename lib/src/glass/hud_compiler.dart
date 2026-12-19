@@ -658,12 +658,14 @@ final class _CompileRun {
         if (!reserve(promptLines.length + 1)) {
           break;
         }
-        addTextElement(
-          '${block.elementId.value}-prompt',
-          promptLines,
-          column: column,
-          width: width,
-        );
+        // The fixed decision frame (design system §5.3, §6): prompt and
+        // stacked answers render as one layout, identical for every
+        // decision. The prompt rows belong to the frame rect below; the
+        // selected answer carries the cursor (focusItemId). Pixel drivers
+        // restyle the frame (subject band, borders, dot cursor); text
+        // drivers render the prompt above the answers.
+        final frameRow = cursor;
+        cursor += promptLines.length;
         final window = _selectionWindow(
           count: options.length,
           selectedIndex: options.indexWhere(
@@ -673,6 +675,24 @@ final class _CompileRun {
           paging: paging,
         );
         if (window.space <= 0) {
+          // Unreachable after reserve(prompt + 1), but degrade to a
+          // prompt-only frame rather than dropping the prompt.
+          elements.add(
+            LayoutElement(
+              elementId: block.elementId.value,
+              kind: LayoutElementKind.choice,
+              rect: CellRect(
+                column: column,
+                row: frameRow,
+                columnSpan: width,
+                rowSpan: promptLines.length,
+              ),
+              pageIndex: pageIndex,
+              text: promptLines.join('\n'),
+              decisionId: decisionValue,
+              truncated: true,
+            ),
+          );
           break;
         }
         final subRows = <LayoutSubRow>[];
@@ -702,11 +722,12 @@ final class _CompileRun {
                 : LayoutElementKind.choice,
             rect: CellRect(
               column: column,
-              row: cursor,
+              row: frameRow,
               columnSpan: width,
-              rowSpan: window.space,
+              rowSpan: promptLines.length + window.space,
             ),
             pageIndex: pageIndex,
+            text: promptLines.join('\n'),
             subRows: subRows,
             focusItemId: selectedId,
             decisionId: decisionValue,
