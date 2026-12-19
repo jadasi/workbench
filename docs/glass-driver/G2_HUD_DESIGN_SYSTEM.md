@@ -279,6 +279,17 @@ Defined now so the done-gate is testable:
   back.** Single tap answers with the focused option; hold moves/claims focus
   (on a decision, hold-to-focus must happen before tap can answer); double-tap
   backs out / cancels; swipe pages.
+- v3.2 amendment (owner, 2026-12-19, after the first C1 hardware run):
+  - Hold cycles focus and wraps, so every option stays reachable.
+  - On a decision with only one page, swipe up and down also move focus,
+    because there is nothing to page. These swipes never count toward
+    arming a high-risk confirm where hold is proven.
+  - After an answer, the decision is replaced by a receipt:
+    `<answer> · sending` until the agent acknowledges, then
+    `<answer> · sent` (or `· not delivered` on rejection, or when no
+    acknowledgement arrives by the decision deadline) for about two
+    seconds, then the surface falls back. Delivery is never claimed before
+    the acknowledgement.
 - High-risk confirm therefore requires a deliberate hold-to-focus step before
   tap can answer; a stray tap alone can never confirm `risk: high`. `risk:
   low` and `med` answer on a single tap of the focused option.

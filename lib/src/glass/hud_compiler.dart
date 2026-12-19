@@ -152,7 +152,9 @@ final class HudCompiler {
     //
     // Two branches, selected by the holdGestures capability:
     // - Hold delivery proven: hold claims focus (scoped), swipe pages
-    //   (global bindings below only).
+    //   (global bindings below). When there is only one page, swipe also
+    //   moves focus (scoped), because there is nothing to page (owner,
+    //   2026-12-19). Swipes never arm a high-risk confirm in this branch.
     // - Hold delivery unproven (default): swipe cycles focus (scoped, and
     //   therefore wins over paging while interactive), the degraded branch
     //   of §6.
@@ -166,6 +168,22 @@ final class HudCompiler {
             targetElementId: run.interactiveElementId,
           ),
         );
+        if (run.pageCount <= 1) {
+          bindings.add(
+            GestureBinding(
+              kind: GestureKind.swipeUp,
+              action: LayoutAction.moveSelectionUp,
+              targetElementId: run.interactiveElementId,
+            ),
+          );
+          bindings.add(
+            GestureBinding(
+              kind: GestureKind.swipeDown,
+              action: LayoutAction.moveSelectionDown,
+              targetElementId: run.interactiveElementId,
+            ),
+          );
+        }
       } else {
         bindings.add(
           GestureBinding(

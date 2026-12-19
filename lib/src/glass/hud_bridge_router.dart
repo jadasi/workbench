@@ -55,11 +55,13 @@ abstract interface class HudBridgeOutbound {
 
   /// A `decision.response`, delivered with acknowledgement and retried with
   /// the same request id until [expiresAt]. Past [expiresAt] it is dropped
-  /// with no delivery claim.
+  /// with no delivery claim. [onDelivery] reports the terminal outcome once:
+  /// true only for a positive acknowledgement.
   void sendDecision(
     String endpointId,
     Map<String, Object?> message, {
     required DateTime expiresAt,
+    void Function(bool delivered)? onDelivery,
   });
 }
 
@@ -282,10 +284,21 @@ final class HudBridgeRouter {
       final expiresAt = decisionId is String
           ? surface.takeDecisionDeadline(decisionId)
           : null;
+      final scopedDocumentId = decisionId is String
+          ? surface.takeAnsweredDocument(decisionId)
+          : null;
       _outbound.sendDecision(
         endpointId,
         message,
         expiresAt: expiresAt ?? _now().add(hudDefaultDecisionLifetime),
+        // The glasses show the answer as sending until this reports.
+        onDelivery: scopedDocumentId == null || decisionId is! String
+            ? null
+            : (delivered) => _arbiter?.reportDecisionDelivery(
+                scopedDocumentId,
+                decisionId,
+                delivered: delivered,
+              ),
       );
       return;
     }
@@ -379,6 +392,10 @@ final class _ScopedSurface implements HudSurface {
   /// Scoped decision id → deadline for its `decision.response` retries.
   final Map<String, DateTime> _decisionDeadlines = <String, DateTime>{};
 
+  /// Decision id → scoped id of the document it was answered on, for the
+  /// delivery receipt.
+  final Map<String, String> _answeredDocuments = <String, String>{};
+
   @override
   Stream<ArbiterRender> get renders => _renders.stream;
 
@@ -439,6 +456,10 @@ final class _ScopedSurface implements HudSurface {
       return;
     }
     final scopedId = decision.documentId!;
+    _answeredDocuments[decision.decisionId] = scopedId;
+    while (_answeredDocuments.length > 16) {
+      _answeredDocuments.remove(_answeredDocuments.keys.first);
+    }
     _decisions.add(
       ArbiterDecision(
         decisionId: decision.decisionId,
@@ -451,6 +472,10 @@ final class _ScopedSurface implements HudSurface {
       ),
     );
   }
+
+  /// The scoped document [decisionId] was answered on, consumed once.
+  String? takeAnsweredDocument(String decisionId) =>
+      _answeredDocuments.remove(decisionId);
 
   /// The retry deadline for [decisionId]'s response, consumed once.
   DateTime? takeDecisionDeadline(String decisionId) =>

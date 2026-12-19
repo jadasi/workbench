@@ -486,6 +486,21 @@ void main() {
       await pump();
       expect(decisions.single.choiceId, 'c-cancel');
       expect(decisions.single.confirmed, isFalse);
+      // One answer per decision: the receipt replaced it, so ask again.
+      expect(
+        arbiter.currentLayout!.elements.map((e) => e.text).join(' '),
+        contains('Cancel · sending'),
+      );
+      arbiter.submit(
+        HudDocument(
+          documentId: 'confirm-doc',
+          nonce: 'ask-again',
+          blocks: <HudBlock>[
+            HudConfirmBlock(elementId: id('c'), prompt: 'Delete?', decisionId: 'd9'),
+          ],
+        ),
+      );
+      await pump();
 
       // Move focus to confirm, then tap.
       arbiter.onGesture(
@@ -968,6 +983,258 @@ void main() {
             .length,
         rendersBefore,
       );
+    });
+  });
+
+  group('answer receipts, hold wrap, one-page swipe selection', () {
+    InputEvent gesture(GestureKind kind) => InputEvent(
+      kind: kind,
+      surface: InputSurface.glassTemple,
+      occurredAt: clock,
+    );
+
+    Future<(DisplayArbiter, List<ArbiterDecision>)> make({
+      bool holdCapable = false,
+      Duration receiptHold = const Duration(milliseconds: 50),
+      HudDocument? fallback,
+    }) async {
+      final profile = holdCapable
+          ? GlassDeviceProfile(
+              deviceId: 'receipt-test',
+              displayName: 'Receipt HUD',
+              metrics: DeviceMetrics(columnCount: 48, rowCount: 8),
+              capabilities: GlassCapabilities(
+                textPages: true,
+                choiceGestures: true,
+                holdGestures: true,
+              ),
+            )
+          : null;
+      final d = profile == null
+          ? MockGlassDriver(clock: () => clock)
+          : MockGlassDriver(profile: profile, clock: () => clock);
+      await d.connect(const GlassTarget(driverId: 'receipt-test'));
+      final a = DisplayArbiter(
+        driver: d,
+        now: () => clock,
+        onWarning: warnings.add,
+        receiptHold: receiptHold,
+        fallbackDocument: fallback,
+      );
+      a.start();
+      await pump();
+      final decisions = <ArbiterDecision>[];
+      final sub = a.decisions.listen(decisions.add);
+      addTearDown(() async {
+        await sub.cancel();
+        await a.dispose();
+        await d.dispose();
+      });
+      return (a, decisions);
+    }
+
+    String text(DisplayArbiter a) =>
+        a.currentLayout?.elements.map((e) => e.text).join(' ') ?? '';
+
+    Future<void> answerFirstOption(DisplayArbiter a) async {
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+    }
+
+    test('choice answer shows the option label as sending', () async {
+      final (a, decisions) = await make();
+      a.submit(choiceDoc());
+      await pump();
+      await answerFirstOption(a);
+      expect(decisions.single.choiceId, 'yes');
+      expect(text(a), contains('Yes · sending'));
+      expect(a.currentDocument?.documentId, 'choice-doc');
+    });
+
+    test(
+      'delivered report shows sent, then falls back after the hold',
+      () async {
+        final fallback = textDoc(documentId: 'fallback');
+        final (a, _) = await make(fallback: fallback);
+        a.submit(choiceDoc());
+        await pump();
+        await answerFirstOption(a);
+        a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: true);
+        await pump();
+        expect(text(a), contains('Yes · sent'));
+        expect(text(a), isNot(contains('sending')));
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await pump();
+        expect(a.currentDocument?.documentId, 'fallback');
+        expect(text(a), isNot(contains('Yes')));
+      },
+    );
+
+    test('undelivered report shows not delivered', () async {
+      final (a, _) = await make();
+      a.submit(choiceDoc());
+      await pump();
+      await answerFirstOption(a);
+      a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: false);
+      await pump();
+      expect(text(a), contains('Yes · not delivered'));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await pump();
+      expect(text(a), isNot(contains('Yes')));
+    });
+
+    test('mismatched document or decision reports are ignored', () async {
+      final (a, _) = await make();
+      a.submit(choiceDoc());
+      await pump();
+      await answerFirstOption(a);
+      a.reportDecisionDelivery('choice-doc', 'other', delivered: true);
+      a.reportDecisionDelivery('other-doc', 'decision-1', delivered: true);
+      await pump();
+      expect(text(a), contains('Yes · sending'));
+      // The right report still settles afterwards.
+      a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: true);
+      await pump();
+      expect(text(a), contains('Yes · sent'));
+    });
+
+    test('a second report after settling is ignored', () async {
+      final (a, _) = await make(receiptHold: const Duration(seconds: 5));
+      a.submit(choiceDoc());
+      await pump();
+      await answerFirstOption(a);
+      a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: true);
+      a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: false);
+      await pump();
+      expect(text(a), contains('Yes · sent'));
+    });
+
+    test(
+      'a receipt with no report becomes not delivered at the deadline',
+      () async {
+        final (a, _) = await make(
+          receiptHold: const Duration(milliseconds: 400),
+        );
+        a.submit(choiceDoc(ttl: const Duration(seconds: 1)));
+        await pump();
+        await answerFirstOption(a);
+        expect(text(a), contains('Yes · sending'));
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        await pump();
+        expect(text(a), contains('Yes · not delivered'));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await pump();
+        expect(text(a), isNot(contains('Yes')));
+      },
+    );
+
+    test('a confirm answer shows the confirm label', () async {
+      final (a, decisions) = await make();
+      a.submit(confirmDoc());
+      await pump();
+      a.onGesture(gesture(GestureKind.swipeDown));
+      await pump();
+      await answerFirstOption(a);
+      expect(decisions.single.choiceId, 'c-confirm');
+      expect(text(a), contains('Confirm · sending'));
+    });
+
+    test('a cancel answer shows the cancel label', () async {
+      final (a, decisions) = await make();
+      a.submit(confirmDoc());
+      await pump();
+      await answerFirstOption(a);
+      expect(decisions.single.choiceId, 'c-cancel');
+      expect(text(a), contains('Cancel · sending'));
+    });
+
+    test('hold cycles focus and wraps on a hold-capable profile', () async {
+      final (a, decisions) = await make(holdCapable: true);
+      a.submit(choiceDoc());
+      await pump();
+      a.onGesture(gesture(GestureKind.longPress));
+      await pump();
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+      expect(decisions.last.choiceId, 'no');
+    });
+
+    test('hold twice wraps back to the first option', () async {
+      final (a, decisions) = await make(holdCapable: true);
+      a.submit(choiceDoc());
+      await pump();
+      a.onGesture(gesture(GestureKind.longPress));
+      await pump();
+      a.onGesture(gesture(GestureKind.longPress));
+      await pump();
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+      expect(decisions.last.choiceId, 'yes');
+    });
+
+    test('swipe selection still clamps at the edge', () async {
+      final (a, decisions) = await make(holdCapable: true);
+      a.submit(choiceDoc());
+      await pump();
+      for (var i = 0; i < 3; i++) {
+        a.onGesture(gesture(GestureKind.swipeDown));
+        await pump();
+      }
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+      expect(decisions.last.choiceId, 'no');
+    });
+
+    test('one-page hold-capable swipe moves selection', () async {
+      final (a, decisions) = await make(holdCapable: true);
+      a.submit(choiceDoc());
+      await pump();
+      a.onGesture(gesture(GestureKind.swipeDown));
+      await pump();
+      a.onGesture(gesture(GestureKind.swipeUp));
+      await pump();
+      a.onGesture(gesture(GestureKind.swipeDown));
+      await pump();
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+      expect(decisions.single.choiceId, 'no');
+    });
+
+    test(
+      'two swipes never arm a high-risk confirm when hold is proven',
+      () async {
+        final (a, decisions) = await make(holdCapable: true);
+        a.submit(confirmDoc(risk: HudRisk.high));
+        await pump();
+        a.onGesture(gesture(GestureKind.swipeDown));
+        await pump();
+        a.onGesture(gesture(GestureKind.swipeDown));
+        await pump();
+        a.onGesture(gesture(GestureKind.singleTap));
+        await pump();
+        expect(decisions, isEmpty);
+        expect(
+          warnings,
+          contains('high-risk tap ignored without hold-to-focus: decision-9'),
+        );
+      },
+    );
+
+    test('hold after swipes arms by claim and wraps focus to cancel', () async {
+      final (a, decisions) = await make(holdCapable: true);
+      a.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+      a.onGesture(gesture(GestureKind.swipeDown));
+      await pump();
+      a.onGesture(gesture(GestureKind.longPress));
+      await pump();
+      a.onGesture(gesture(GestureKind.singleTap));
+      await pump();
+      // The hold claim armed the decision; its wrap moved focus from
+      // confirm back to cancel, so the tap answers cancel.
+      expect(decisions, hasLength(1));
+      expect(decisions.single.choiceId, 'c-cancel');
+      expect(decisions.single.confirmed, isFalse);
     });
   });
 }

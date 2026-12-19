@@ -245,7 +245,7 @@ void main() {
       );
     });
 
-    test('hold-capable profile binds hold to focus, swipe stays paging', () {
+    test('hold-capable profile binds hold to focus; one page lets swipe move focus', () {
       final compiler = HudCompiler(
         profile: profileWithout(choiceGestures: true, holdGestures: true),
       );
@@ -285,16 +285,24 @@ void main() {
           ),
         ]),
       );
-      // The degraded swipe-selection bindings must not appear on a
-      // hold-capable profile.
+      // One page: nothing to page, so swipe moves focus too (owner,
+      // 2026-12-19). These swipes never arm a high-risk confirm.
       expect(
-        layout.bindings.where(
-          (binding) =>
-              binding.action == LayoutAction.moveSelectionUp ||
-              binding.action == LayoutAction.moveSelectionDown,
-        ),
-        isEmpty,
+        layout.bindings,
+        containsAll(<GestureBinding>[
+          GestureBinding(
+            kind: GestureKind.swipeUp,
+            action: LayoutAction.moveSelectionUp,
+            targetElementId: 'c',
+          ),
+          GestureBinding(
+            kind: GestureKind.swipeDown,
+            action: LayoutAction.moveSelectionDown,
+            targetElementId: 'c',
+          ),
+        ]),
       );
+      expect(layout.pageCount, 1);
     });
 
     test('degraded profile keeps swipe selection and never binds hold', () {

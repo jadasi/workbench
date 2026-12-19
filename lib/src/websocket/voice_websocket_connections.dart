@@ -201,10 +201,17 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
     String endpointId,
     Map<String, Object?> message, {
     required DateTime expiresAt,
+    void Function(bool delivered)? onDelivery,
   }) {
-    _connections[endpointId]?.client.enqueueDecisionResponse(
+    final client = _connections[endpointId]?.client;
+    if (client == null) {
+      onDelivery?.call(false);
+      return;
+    }
+    client.enqueueDecisionResponse(
       message,
       expiresAt: expiresAt,
+      onDelivery: onDelivery,
     );
   }
 

@@ -64,11 +64,18 @@ final class VoiceWebSocketHudBridge
     String endpointId,
     Map<String, Object?> message, {
     required DateTime expiresAt,
+    void Function(bool delivered)? onDelivery,
   }) {
-    connections?.sendDecisionResponse(
+    final connections = this.connections;
+    if (connections == null) {
+      onDelivery?.call(false);
+      return;
+    }
+    connections.sendDecisionResponse(
       endpointId,
       message,
       expiresAt: expiresAt,
+      onDelivery: onDelivery,
     );
   }
 

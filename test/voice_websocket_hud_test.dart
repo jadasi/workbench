@@ -376,6 +376,166 @@ void main() {
       await client.disconnect();
       expect(client.queuedDecisionCount, 0);
     });
+
+    group('delivery callbacks', () {
+      Map<String, Object?> response() => <String, Object?>{
+        'type': 'decision.response',
+      };
+      DateTime farFuture() => DateTime.now().add(const Duration(minutes: 1));
+
+      test('true exactly once on a positive acknowledgement', () async {
+        final client = await makeClient();
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        await _waitFor(() => server.received.isNotEmpty);
+        expect(calls, isEmpty);
+        server.sockets.single.add(
+          jsonEncode(<String, Object?>{
+            'type': 'message.accepted',
+            'request_id': server.received.single['request_id'],
+            'ok': true,
+          }),
+        );
+        await _waitFor(() => calls.isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(calls, <bool>[true]);
+      });
+
+      test('false exactly once on a rejection', () async {
+        final client = await makeClient();
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        await _waitFor(() => server.received.isNotEmpty);
+        server.sockets.single.add(
+          jsonEncode(<String, Object?>{
+            'type': 'message.error',
+            'request_id': server.received.single['request_id'],
+            'error': 'decision_expired',
+          }),
+        );
+        await _waitFor(() => calls.isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(calls, <bool>[false]);
+      });
+
+      test('agent_busy retries without settling, then true', () async {
+        final client = await makeClient(decisionRetryDelay: _fast);
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        await _waitFor(() => server.received.isNotEmpty);
+        server.sockets.single.add(
+          jsonEncode(<String, Object?>{
+            'type': 'message.error',
+            'request_id': server.received.first['request_id'],
+            'error': <String, Object?>{'code': 'agent_busy'},
+          }),
+        );
+        await _waitFor(() => server.received.length >= 2);
+        expect(calls, isEmpty);
+        server.sockets.single.add(
+          jsonEncode(<String, Object?>{
+            'type': 'message.accepted',
+            'request_id': server.received[1]['request_id'],
+            'ok': true,
+          }),
+        );
+        await _waitFor(() => calls.isNotEmpty);
+        expect(calls, <bool>[true]);
+      });
+
+      test('an acknowledgement timeout retries without settling', () async {
+        final client = await makeClient(
+          acknowledgementTimeout: const Duration(milliseconds: 50),
+        );
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        await _waitFor(() => server.received.length >= 2);
+        expect(calls, isEmpty);
+        expect(client.queuedDecisionCount, 1);
+      });
+
+      test('false when the decision expired before sending', () async {
+        final client = await makeClient();
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: DateTime.now().subtract(const Duration(seconds: 1)),
+          onDelivery: calls.add,
+        );
+        await _waitFor(() => calls.isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(calls, <bool>[false]);
+        expect(server.received, isEmpty);
+      });
+
+      test('false for the evicted entry on queue overflow', () async {
+        final client = await makeClient(
+          connect: false,
+          maximumQueuedDecisions: 1,
+        );
+        final first = <bool>[];
+        final second = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: first.add,
+        );
+        expect(first, isEmpty);
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: second.add,
+        );
+        expect(first, <bool>[false]);
+        expect(second, isEmpty);
+        expect(client.queuedDecisionCount, 1);
+        await client.disconnect();
+        expect(first, <bool>[false]);
+        expect(second, <bool>[false]);
+      });
+
+      test('false exactly once when disconnect clears the queue', () async {
+        final client = await makeClient(connect: false);
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        await client.disconnect();
+        expect(calls, <bool>[false]);
+        await client.disconnect();
+        expect(calls, <bool>[false]);
+      });
+
+      test('false immediately when the client is closed', () async {
+        final client = await makeClient(connect: false);
+        await client.close();
+        final calls = <bool>[];
+        client.enqueueDecisionResponse(
+          response(),
+          expiresAt: farFuture(),
+          onDelivery: calls.add,
+        );
+        expect(calls, <bool>[false]);
+      });
+    });
   });
 
   group('connections', () {

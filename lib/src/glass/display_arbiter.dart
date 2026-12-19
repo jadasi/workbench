@@ -46,6 +46,9 @@ enum ArbiterRenderReason {
 
   /// The queue advanced to the next pending document.
   queueAdvance,
+
+  /// An answer receipt replaced an answered decision.
+  receipt,
 }
 
 /// A compiled layout the arbiter pushed to the driver.
@@ -149,6 +152,7 @@ final class DisplayArbiter implements HudSurface {
     this.maxQueued = 8,
     this.fallbackDocument,
     this.onWarning,
+    this.receiptHold = const Duration(seconds: 2),
     DateTime Function()? now,
   }) : compiler = compiler ?? HudCompiler(profile: driver.profile),
        _now = now ?? DateTime.now;
@@ -170,6 +174,13 @@ final class DisplayArbiter implements HudSurface {
   /// duplicates). Wire to structured logging above; never contains document
   /// content beyond ids.
   final void Function(String message)? onWarning;
+
+  /// How long a final answer receipt ("Go · sent", "Go · not delivered")
+  /// stays before the surface falls back.
+  final Duration receiptHold;
+
+  /// The answer receipt currently on the glasses, if any.
+  _DecisionReceipt? _receipt;
 
   final StreamController<ArbiterRender> _renders =
       StreamController<ArbiterRender>.broadcast();
@@ -249,6 +260,8 @@ final class DisplayArbiter implements HudSurface {
 
   Future<void> dispose() async {
     stop();
+    _receipt?.cancel();
+    _receipt = null;
     _disposed = true;
     await _renders.close();
     await _decisions.close();
@@ -545,10 +558,10 @@ final class DisplayArbiter implements HudSurface {
     }
     switch (resolution.action) {
       case LayoutAction.moveSelectionUp:
-        _consecutiveFocusSwipes += 1;
+        _countFocusSwipe();
         _moveSelection(-1);
       case LayoutAction.moveSelectionDown:
-        _consecutiveFocusSwipes += 1;
+        _countFocusSwipe();
         _moveSelection(1);
       case LayoutAction.claimFocus:
         _consecutiveFocusSwipes = 0;
@@ -594,6 +607,17 @@ final class DisplayArbiter implements HudSurface {
     }
   }
 
+  /// The two-swipe streak arms a high-risk confirm only on the degraded
+  /// branch (hold delivery unproven). Where hold is proven, swipes may move
+  /// focus but never arm: high risk still needs a deliberate hold.
+  void _countFocusSwipe() {
+    if (compiler.profile.capabilities.holdGestures) {
+      _consecutiveFocusSwipes = 0;
+      return;
+    }
+    _consecutiveFocusSwipes += 1;
+  }
+
   /// Hold-to-focus (design system §6 v3.1): move focus one step forward
   /// within the interactive element, then claim focus on its decision. The
   /// claim is what lets a later tap answer even a high-risk confirm; on
@@ -604,14 +628,15 @@ final class DisplayArbiter implements HudSurface {
     if (interactive == null) {
       return;
     }
-    _moveSelection(1);
+    // Hold cycles focus and wraps, so every option stays reachable.
+    _moveSelection(1, wrap: true);
     final decisionId = interactive.decisionId;
     if (decisionId != null) {
       _armedDecisionId = decisionId;
     }
   }
 
-  void _moveSelection(int delta) {
+  void _moveSelection(int delta, {bool wrap = false}) {
     final document = _currentDocument;
     final layout = _currentLayout;
     if (document == null || layout == null) {
@@ -628,7 +653,12 @@ final class DisplayArbiter implements HudSurface {
     if (currentItemId == null) {
       return;
     }
-    final moved = _shiftDocumentSelection(document, interactive, delta);
+    final moved = _shiftDocumentSelection(
+      document,
+      interactive,
+      delta,
+      wrap: wrap,
+    );
     if (moved == null) {
       return;
     }
@@ -641,8 +671,9 @@ final class DisplayArbiter implements HudSurface {
   HudDocument? _shiftDocumentSelection(
     HudDocument document,
     LayoutElement interactive,
-    int delta,
-  ) {
+    int delta, {
+    bool wrap = false,
+  }) {
     final block = _findBlock(document.blocks, interactive.elementId);
     if (block == null) {
       return null;
@@ -671,7 +702,9 @@ final class DisplayArbiter implements HudSurface {
     if (currentIndex < 0) {
       return null;
     }
-    final nextIndex = (currentIndex + delta).clamp(0, itemIds.length - 1);
+    final nextIndex = wrap
+        ? (currentIndex + delta) % itemIds.length
+        : (currentIndex + delta).clamp(0, itemIds.length - 1);
     if (nextIndex == currentIndex) {
       return null;
     }
@@ -727,6 +760,7 @@ final class DisplayArbiter implements HudSurface {
     };
     _armedDecisionId = null;
     _consecutiveFocusSwipes = 0;
+    final answeredDocument = _currentDocument;
     _decisions.add(
       ArbiterDecision(
         decisionId: decisionId,
@@ -735,9 +769,107 @@ final class DisplayArbiter implements HudSurface {
         decidedAt: _now(),
         targetElementId: interactive.elementId,
         nonce: armedNonce,
-        documentId: _currentDocument?.documentId,
+        documentId: answeredDocument?.documentId,
       ),
     );
+    if (answeredDocument != null) {
+      _showReceipt(
+        document: answeredDocument,
+        decisionId: decisionId,
+        label: _answerLabel(decision, choiceId) ?? choiceId,
+        deadline: layout.expiresAt ?? _now().add(const Duration(minutes: 2)),
+      );
+    }
+  }
+
+  // --- Answer receipts ---------------------------------------------------------
+  //
+  // After the wearer answers, the decision is replaced by a receipt under the
+  // same document id: "<answer> · sending" until the bridge reports the
+  // outcome, then "<answer> · sent" or "<answer> · not delivered" for
+  // [receiptHold], then the surface falls back. With no report by the
+  // decision deadline the receipt shows "not delivered" (owner, 2026-12-19).
+  // Delivery is claimed only after the agent's acknowledgement.
+
+  /// Reports the delivery outcome of the answer to [decisionId] on
+  /// [documentId]. Ignored when that receipt is no longer on the glasses.
+  void reportDecisionDelivery(
+    String documentId,
+    String decisionId, {
+    required bool delivered,
+  }) {
+    final receipt = _receipt;
+    if (_disposed ||
+        receipt == null ||
+        receipt.documentId != documentId ||
+        receipt.decisionId != decisionId ||
+        receipt.settled) {
+      return;
+    }
+    _settleReceipt(receipt, delivered: delivered);
+  }
+
+  String? _answerLabel(HudBlock? decision, String choiceId) =>
+      switch (decision) {
+        HudChoiceBlock(:final options) => options
+            .firstWhereOrNull((option) => option.optionId.value == choiceId)
+            ?.label,
+        HudConfirmBlock(:final elementId, :final confirmLabel) when
+            choiceId == '${elementId.value}-confirm' =>
+          confirmLabel,
+        HudConfirmBlock(:final cancelLabel) => cancelLabel,
+        _ => null,
+      };
+
+  void _showReceipt({
+    required HudDocument document,
+    required String decisionId,
+    required String label,
+    required DateTime deadline,
+  }) {
+    _receipt?.cancel();
+    final receipt = _DecisionReceipt(
+      documentId: document.documentId,
+      decisionId: decisionId,
+      label: label,
+      priority: document.priority,
+    );
+    _receipt = receipt;
+    unawaited(_render(receipt.document('sending'), ArbiterRenderReason.receipt));
+    final wait = deadline.difference(_now());
+    receipt.timer = Timer(wait.isNegative ? Duration.zero : wait, () {
+      if (identical(_receipt, receipt) && !receipt.settled) {
+        _settleReceipt(receipt, delivered: false);
+      }
+    });
+  }
+
+  void _settleReceipt(_DecisionReceipt receipt, {required bool delivered}) {
+    receipt
+      ..settled = true
+      ..cancel();
+    if (_currentDocument?.documentId != receipt.documentId) {
+      // Something else took the glasses; nothing to update.
+      if (identical(_receipt, receipt)) {
+        _receipt = null;
+      }
+      return;
+    }
+    unawaited(
+      _render(
+        receipt.document(delivered ? 'sent' : 'not delivered'),
+        ArbiterRenderReason.receipt,
+      ),
+    );
+    receipt.timer = Timer(receiptHold, () {
+      if (!identical(_receipt, receipt)) {
+        return;
+      }
+      _receipt = null;
+      if (_currentDocument?.documentId == receipt.documentId) {
+        _dismiss();
+      }
+    });
   }
 
   void _dismiss() {
@@ -914,5 +1046,46 @@ extension _FirstOrNull<T> on Iterable<T> {
       }
     }
     return null;
+  }
+}
+
+/// The receipt that replaces an answered decision on the glasses.
+final class _DecisionReceipt {
+  _DecisionReceipt({
+    required this.documentId,
+    required this.decisionId,
+    required this.label,
+    required this.priority,
+  });
+
+  final String documentId;
+  final String decisionId;
+  final String label;
+  final HudPriority priority;
+  bool settled = false;
+  Timer? timer;
+  int _revision = 0;
+
+  /// One text row: the chosen answer and its delivery state. A fresh nonce
+  /// per state keeps each update distinct.
+  HudDocument document(String state) {
+    _revision += 1;
+    return HudDocument(
+      documentId: documentId,
+      priority: priority,
+      nonce: 'receipt-$decisionId-$_revision',
+      blocks: <HudBlock>[
+        HudTextBlock(
+          elementId: HudElementId.parse('receipt'),
+          text: '$label · $state',
+          emphasis: HudEmphasis.focus,
+        ),
+      ],
+    );
+  }
+
+  void cancel() {
+    timer?.cancel();
+    timer = null;
   }
 }

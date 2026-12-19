@@ -1539,17 +1539,20 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   void enqueueDecisionResponse(
     Map<String, Object?> message, {
     required DateTime expiresAt,
+    void Function(bool delivered)? onDelivery,
   }) {
     if (_disposed) {
+      onDelivery?.call(false);
       return;
     }
     while (_decisionQueue.length >= _maximumQueuedDecisions) {
-      _decisionQueue.removeFirst();
+      _decisionQueue.removeFirst().settle(delivered: false);
     }
     _decisionQueue.add(
       _QueuedDecisionResponse(
         message: Map<String, Object?>.of(message),
         expiresAt: expiresAt,
+        onDelivery: onDelivery,
       ),
     );
     unawaited(_pumpDecisionQueue());
@@ -1564,7 +1567,7 @@ final class VoiceWebSocketClient extends ChangeNotifier {
       while (!_disposed && _decisionQueue.isNotEmpty) {
         final head = _decisionQueue.first;
         if (!DateTime.now().isBefore(head.expiresAt)) {
-          _decisionQueue.removeFirst();
+          _decisionQueue.removeFirst().settle(delivered: false);
           continue;
         }
         final socket = _socket;
@@ -1606,6 +1609,9 @@ final class VoiceWebSocketClient extends ChangeNotifier {
                 identical(_decisionQueue.first, head)) {
               _decisionQueue.removeFirst();
             }
+            head.settle(
+              delivered: outcome == _AcknowledgementOutcome.accepted,
+            );
           case _AcknowledgementOutcome.agentBusy:
             // An explicit agent_busy is not a rejection: retry with a fresh
             // request id until the decision expires.
@@ -1638,6 +1644,9 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   void _clearDecisionQueue() {
     _decisionRetryTimer?.cancel();
     _decisionRetryTimer = null;
+    for (final queued in _decisionQueue) {
+      queued.settle(delivered: false);
+    }
     _decisionQueue.clear();
   }
 
@@ -1720,11 +1729,31 @@ final class _PendingAcknowledgement {
 }
 
 final class _QueuedDecisionResponse {
-  _QueuedDecisionResponse({required this.message, required this.expiresAt});
+  _QueuedDecisionResponse({
+    required this.message,
+    required this.expiresAt,
+    this.onDelivery,
+  });
 
   final Map<String, Object?> message;
   final DateTime expiresAt;
+  final void Function(bool delivered)? onDelivery;
   String? requestId;
+  bool _settled = false;
+
+  /// Reports the terminal outcome once. Errors in the callback never
+  /// affect the queue.
+  void settle({required bool delivered}) {
+    if (_settled) {
+      return;
+    }
+    _settled = true;
+    try {
+      onDelivery?.call(delivered);
+    } on Object {
+      // The receipt is display-only; delivery state is already decided.
+    }
+  }
 }
 
 final class _QueuedAgentMessage {

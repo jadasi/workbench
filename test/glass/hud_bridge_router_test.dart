@@ -25,12 +25,20 @@ final class _FakeOutbound implements HudBridgeOutbound {
   void sendFeedback(String endpointId, Map<String, Object?> message) =>
       feedback.add((endpointId, message));
 
+  /// The delivery callbacks the router passed, in send order.
+  final List<void Function(bool delivered)?> deliveries =
+      <void Function(bool delivered)?>[];
+
   @override
   void sendDecision(
     String endpointId,
     Map<String, Object?> message, {
     required DateTime expiresAt,
-  }) => decisions.add((endpointId, message, expiresAt));
+    void Function(bool delivered)? onDelivery,
+  }) {
+    decisions.add((endpointId, message, expiresAt));
+    deliveries.add(onDelivery);
+  }
 
   List<Map<String, Object?>> of(String endpointId, String type) => [
     for (final (id, message) in feedback)
@@ -467,5 +475,48 @@ void main() {
     }
     expect(isHudWireType('ui.render'), isTrue);
     expect(isHudWireType('ui.rendered'), isFalse);
+  });
+  test(
+    'a delivery callback updates the receipt on the owning document only',
+    () async {
+      await router.handleInbound('ep-a', decisionRequestJson(ttlSeconds: 30));
+      await router.handleInbound(
+        'ep-b',
+        decisionRequestJson(decisionId: 'decision-2', nonce: 'nonce-2'),
+      );
+      await pump();
+      final scoped = arbiter.currentDocument!.documentId;
+      await driver.injectGesture(GestureKind.singleTap);
+      await pump();
+
+      expect(outbound.deliveries, hasLength(1));
+      final onDelivery = outbound.deliveries.single;
+      expect(onDelivery, isNotNull);
+      String shown() =>
+          arbiter.currentLayout?.elements.map((e) => e.text).join(' ') ?? '';
+      expect(arbiter.currentDocument!.documentId, scoped);
+      expect(shown(), contains('Go · sending'));
+
+      onDelivery!(true);
+      await pump();
+      expect(arbiter.currentDocument!.documentId, scoped);
+      expect(shown(), contains('Go · sent'));
+      // The other endpoint's queued decision was not touched.
+      expect(arbiter.queuedCount, 1);
+      expect(outbound.decisions.single.$1, 'ep-a');
+    },
+  );
+
+  test('an undelivered callback shows not delivered', () async {
+    await router.handleInbound('ep-a', decisionRequestJson(ttlSeconds: 30));
+    await pump();
+    await driver.injectGesture(GestureKind.singleTap);
+    await pump();
+    outbound.deliveries.single!(false);
+    await pump();
+    expect(
+      arbiter.currentLayout!.elements.map((e) => e.text).join(' '),
+      contains('Go · not delivered'),
+    );
   });
 }
