@@ -608,7 +608,10 @@ Consequences:
 - Wire throughput is pacing-bound, not compression-bound: ~6.6–7.3 KB/s
   at 8/40 ms pacing and ~14.1–15.4 KB/s at zero pacing, raw or LZ4. The
   pauses cost ~2.1x wall time, and P15 already showed they are not needed
-  for correctness on this pairing. The production pacing default stays
-  unchanged pending an owner decision.
-- `HudTokens.imageBytesPerSecond = 7200` matches the raw default-pacing
-  rate (7.26 KB/s), so pacing estimates built on it stay honest.
+  for correctness on this pairing. **Owner decision 2026-12-18: production
+  image sends now pace at 0/40 ms** (no inter-packet pause, 40 ms between
+  fragments) with the LZ4 default; the owner pulls back if problems
+  appear.
+- `HudTokens.imageBytesPerSecond = 7200` matches the raw old-default
+  pacing rate (7.26 KB/s), so the transfer-time estimates built on it are
+  now a conservative bound rather than a match.

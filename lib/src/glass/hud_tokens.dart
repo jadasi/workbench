@@ -183,7 +183,10 @@ abstract final class HudTokens {
   static const int textureDotMinPx = 2;
 
   /// Measured direct-BLE image throughput (P5, P22): ~7.2 KB/s for the
-  /// bytes actually sent, raw or LZ4, at the default pacing.
+  /// bytes actually sent, raw or LZ4, at the old 8/40 ms pacing. A
+  /// conservative bound on transfer time since production image sends now
+  /// pace at 0/40 ms (owner decision 2026-12-18), which P22 measured
+  /// ~2.1x faster.
   static const int imageBytesPerSecond = 7200;
 
   /// Header + 16-entry palette of the 4-bit BMP an image container carries.

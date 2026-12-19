@@ -1275,12 +1275,23 @@ final class G2Connection {
     }
   }
 
+  /// Production image-send pacing (owner decision 2026-12-18, backed by
+  /// P15/P22): fragments stream with no inter-packet pause and a 40 ms
+  /// pause between application-level fragments. P15 showed the pauses are
+  /// not needed for correctness on this pairing, and P22 measured ~2.1x
+  /// faster wall time without them. The calibration probes pass their own
+  /// pacing values.
+  static const Duration _imagePacketDelay = Duration.zero;
+  static const Duration _imageFragmentDelay = Duration(milliseconds: 40);
+
+  /// Historical 8/40 ms measurement defaults for calibration probes that
+  /// pass no pacing of their own.
   static const Duration _defaultFragmentDelay = Duration(milliseconds: 40);
 
   Future<void> _sendFragments(
     List<Uint8List> fragments, {
-    Duration packetDelay = _defaultPacketDelay,
-    Duration fragmentDelay = _defaultFragmentDelay,
+    Duration packetDelay = _imagePacketDelay,
+    Duration fragmentDelay = _imageFragmentDelay,
   }) async {
     for (var index = 0; index < fragments.length; index++) {
       await _sendPayload(
@@ -1667,8 +1678,10 @@ final class G2Connection {
     );
   }
 
-  /// Pause after each BLE packet. Only the P15 throughput probe passes a
-  /// different value; every production write uses this default.
+  /// Pause after each BLE packet. Production non-image writes and
+  /// calibration probes that pass no pacing use this default; production
+  /// image fragments pace at [_imagePacketDelay] instead (owner decision
+  /// 2026-12-18).
   static const Duration _defaultPacketDelay = Duration(milliseconds: 8);
 
   Future<void> _writePackets(

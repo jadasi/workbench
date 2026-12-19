@@ -292,8 +292,9 @@ Decisions on §5:
 - Levers, by size:
   - compression (P14);
   - image reuse across rebuilds (P17);
-  - packet and fragment pacing (P15: today 8 ms after each packet and 40 ms
-    between 4 KB fragments);
+  - packet and fragment pacing (P15: 8 ms after each packet and 40 ms
+    between 4 KB fragments at design time; production now paces 0/40 per
+    the 2026-12-18 owner decision);
   - image area and send count.
 - Anti-aliasing suits a 16-level panel. In sun only four levels separate,
   so soft edges harden into a slightly bolder glyph. P20 checks this.
@@ -384,6 +385,11 @@ review of this proposal, approved the two gated production changes:
    timings become a follow-up hardware read, not a landing gate.
 2. **Allowlist extension: APPROVED.** `sanitizeG2DisplayText` keeps the
    P13-verified set (everything except `✓`, which stays raster-only).
+3. **Image-send pacing 0/40: APPROVED** (owner, after the P22 read).
+   Production image fragments stream with no inter-packet pause and a
+   40 ms pause between fragments: P15 showed the pauses are not needed for
+   correctness on this pairing and P22 measured ~2.1x faster wall time at
+   zero pacing. The owner pulls back if problems appear.
 
 **P22 was read** the same day (app 1.0.0+207, times pulled from the
 `calibration timing` logcat lines): LZ4 shrinks the probe page 4.18x and

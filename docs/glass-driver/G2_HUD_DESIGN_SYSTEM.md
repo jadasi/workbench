@@ -24,7 +24,7 @@ stock-firmware BLE path and are probed in B0b.
 | Images and borders: 16 levels (0–15). ⚠ Text `textColor` is 0–4 (SDK ≥0.0.14) and absent from workbench's `g2_protocol.dart` | Assume perhaps 4–5 perceptibly distinct levels. Text hierarchy may only come from position and borders if `textColor` isn't available. |
 | One proportional LVGL firmware font: no size, weight, or alignment; unsupported glyphs silently dropped. About 32 px rows (`g2_text_layout` history layout = 9 visible rows) | Large numbers, bold, true alignment, and multiple sizes need raster. Text components align columns via `g2_text_layout` glyph metrics plus space padding. Restrict text to the tested glyph allowlist. |
 | ≤12 containers: ≤8 text/list, ≤4 image; exactly one event-capture container (text/list only) | The compiler packs components into containers. Agents never count containers. |
-| Image container 20–288 × 20–144 px, 4 bpp (~20 KB at full size), sent sequentially, ⚠ ~100 ms pacing floor plus BLE transfer time | Four 288×144 images tile the full screen. Images are slow: ticking values go in text; figures refresh rarely. |
+| Image container 20–288 × 20–144 px, 4 bpp (~20 KB at full size), sent sequentially at 0/40 ms pacing (owner-approved 2026-12-18), ⚠ 40 ms inter-fragment floor plus BLE transfer time | Four 288×144 images tile the full screen. Images are slow: ticking values go in text; figures refresh rarely. |
 | Borders (text/list only): width 0–5, colour 0–15, radius 0–10, padding 0–32 | Cards and focus rings are borders. Never filled panels. |
 | ⚠ `zOrderIndex` (SDK ≥0.0.12) | Do not depend on text-over-image overlap until verified. |
 | List: ≤20 items × ≤64 bytes, firmware-scrolled, no in-place update | Good for choices and menus; bad for live data. |
