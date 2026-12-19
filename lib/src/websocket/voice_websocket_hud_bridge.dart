@@ -43,7 +43,8 @@ final class VoiceWebSocketHudBridge
       router.enqueueInbound(endpointId, envelope);
 
   @override
-  void endpointReady(String endpointId) => router.endpointReady(endpointId);
+  void endpointReady(String endpointId, {required bool resumed}) =>
+      router.endpointReady(endpointId, resumed: resumed);
 
   @override
   void endpointConnectionLost(String endpointId) =>

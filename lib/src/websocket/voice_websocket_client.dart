@@ -1124,8 +1124,9 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     agentControls = _stringList(payload['agent_controls']);
     sessionControls = _stringList(payload['session_controls']);
     final socket = _socket;
-    if (_everReady && _lastEventId != null && socket != null) {
-      socket.add(
+    _lastReadyResumed = _everReady && _lastEventId != null && socket != null;
+    if (_lastReadyResumed) {
+      socket!.add(
         jsonEncode(<String, Object>{
           'type': 'connection.resume',
           'resume_after_event_id': _lastEventId!,
@@ -1500,6 +1501,12 @@ final class VoiceWebSocketClient extends ChangeNotifier {
 
   /// Number of `decision.response` envelopes awaiting acknowledgement.
   int get queuedDecisionCount => _decisionQueue.length;
+
+  /// Whether the latest `connection.ready` continued an earlier server
+  /// session with `connection.resume`. False for a first connect and for a
+  /// reconnect with nothing to resume, which is a fresh server session.
+  bool get lastReadyResumed => _lastReadyResumed;
+  bool _lastReadyResumed = false;
 
   /// Sends best-effort HUD feedback (`ui.rendered`, `ui.preview.result`,
   /// `ui.capabilities`). Returns false, and drops the message, when the

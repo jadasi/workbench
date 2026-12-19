@@ -119,6 +119,37 @@ void main() {
     }
   });
 
+  test('a fresh server session restarts the revision sequence', () async {
+    router.endpointReady('ep-a', resumed: false);
+    await router.handleInbound('ep-a', cardRenderJson(revision: 7));
+    await pump();
+    expect(outbound.of('ep-a', 'ui.rendered').last['status'], 'rendered');
+
+    // The agent's server restarts and begins again at revision 1.
+    router.endpointDisconnected('ep-a');
+    router.endpointReady('ep-a', resumed: false);
+    await router.handleInbound('ep-a', cardRenderJson(revision: 1));
+    await pump();
+    expect(outbound.of('ep-a', 'ui.rendered').last['status'], 'rendered');
+    expect(
+      arbiter.currentDocument!.documentId,
+      endsWith('${hudScopeSeparator}status-card'),
+    );
+  });
+
+  test('a resumed connection keeps the revision history', () async {
+    router.endpointReady('ep-a', resumed: false);
+    await router.handleInbound('ep-a', cardRenderJson(revision: 7));
+    await pump();
+
+    router.endpointDisconnected('ep-a');
+    router.endpointReady('ep-a', resumed: true);
+    // A replayed older event after resume is still stale.
+    await router.handleInbound('ep-a', cardRenderJson(revision: 6));
+    await pump();
+    expect(outbound.of('ep-a', 'ui.rendered').last['status'], 'rejected');
+  });
+
   test('revision sequences are per endpoint', () async {
     await router.handleInbound('ep-a', cardRenderJson(revision: 5));
     await router.handleInbound('ep-b', cardRenderJson(revision: 1));

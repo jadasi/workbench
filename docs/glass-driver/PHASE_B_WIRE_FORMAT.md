@@ -249,6 +249,11 @@ checklist.
   `STALE_REVISION` lint code; an older revision never renders over a newer
   one.
 - `ui.clear` forgets the id, restarting its revision sequence.
+- A fresh server session restarts every revision sequence for that
+  endpoint: a `connection.ready` that did not follow a `connection.resume`
+  (first connect, or a reconnect after the server restarted). A restarted
+  agent may start again at revision 1. A resumed connection keeps the
+  history, so replayed events are still rejected.
 
 ## Outbound feedback
 

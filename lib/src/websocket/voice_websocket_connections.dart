@@ -29,8 +29,10 @@ abstract interface class VoiceWebSocketHudListener {
   /// Never awaited by the client.
   void hudEnvelope(String endpointId, Map<String, dynamic> envelope);
 
-  /// [endpointId] reached `connection.ready` (first connect or resume).
-  void endpointReady(String endpointId);
+  /// [endpointId] reached `connection.ready`. [resumed] is true when the
+  /// connection continued an earlier server session (`connection.resume`)
+  /// and false for a fresh server session.
+  void endpointReady(String endpointId, {required bool resumed});
 
   /// [endpointId] lost its socket; it will reconnect on its own.
   void endpointConnectionLost(String endpointId);
@@ -443,7 +445,8 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
     final endpointStore = VoiceWebSocketConfigStore.inMemory(
       VoiceWebSocketConfig.single(endpoint),
     );
-    final client = VoiceWebSocketClient(
+    late final VoiceWebSocketClient client;
+    client = VoiceWebSocketClient(
       configStore: endpointStore,
       connector: _connector,
       readyTimeout: _readyTimeout,
@@ -454,7 +457,10 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
           : (envelope) => _hudListener.hudEnvelope(endpoint.id, envelope),
       onReady: _hudListener == null
           ? null
-          : () => _hudListener.endpointReady(endpoint.id),
+          : () => _hudListener.endpointReady(
+              endpoint.id,
+              resumed: client.lastReadyResumed,
+            ),
       onConnectionLost: _hudListener == null
           ? null
           : () => _hudListener.endpointConnectionLost(endpoint.id),

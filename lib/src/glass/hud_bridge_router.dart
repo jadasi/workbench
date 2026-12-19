@@ -134,9 +134,23 @@ final class HudBridgeRouter {
 
   /// Called on every `connection.ready` for [endpointId], including after a
   /// resume. Sends `ui.capabilities`.
-  void endpointReady(String endpointId) {
+  ///
+  /// A fresh server session ([resumed] false) restarts that endpoint's
+  /// session, so its revision sequence starts over: a restarted agent may
+  /// begin again at revision 1. Its documents already on the glasses keep
+  /// their scope token and TTL, and a new render of the same id replaces
+  /// them. A resumed connection keeps the revision history, so replayed
+  /// events are still rejected as stale.
+  void endpointReady(String endpointId, {bool resumed = false}) {
     if (_disposed) {
       return;
+    }
+    if (!resumed) {
+      final previous = _endpoints.remove(endpointId);
+      _inboundTails.remove(endpointId);
+      if (previous != null) {
+        unawaited(previous.dispose());
+      }
     }
     _readyEndpoints.add(endpointId);
     _sendCapabilities(endpointId);

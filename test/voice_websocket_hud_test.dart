@@ -479,7 +479,8 @@ final class _RecordingListener implements VoiceWebSocketHudListener {
       envelopes.add((endpointId, envelope));
 
   @override
-  void endpointReady(String endpointId) => ready.add(endpointId);
+  void endpointReady(String endpointId, {required bool resumed}) =>
+      ready.add(endpointId);
 
   @override
   void endpointConnectionLost(String endpointId) => lost.add(endpointId);
