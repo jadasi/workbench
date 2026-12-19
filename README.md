@@ -45,9 +45,30 @@ Here, **local-first** means the wearable connections, session control, desktop
 bridge, and owned context stay on the user's devices. Claude Code or Codex may
 still use whichever hosted model services the user configures.
 
-## Hub soft-kiosk goal
+## Interface direction
 
-This build keeps a custom EvenHub page active with continuous microphone
+The glasses interface is generative and ephemeral. The user's agent composes
+it, changes it, and grows it as needs change. This repository builds the
+**framework and seed**:
+
+- **The framework** is the fixed standards that every agent-made surface runs
+  on: BLE transport, the touch and gesture grammar, the HUD wire protocol, the
+  component framework, decision safety, and display budgets.
+- **The seed** is the minimal default experience before an agent customizes
+  it.
+
+See the [interface charter](docs/glass-driver/INTERFACE_CHARTER.md) and the
+[G2 HUD design system](docs/glass-driver/G2_HUD_DESIGN_SYSTEM.md).
+
+The interface inherited from this project's fork, including the Hub
+soft-kiosk page below, belonged to a different vision. It remains only as a
+fallback until the agent-driven shell replaces it. The communication,
+transcription, and utility layers are the foundation that work builds on.
+
+## Legacy Hub soft-kiosk (fallback)
+
+This is the inherited interface. It is kept as a working fallback and is not
+extended (see [Interface direction](#interface-direction)). This build keeps a custom EvenHub page active with continuous microphone
 streaming. The page starts without text, shows a voice-responsive grayscale
 pulse, and displays R1 gestures to its right.
 
@@ -92,7 +113,8 @@ gesture checks, custom firmware options and recovery limits.
 | On-device intent, task context, and approval policy | Planned |
 | Authenticated WebSocket bridge to the user's computer | Implemented; local `ws://` transport |
 | Claude Code and Codex terminal adapters | Planned |
-| Glasses status, questions, approvals, cancellation, and results | Planned |
+| Glasses status, questions, approvals, cancellation, and results | In progress: agent-driven HUD wire, driver, and decisions built and tested without hardware ([Phase C plan](docs/glass-driver/PHASE_C_PLAN.md)) |
+| Agent-owned glasses shell (home, glance, templates) | Planned ([interface charter](docs/glass-driver/INTERFACE_CHARTER.md)) |
 
 ## Current hardware experience
 

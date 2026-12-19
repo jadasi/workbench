@@ -65,10 +65,33 @@ repository, including in an ignored working-tree directory.
   captures or unreviewed derivatives. Repository-owned artwork is allowed only
   after confirming that it contains no personal or device-specific data.
 
-## UI/UX source of truth
+## Interface charter
 
-Always follow the inline **UI/UX examples** section on the Tools page and the
-tokens in `lib/src/ui/workbench_theme.dart` for every UI or UX change.
+`docs/glass-driver/INTERFACE_CHARTER.md` governs every glass, agent, and
+interaction interface change. Work Bench is building the framework and seed
+for a generative, ephemeral, agent-owned wearable interface, not a fixed app.
+
+- The interface inherited from the fork belongs to a different vision. It is
+  fallback only and must never be extended or used as a pattern. It covers
+  the Hub soft-kiosk pulse page, the `_handleG2Gesture` policies in
+  `wearable_controller.dart`, the legacy direct `G2Connection` writers, and
+  the phone `home_page.dart` and `home_history_panel.dart`. A legacy behavior
+  returns only when it is re-expressed as a generic seed capability.
+- The communication, transcription, and utility layers are the foundation.
+  This covers BLE and protocol, audio, VAD, STT, correction, conversation
+  analysis, the WebSocket bridge, and storage.
+- Every interface change names the fixed-floor contract it extends: driver,
+  wire, catalog, decisions, gestures, tokens and lint, agent contract, or
+  shell. Prefer exposing a capability to the agent over hard-coding a
+  screen.
+- Glass HUD surfaces follow `docs/glass-driver/G2_HUD_DESIGN_SYSTEM.md` and
+  `lib/src/glass/hud_tokens.dart`, not the phone theme below.
+
+## Phone app UI/UX source of truth
+
+For the phone companion app's utility and settings screens, always follow the
+inline **UI/UX examples** section on the Tools page and the tokens in
+`lib/src/ui/workbench_theme.dart`.
 
 - Use the demonstrated hierarchy: `titleMedium` for page sections,
   `titleSmall` for subsection titles, `bodyMedium` for primary copy, and

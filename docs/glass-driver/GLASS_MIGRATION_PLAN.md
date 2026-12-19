@@ -81,17 +81,26 @@ audio-test preflight rules, decision taps acknowledged, TTL fallback shown,
 no capture/VAD/STT regression (the glass path must stay strictly downstream
 of the durable speech pipeline).
 
-## Step 3 — Incremental controller migration
+## Step 3 — Legacy interface retirement (rescoped 2026-12-19)
 
-Move remaining glass interactions into documents, one state-machine branch
-at a time, smallest possible diffs to `wearable_controller.dart`:
+`INTERFACE_CHARTER.md` governs this step. The inherited glass interactions
+belong to a different interface vision, so they are **not ported as
+screens**. For each one, C5 (`PHASE_C_PLAN.md`) decides whether it is
+re-expressed as a generic seed capability or retired. Phase D carries out
+that decision, one state-machine branch at a time, with the smallest
+possible diffs to `wearable_controller.dart`:
 
-1. Memo paging → multi-page `HudDocument` + paging bindings.
-2. Agent-history selector/detail → list/choice documents with
-   `ArbiterDecision` routing.
-3. Queued-transcript tap actions → decision documents.
-4. Remove `_handleG2Gesture` policy branches as they migrate; the controller
-   keeps only wiring (target resolution, flag checks, lifecycle).
+1. Memo paging: the compiler's generic multi-page paging already covers it.
+   Retire the memo-specific branch.
+2. Agent-history selector and detail: candidate for an agent-composed
+   surface on the D shell. Do not port it as a fixed list screen.
+3. Queued-transcript tap actions: re-express any real decision through Tier 3
+   `decision.request`; retire the rest.
+4. Remove `_handleG2Gesture` policy branches as each is retired. The
+   controller keeps only wiring (target resolution, flag checks, lifecycle).
+
+Until then, the legacy branches stay as the slice-mode-off fallback and are
+not extended.
 
 Each branch lands with its own test and, where rendering changes, a refreshed
 golden. Upstream rebases stay feasible because controller edits are deleted
