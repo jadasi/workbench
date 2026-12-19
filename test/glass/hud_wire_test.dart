@@ -75,8 +75,6 @@ void main() {
 
     test('returns null for unknown and malformed envelope types', () {
       expect(parseHudWireInbound({'type': 'agent.checkIn'}), isNull);
-      expect(parseHudWireInbound({'type': 'ui.update', 'documentId': 'd'}),
-          isNull);
       expect(parseHudWireInbound({'type': 42}), isNull);
       expect(parseHudWireInbound(<String, dynamic>{}), isNull);
     });
@@ -169,6 +167,147 @@ void main() {
     });
   });
 
+  group('ui.update envelope', () {
+    Map<String, dynamic> updateEnvelope({
+      String documentId = 'doc-1',
+      int revision = 2,
+      List<Object?> patches = const [
+        {'id': 'greeting', 'text': 'hi'},
+      ],
+    }) => {
+      'type': 'ui.update',
+      'documentId': documentId,
+      'revision': revision,
+      'patches': patches,
+    };
+
+    test('parses a component text patch', () {
+      final message = parseHudWireInbound(updateEnvelope());
+      expect(message, isA<UiUpdateMessage>());
+      final update = message as UiUpdateMessage;
+      expect(update.documentId, 'doc-1');
+      expect(update.revision, 2);
+      expect(update.patches, hasLength(1));
+      final patch = update.patches.single as HudComponentTextPatch;
+      expect(patch.componentId, 'greeting');
+      expect(patch.text, 'hi');
+    });
+
+    test('parses a data-model patch and normalizes the path', () {
+      final message = parseHudWireInbound(
+        updateEnvelope(patches: [
+          {'bind': r'$.metrics.temp', 'value': 42},
+        ]),
+      );
+      final patch = (message as UiUpdateMessage).patches.single
+          as HudDataPatch;
+      expect(patch.path, r'$.metrics.temp');
+      expect(patch.value, 42);
+    });
+
+    test('accepts null, string, number and boolean patch values', () {
+      final message = parseHudWireInbound(
+        updateEnvelope(patches: [
+          {'bind': 'a', 'value': null},
+          {'bind': 'b', 'value': 's'},
+          {'bind': 'c', 'value': 1.5},
+          {'bind': 'd', 'value': true},
+        ]),
+      ) as UiUpdateMessage;
+      expect(message.patches, hasLength(4));
+    });
+
+    test('requires a patches list', () {
+      expect(
+        () => parseHudWireInbound({
+          'type': 'ui.update',
+          'documentId': 'doc-1',
+          'revision': 2,
+        }),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.malformed,
+        )),
+      );
+    });
+
+    test('rejects a patch that mixes component and data fields', () {
+      expect(
+        () => parseHudWireInbound(
+          updateEnvelope(patches: [
+            {'id': 'greeting', 'text': 'hi', 'bind': 'a'},
+          ]),
+        ),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.malformed,
+        )),
+      );
+    });
+
+    test('rejects a data patch without a value', () {
+      expect(
+        () => parseHudWireInbound(
+          updateEnvelope(patches: [
+            {'bind': 'metrics.temp'},
+          ]),
+        ),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.malformed,
+        )),
+      );
+    });
+
+    test('rejects a non-scalar patch value', () {
+      expect(
+        () => parseHudWireInbound(
+          updateEnvelope(patches: [
+            {'bind': 'a', 'value': {'nested': true}},
+          ]),
+        ),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.malformed,
+        )),
+      );
+    });
+
+    test('rejects unknown patch keys', () {
+      expect(
+        () => parseHudWireInbound(
+          updateEnvelope(patches: [
+            {'id': 'greeting', 'text': 'hi', 'style': 'title'},
+          ]),
+        ),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.unknownProp,
+        )),
+      );
+    });
+
+    test('rejects a malformed bind path in a data patch', () {
+      expect(
+        () => parseHudWireInbound(
+          updateEnvelope(patches: [
+            {'bind': 'user..name', 'value': 'x'},
+          ]),
+        ),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.invalidBind,
+        )),
+      );
+    });
+  });
+
   group('parseHudDocumentJson strictness', () {
     test('rejects unknown document and component fields', () {
       expect(
@@ -222,8 +361,63 @@ void main() {
       );
     });
 
-    test('rejects bind with a dedicated code until the patch slice lands',
+    test('parses bind on a text component and resolves it from dataModel',
         () {
+      final document = parseHudDocumentJson({
+        'documentId': 'doc-1',
+        'dataModel': {
+          'user': {'name': 'Ada'},
+        },
+        'blocks': [
+          {
+            'id': 't',
+            'type': 'text',
+            'props': {'text': 'fallback'},
+            'bind': r'$.user.name',
+          },
+        ],
+      });
+      expect(document.binds, {'t': 'user.name'});
+      final text = document.blocks.single as HudTextBlock;
+      expect(text.text, 'Ada');
+    });
+
+    test('bound text keeps its static text when the path does not resolve',
+        () {
+      final document = parseHudDocumentJson({
+        'documentId': 'doc-1',
+        'dataModel': <String, Object?>{'other': 1},
+        'blocks': [
+          {
+            'id': 't',
+            'type': 'text',
+            'props': {'text': 'fallback'},
+            'bind': 'user.name',
+          },
+        ],
+      });
+      expect((document.blocks.single as HudTextBlock).text, 'fallback');
+    });
+
+    test('bound text may omit its static text', () {
+      final document = parseHudDocumentJson({
+        'documentId': 'doc-1',
+        'dataModel': {
+          'metrics': {'temp': 42},
+        },
+        'blocks': [
+          {
+            'id': 't',
+            'type': 'text',
+            'props': <String, dynamic>{},
+            'bind': 'metrics.temp',
+          },
+        ],
+      });
+      expect((document.blocks.single as HudTextBlock).text, '42');
+    });
+
+    test('text without text or bind is malformed', () {
       expect(
         () => parseHudDocumentJson({
           'documentId': 'doc-1',
@@ -231,17 +425,61 @@ void main() {
             {
               'id': 't',
               'type': 'text',
-              'props': {'text': 'x'},
-              'bind': r'$.user.name',
+              'props': <String, dynamic>{},
             },
           ],
         }),
         throwsA(isA<HudWireException>().having(
           (error) => error.code,
           'code',
-          HudWireErrorCode.unsupportedBind,
+          HudWireErrorCode.malformed,
         )),
       );
+    });
+
+    test('rejects bind on a non-text component with invalidBind', () {
+      expect(
+        () => parseHudDocumentJson({
+          'documentId': 'doc-1',
+          'blocks': [
+            {
+              'id': 'h',
+              'type': 'header',
+              'props': {'title': 'x'},
+              'bind': 'title.path',
+            },
+          ],
+        }),
+        throwsA(isA<HudWireException>().having(
+          (error) => error.code,
+          'code',
+          HudWireErrorCode.invalidBind,
+        )),
+      );
+    });
+
+    test('rejects malformed bind paths with invalidBind', () {
+      for (final bind in ['', 'user..name', 'user name', ' user.name ']) {
+        expect(
+          () => parseHudDocumentJson({
+            'documentId': 'doc-1',
+            'blocks': [
+              {
+                'id': 't',
+                'type': 'text',
+                'props': {'text': 'x'},
+                'bind': bind,
+              },
+            ],
+          }),
+          throwsA(isA<HudWireException>().having(
+            (error) => error.code,
+            'code',
+            HudWireErrorCode.invalidBind,
+          )),
+          reason: 'bind "$bind"',
+        );
+      }
     });
 
     test('decision blocks round-trip the agent name', () {
@@ -525,6 +763,32 @@ void main() {
       expect(reparsed.revision, document.revision);
       expect(reparsed.dataModel, document.dataModel);
       expect(reparsed.blocks, hasLength(document.blocks.length));
+    });
+
+    test('round-trips bind and the resolved data model', () {
+      final document = parseHudDocumentJson({
+        'documentId': 'bound',
+        'dataModel': {
+          'metrics': {'temp': 42},
+        },
+        'blocks': [
+          {
+            'id': 't',
+            'type': 'text',
+            'props': <String, dynamic>{},
+            'bind': 'metrics.temp',
+          },
+        ],
+      });
+      final json = hudDocumentToJson(document);
+      final block = (json['blocks'] as List).single as Map<String, dynamic>;
+      expect(block['bind'], 'metrics.temp');
+      expect((block['props'] as Map)['text'], '42');
+
+      final reparsed = parseHudDocumentJson(json);
+      expect(reparsed.binds, {'t': 'metrics.temp'});
+      expect((reparsed.blocks.single as HudTextBlock).text, '42');
+      expect(hudDocumentToJson(reparsed), json);
     });
   });
 

@@ -23,6 +23,8 @@ import 'glass_driver.dart';
 import 'glass_gesture.dart';
 import 'hud_compiler.dart';
 import 'hud_document.dart';
+import 'hud_patch.dart';
+import 'hud_wire.dart';
 import 'page_layout.dart';
 
 /// Why the arbiter produced a render.
@@ -94,6 +96,23 @@ final class ArbiterDecision {
   /// it in `decision.response` so the agent can correlate the answer with
   /// its own request (design system §6).
   final String? nonce;
+}
+
+/// The outcome of applying a `ui.update` (design system §3). [applied] is
+/// false when the target document is not the current surface; [textUpdates]
+/// lists the in-place updates the driver accepted; [warnings] carries the
+/// machine-readable reasons patches could not apply (including driver
+/// rejections). The bridge feeds these to `ui.rendered` feedback.
+final class HudUpdateOutcome {
+  const HudUpdateOutcome({
+    required this.applied,
+    required this.textUpdates,
+    required this.warnings,
+  });
+
+  final bool applied;
+  final List<HudTextUpdate> textUpdates;
+  final List<HudPatchWarning> warnings;
 }
 
 final class _QueuedDocument {
@@ -274,6 +293,93 @@ final class DisplayArbiter {
       _queue.removeLast();
       onWarning?.call('queue overflow: dropped lowest-priority document');
     }
+  }
+
+  // --- ui.update patches --------------------------------------------------------
+
+  /// Applies a parsed `ui.update` to the CURRENT document (design system
+  /// §3): patches that map to text go to the driver as in-place
+  /// `updateText` calls; the page is never rebuilt. The patched document
+  /// becomes the current document, so later selection moves and patches see
+  /// the new state; the compiled layout stays as the gesture context.
+  ///
+  /// Revision gating is the caller's job: run the message through
+  /// `HudRevisionRegistry.checkAndRecord` before calling this, so a stale
+  /// or duplicate revision never reaches the surface. An update for a
+  /// document that is not the current surface is a no-op with a warning.
+  Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message) async {
+    if (_disposed) {
+      return const HudUpdateOutcome(
+        applied: false,
+        textUpdates: [],
+        warnings: [],
+      );
+    }
+    final current = _currentDocument;
+    if (current == null || current.documentId != message.documentId) {
+      onWarning?.call(
+        'ui.update for non-current document: ${message.documentId}',
+      );
+      return const HudUpdateOutcome(
+        applied: false,
+        textUpdates: [],
+        warnings: [],
+      );
+    }
+    if (!_started) {
+      onWarning?.call('ui.update before start: ${message.documentId}');
+      return const HudUpdateOutcome(
+        applied: false,
+        textUpdates: [],
+        warnings: [],
+      );
+    }
+
+    final result = applyHudPatches(
+      document: current,
+      patches: message.patches,
+      revision: message.revision,
+    );
+    final warnings = <HudPatchWarning>[...result.warnings];
+    final accepted = <HudTextUpdate>[];
+    for (final update in result.textUpdates) {
+      final driverResult = await driver.updateText(
+        update.elementId,
+        update.text,
+        leaseId: _lease?.leaseId,
+      );
+      if (driverResult.isApplied) {
+        accepted.add(update);
+        continue;
+      }
+      if (driverResult.status != GlassOperationStatus.unsupported) {
+        warnings.add(
+          HudPatchWarning(
+            code: HudPatchWarningCode.driverUpdateRejected,
+            message: 'updateText rejected (${driverResult.status.name}) '
+                'for ${update.elementId}: '
+                '${driverResult.reason ?? '-'}',
+            target: update.elementId,
+          ),
+        );
+        onWarning?.call(
+          'updateText rejected (${driverResult.status.name}) for '
+          '${update.elementId}: ${driverResult.reason ?? '-'}',
+        );
+      }
+      // An unsupported driver keeps the stale text until the next full
+      // render; the document model still advanced, so that render shows the
+      // patched text. No rebuild is triggered here: updates never rebuild.
+    }
+    _currentDocument = result.document;
+    for (final warning in result.warnings) {
+      onWarning?.call(warning.message);
+    }
+    return HudUpdateOutcome(
+      applied: true,
+      textUpdates: accepted,
+      warnings: warnings,
+    );
   }
 
   // --- Expiry -----------------------------------------------------------------

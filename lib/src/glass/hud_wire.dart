@@ -1,17 +1,18 @@
 /// Wire codec for agent-driven HUD documents (Phase B2,
 /// G2_HUD_DESIGN_SYSTEM.md §3): the one schema that `ui.render`,
-/// `ui.clear`, `ui.preview`, and `decision.request` carry, the revision
-/// registry that drops stale or duplicate renders, and the outbound
-/// `ui.rendered` / `ui.preview.result` / `decision.response` builders.
+/// `ui.update`, `ui.clear`, `ui.preview`, and `decision.request` carry,
+/// the revision registry that drops stale or duplicate renders, and the
+/// outbound `ui.rendered` / `ui.preview.result` / `decision.response`
+/// builders.
 ///
 /// A document is a tree of components `{id, type, props, bind?}` plus a
-/// data model. This slice parses and serializes the structure; `bind`
-/// resolution and `ui.update` patches land with the patch slice, so a
-/// component carrying `bind` is rejected with
-/// [HudWireErrorCode.unsupportedBind] rather than silently dropped.
-/// Unknown inbound types keep the bridge's today's swallow behavior:
-/// [parseHudWireInbound] returns null and the caller never claims
-/// handling.
+/// data model. `bind` names a data-model path; the wire layer resolves a
+/// bound component's text from the document's `dataModel` at parse time,
+/// and `ui.update` patches either a component's text by id or the data
+/// model by bound path (see `hud_patch.dart` for application). In this
+/// slice a bind target must be a text component. Unknown inbound types
+/// keep the bridge's today's swallow behavior: [parseHudWireInbound]
+/// returns null and the caller never claims handling.
 ///
 /// Pure Dart, no Flutter imports.
 library;
@@ -45,9 +46,9 @@ enum HudWireErrorCode {
   /// A component or document field is not part of the pinned schema.
   unknownProp,
 
-  /// A component carries `bind`; data-model binding lands with the
-  /// `ui.update` patch slice.
-  unsupportedBind,
+  /// A component or patch `bind` is malformed (bad path grammar) or targets
+  /// a component type this slice does not support binding (only text).
+  invalidBind,
 
   /// The structure parsed but [HudDocument.validate] rejected it.
   invalidDocument,
@@ -100,6 +101,54 @@ final class UiClearMessage extends HudWireInbound {
   final String documentId;
 }
 
+/// `ui.update {documentId, revision, patches[]}`: in-place data patches
+/// over the current document (design system §3). Patches never rebuild the
+/// page: text patches and data-model patches map to the driver's
+/// `updateText` (see `hud_patch.dart` and the arbiter's `applyUpdate`).
+final class UiUpdateMessage extends HudWireInbound {
+  const UiUpdateMessage({
+    required this.documentId,
+    required this.revision,
+    required this.patches,
+  });
+
+  final String documentId;
+
+  /// Monotonic per-`documentId` revision; the registry drops stale or
+  /// duplicate values before this message ever reaches the arbiter.
+  final int revision;
+
+  final List<HudWirePatch> patches;
+}
+
+/// One entry of a `ui.update` `patches[]` list. Sealed so every patch form
+/// is a pinned schema: an entry that is neither form is a machine-readable
+/// rejection, never a silent no-op.
+sealed class HudWirePatch {
+  const HudWirePatch();
+}
+
+/// `{"id": <componentId>, "text": <string>}`: replaces the text of a text
+/// component in place.
+final class HudComponentTextPatch extends HudWirePatch {
+  const HudComponentTextPatch({required this.componentId, required this.text});
+
+  final String componentId;
+  final String text;
+}
+
+/// `{"bind": <path>, "value": <string|number|boolean|null>}`: patches the
+/// data model at [path]; every component bound to the path re-resolves to
+/// its formatted new value (null formats as empty text).
+final class HudDataPatch extends HudWirePatch {
+  const HudDataPatch({required this.path, required this.value});
+
+  /// Dot-separated data-model path (optional `$.` prefix accepted).
+  final String path;
+
+  final Object? value;
+}
+
 /// `ui.preview {doc}`: render through the Phase A preview renderer,
 /// never touching the glasses. No envelope id or revision: a preview is
 /// not a surface.
@@ -126,11 +175,10 @@ final class DecisionRequestMessage extends HudWireInbound {
 
 /// Parses one decoded inbound bridge envelope into a [HudWireInbound].
 ///
-/// Returns null for types the HUD wire layer does not handle — `ui.update`
-/// until the patch slice lands, and every unknown type — which keeps the
-/// bridge's today's swallow behavior. A malformed envelope of a known type
-/// throws [HudWireException]; the wire layer answers with
-/// `ui.rendered status: rejected`.
+/// Returns null for types the HUD wire layer does not handle — every
+/// unknown type — which keeps the bridge's today's swallow behavior. A
+/// malformed envelope of a known type throws [HudWireException]; the wire
+/// layer answers with `ui.rendered status: rejected`.
 HudWireInbound? parseHudWireInbound(Map<String, dynamic> json) {
   final type = json['type'];
   if (type is! String) {
@@ -143,6 +191,21 @@ HudWireInbound? parseHudWireInbound(Map<String, dynamic> json) {
         documentId: versioned.documentId,
         revision: versioned.revision,
         document: versioned.document,
+      );
+    case 'ui.update':
+      final documentId = _requireString(json, 'documentId');
+      final revision = _requireNonNegativeInt(json, 'revision');
+      final rawPatches = json['patches'];
+      if (rawPatches is! List) {
+        throw const HudWireException(
+          HudWireErrorCode.malformed,
+          'Missing or non-list "patches".',
+        );
+      }
+      return UiUpdateMessage(
+        documentId: documentId,
+        revision: revision,
+        patches: [for (final raw in rawPatches) _parsePatch(raw)],
       );
     case 'decision.request':
       final versioned = _parseVersionedDocument(json);
@@ -189,6 +252,61 @@ _parseVersionedDocument(Map<String, dynamic> json) {
   );
 }
 
+/// Parses one `ui.update` patch entry: either `{id, text}` (component text
+/// patch) or `{bind, value}` (data-model patch). Unknown keys and entries
+/// that match neither form are machine-readable rejections, never silent
+/// no-ops.
+HudWirePatch _parsePatch(Object? raw) {
+  if (raw is! Map<String, dynamic>) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Every patch must be an object.',
+    );
+  }
+  final hasComponent = raw.containsKey('id') || raw.containsKey('text');
+  final hasData = raw.containsKey('bind') || raw.containsKey('value');
+  if (hasComponent && hasData) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'A patch is either {id, text} or {bind, value}, not a mix.',
+    );
+  }
+  if (hasComponent) {
+    _rejectUnknownKeys(raw, {'id', 'text'});
+    return HudComponentTextPatch(
+      componentId: _requireString(raw, 'id'),
+      text: _requireString(raw, 'text'),
+    );
+  }
+  if (hasData) {
+    _rejectUnknownKeys(raw, {'bind', 'value'});
+    if (!raw.containsKey('value')) {
+      throw const HudWireException(
+        HudWireErrorCode.malformed,
+        'Data patches need a "value" (null clears the value to empty text).',
+      );
+    }
+    final path = _requireString(raw, 'bind');
+    try {
+      HudDocument.parseBindSegments(path);
+    } on HudValidationException catch (error) {
+      throw HudWireException(HudWireErrorCode.invalidBind, error.message);
+    }
+    final value = raw['value'];
+    if (value != null && value is! String && value is! num && value is! bool) {
+      throw const HudWireException(
+        HudWireErrorCode.malformed,
+        'Patch "value" must be a string, number, boolean or null.',
+      );
+    }
+    return HudDataPatch(path: path, value: value);
+  }
+  throw const HudWireException(
+    HudWireErrorCode.malformed,
+    'A patch must be {id, text} or {bind, value}.',
+  );
+}
+
 /// Reads and parses the required `doc` field of an envelope.
 HudDocument _parseDocumentField(Map<String, dynamic> json) {
   final doc = json['doc'];
@@ -227,7 +345,7 @@ int _requireNonNegativeInt(Map<String, dynamic> json, String key) {
 }
 /// Parses a `doc` payload into a [HudDocument]. The document shape is
 /// `{documentId, blocks, priority?, ttl?, nonce?, title?, revision?,
-/// dataModel?}`; every component is `{id, type, props}`.
+/// dataModel?}`; every component is `{id, type, props, bind?}`.
 ///
 /// Unknown fields are rejected rather than ignored, so a typo comes back
 /// as a machine-readable error instead of a silently missing property.
@@ -243,8 +361,9 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       'Missing or non-list "blocks".',
     );
   }
+  final binds = <String, String>{};
   final blocks = <HudBlock>[
-    for (final raw in rawBlocks) _parseBlock(raw),
+    for (final raw in rawBlocks) _parseBlock(raw, binds),
   ];
   final priority = json['priority'] == null
       ? HudPriority.p2Standard
@@ -262,22 +381,84 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       '"dataModel" must be an object.',
     );
   }
+  final resolvedDataModel = dataModel == null
+      ? null
+      : Map<String, Object?>.from(dataModel as Map<String, Object?>);
   try {
     return HudDocument(
       documentId: documentId,
-      blocks: blocks,
+      blocks: _resolveBoundText(blocks, binds, resolvedDataModel),
       priority: priority,
       ttl: ttlSeconds == null ? null : Duration(seconds: ttlSeconds),
       nonce: _optionalString(json, 'nonce'),
       title: _optionalString(json, 'title'),
       revision: revision,
-      dataModel: dataModel == null
-          ? null
-          : Map<String, Object?>.from(dataModel as Map<String, Object?>),
+      dataModel: resolvedDataModel,
+      binds: binds.isEmpty ? null : Map<String, String>.unmodifiable(binds),
     );
   } on HudValidationException catch (error) {
     throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
   }
+}
+
+/// Resolves every bound component's text from [model] at wire-map time
+/// (design system §3): a bound component whose path resolves shows the
+/// formatted data value; an unresolvable path or a null data value keeps the
+/// component's static text.
+List<HudBlock> _resolveBoundText(
+  List<HudBlock> blocks,
+  Map<String, String> binds,
+  Map<String, Object?>? model,
+) {
+  if (binds.isEmpty || model == null) {
+    return blocks;
+  }
+  List<HudBlock> rebuild(List<HudBlock> blocks) {
+    final result = <HudBlock>[];
+    for (final block in blocks) {
+      final bind = binds[block.elementId.value];
+      if (block is HudTextBlock && bind != null) {
+        final value = HudDocument.resolveDataModelPath(model, bind);
+        if (value != null) {
+          result.add(
+            HudTextBlock(
+              elementId: block.elementId,
+              text: HudDocument.formatHudDataValue(value),
+              style: block.style,
+              emphasis: block.emphasis,
+            ),
+          );
+          continue;
+        }
+      }
+      result.add(
+        switch (block) {
+          HudStackBlock() => HudStackBlock(
+            elementId: block.elementId,
+            children: rebuild(block.children),
+          ),
+          HudRowBlock() => HudRowBlock(
+            elementId: block.elementId,
+            split: block.split,
+            children: rebuild(block.children),
+          ),
+          HudTilesBlock() => HudTilesBlock(
+            elementId: block.elementId,
+            children: rebuild(block.children),
+          ),
+          HudCardBlock() => HudCardBlock(
+            elementId: block.elementId,
+            children: rebuild(block.children),
+            title: block.title,
+          ),
+          _ => block,
+        },
+      );
+    }
+    return result;
+  }
+
+  return rebuild(blocks);
 }
 
 const Set<String> _documentKeys = {
@@ -291,19 +472,13 @@ const Set<String> _documentKeys = {
   'dataModel',
 };
 
-/// Parses one component `{id, type, props, bind?}`.
-HudBlock _parseBlock(Object? raw) {
+/// Parses one component `{id, type, props, bind?}`, recording every `bind`
+/// into [binds] (element id → normalized path).
+HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
   if (raw is! Map<String, dynamic>) {
     throw const HudWireException(
       HudWireErrorCode.malformed,
       'Every component must be an object.',
-    );
-  }
-  if (raw.containsKey('bind')) {
-    throw const HudWireException(
-      HudWireErrorCode.unsupportedBind,
-      'Component "bind" is not supported yet; it lands with the '
-      'ui.update patch slice.',
     );
   }
   _rejectUnknownKeys(raw, _componentKeys);
@@ -322,6 +497,7 @@ HudBlock _parseBlock(Object? raw) {
       'Unknown component type "$type".',
     );
   }
+  final String? bind = _parseBind(raw, id, type, binds);
   // A known type with no props means the empty prop set.
   final props = raw['props'] ?? <String, dynamic>{};
   if (props is! Map<String, dynamic>) {
@@ -335,7 +511,16 @@ HudBlock _parseBlock(Object? raw) {
     return switch (type) {
       'text' => HudTextBlock(
         elementId: HudElementId.parse(id),
-        text: _requireString(props, 'text'),
+        // A bound component may omit its static text: the data model
+        // supplies the value at wire-map time.
+        text: props['text'] == null
+            ? (bind == null
+                  ? throw HudWireException(
+                      HudWireErrorCode.malformed,
+                      'Text component "$id" needs "text" or "bind".',
+                    )
+                  : '')
+            : _requireString(props, 'text'),
         style: props['style'] == null
             ? HudTextStyle.body
             : _parseTextStyle(props['style']),
@@ -452,20 +637,20 @@ HudBlock _parseBlock(Object? raw) {
       ),
       'stack' => HudStackBlock(
         elementId: HudElementId.parse(id),
-        children: _parseChildren(props),
+        children: _parseChildren(props, binds),
       ),
       'row' => HudRowBlock(
         elementId: HudElementId.parse(id),
         split: _parseRowSplit(_requireField(props, 'split')),
-        children: _parseChildren(props),
+        children: _parseChildren(props, binds),
       ),
       'tiles' => HudTilesBlock(
         elementId: HudElementId.parse(id),
-        children: _parseChildren(props),
+        children: _parseChildren(props, binds),
       ),
       'card' => HudCardBlock(
         elementId: HudElementId.parse(id),
-        children: _parseChildren(props),
+        children: _parseChildren(props, binds),
         title: _optionalString(props, 'title'),
       ),
       _ => throw HudWireException(
@@ -478,10 +663,44 @@ HudBlock _parseBlock(Object? raw) {
   }
 }
 
-/// Known keys of a component envelope. `bind` is not here on purpose: it
-/// is rejected explicitly by [HudWireErrorCode.unsupportedBind] so the
-/// error names the real reason.
-const Set<String> _componentKeys = {'id', 'type', 'props'};
+/// Known keys of a component envelope.
+const Set<String> _componentKeys = {'id', 'type', 'props', 'bind'};
+
+/// Validates and records a component `bind`: the path grammar and the
+/// text-only target rule of this slice are enforced here, so a bad bind
+/// comes back as [HudWireErrorCode.invalidBind] instead of a silent
+/// fallback. Returns the normalized path, or null when absent.
+String? _parseBind(
+  Map<String, dynamic> raw,
+  String componentId,
+  String type,
+  Map<String, String> binds,
+) {
+  final rawBind = raw['bind'];
+  if (rawBind == null) {
+    return null;
+  }
+  if (rawBind is! String || rawBind.trim().isEmpty) {
+    throw const HudWireException(
+      HudWireErrorCode.invalidBind,
+      'Component "bind" must be a non-empty string.',
+    );
+  }
+  if (type != 'text') {
+    throw HudWireException(
+      HudWireErrorCode.invalidBind,
+      'Bind is only supported on text components in this slice; '
+      '"$componentId" is "$type".',
+    );
+  }
+  try {
+    final normalized = HudDocument.normalizeBindPath(rawBind);
+    binds[componentId] = normalized;
+    return normalized;
+  } on HudValidationException catch (error) {
+    throw HudWireException(HudWireErrorCode.invalidBind, error.message);
+  }
+}
 
 const Set<String> _textProps = {'text', 'style', 'emphasis'};
 const Set<String> _keyValueProps = {'entries'};
@@ -585,7 +804,10 @@ String? _optionalString(Map<String, dynamic> json, String key) {
   return value;
 }
 
-List<HudBlock> _parseChildren(Map<String, dynamic> props) {
+List<HudBlock> _parseChildren(
+  Map<String, dynamic> props,
+  Map<String, String> binds,
+) {
   final children = props['children'];
   if (children is! List) {
     throw const HudWireException(
@@ -593,7 +815,7 @@ List<HudBlock> _parseChildren(Map<String, dynamic> props) {
       'Container props need a "children" list.',
     );
   }
-  return [for (final raw in children) _parseBlock(raw)];
+  return [for (final raw in children) _parseBlock(raw, binds)];
 }
 
 List<T> _parseEntryList<T>(
@@ -873,7 +1095,10 @@ HudRowSplit _parseRowSplit(Object? value) {
 Map<String, dynamic> hudDocumentToJson(HudDocument document) {
   return {
     'documentId': document.documentId,
-    'blocks': [for (final block in document.blocks) _blockToJson(block)],
+    'blocks': [
+      for (final block in document.blocks)
+        _blockToJson(block, document.binds),
+    ],
     'priority': _priorityWireName(document.priority),
     if (document.ttl != null) 'ttl': document.ttl!.inSeconds,
     if (document.nonce != null) 'nonce': document.nonce,
@@ -929,8 +1154,9 @@ String _rowSplitWireName(HudRowSplit split) => switch (split) {
   HudRowSplit.twoThirds => 'twoThirds',
 };
 
-/// Serializes one block to `{id, type, props}`.
-Map<String, dynamic> _blockToJson(HudBlock block) {
+/// Serializes one block to `{id, type, props}`, re-attaching `bind` for a
+/// component listed in [binds].
+Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
   final id = block.elementId.value;
   return switch (block) {
     HudTextBlock() => {
@@ -941,6 +1167,7 @@ Map<String, dynamic> _blockToJson(HudBlock block) {
         'style': _styleWireName(block.style),
         if (block.emphasis != null) 'emphasis': _emphasisWireName(block.emphasis!),
       },
+      if (binds != null && binds.containsKey(id)) 'bind': binds[id],
     },
     HudKeyValueBlock() => {
       'id': id,
@@ -1093,7 +1320,7 @@ Map<String, dynamic> _blockToJson(HudBlock block) {
       'id': id,
       'type': 'stack',
       'props': {
-        'children': [for (final child in block.children) _blockToJson(child)],
+        'children': [for (final child in block.children) _blockToJson(child, binds)],
       },
     },
     HudRowBlock() => {
@@ -1101,21 +1328,21 @@ Map<String, dynamic> _blockToJson(HudBlock block) {
       'type': 'row',
       'props': {
         'split': _rowSplitWireName(block.split),
-        'children': [for (final child in block.children) _blockToJson(child)],
+        'children': [for (final child in block.children) _blockToJson(child, binds)],
       },
     },
     HudTilesBlock() => {
       'id': id,
       'type': 'tiles',
       'props': {
-        'children': [for (final child in block.children) _blockToJson(child)],
+        'children': [for (final child in block.children) _blockToJson(child, binds)],
       },
     },
     HudCardBlock() => {
       'id': id,
       'type': 'card',
       'props': {
-        'children': [for (final child in block.children) _blockToJson(child)],
+        'children': [for (final child in block.children) _blockToJson(child, binds)],
         if (block.title != null) 'title': block.title,
       },
     },

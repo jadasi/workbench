@@ -514,6 +514,7 @@ final class HudDocument {
     this.title,
     this.revision,
     this.dataModel,
+    this.binds,
   }) {
     validate();
   }
@@ -546,6 +547,14 @@ final class HudDocument {
   /// system §3). `ui.update` patches it; blocks bound into it resolve their
   /// values at wire-mapping time. Null when the document is self-contained.
   final Map<String, Object?>? dataModel;
+
+  /// Data-model binding index (design system §3): element id → normalized
+  /// bind path for components the wire declared with `bind`. Null when no
+  /// component binds. In this slice a bind target must be a text component;
+  /// [validate] enforces the path grammar and the target type. The wire
+  /// layer resolves bound text from [dataModel] at parse time; `ui.update`
+  /// re-resolves it when a data patch lands.
+  final Map<String, String>? binds;
 
   /// Maximum total UTF-8 text bytes across all blocks. Mirrors the G2
   /// full-page text limit (`g2MaximumTextPageUtf8Bytes`) so a document that
@@ -608,6 +617,129 @@ final class HudDocument {
         '$maximumTextBytes.',
       );
     }
+    _validateBinds(seenIds);
+  }
+
+  /// Validates the [binds] index: every path must be well formed and every
+  /// target must be a known text component. The wire layer rejects the same
+  /// conditions earlier with machine-readable codes; this check guards
+  /// programmatic construction.
+  void _validateBinds(Set<String> seenIds) {
+    final binds = this.binds;
+    if (binds == null || binds.isEmpty) {
+      return;
+    }
+    final textIds = <String>{
+      for (final block in blocks) ..._collectTextIds(block),
+    };
+    for (final entry in binds.entries) {
+      normalizeBindPath(entry.value); // throws on a malformed path
+      if (!seenIds.contains(entry.key)) {
+        throw HudValidationException(
+          'Bind targets unknown component "${entry.key}".',
+        );
+      }
+      if (!textIds.contains(entry.key)) {
+        throw HudValidationException(
+          'Bind target "${entry.key}" is not a text component; in this '
+          'slice binds are only supported on text.',
+        );
+      }
+    }
+  }
+
+  static Iterable<String> _collectTextIds(HudBlock block) sync* {
+    if (block is HudTextBlock) {
+      yield block.elementId.value;
+    }
+    switch (block) {
+      case HudStackBlock(:final children):
+      case HudRowBlock(:final children):
+      case HudTilesBlock(:final children):
+      case HudCardBlock(:final children):
+        for (final child in children) {
+          yield* _collectTextIds(child);
+        }
+      default:
+        break;
+    }
+  }
+
+  /// Splits a wire bind path into its dot-separated segments. Accepts an
+  /// optional leading `$.` prefix (JSONPath convention). Throws when a
+  /// segment is empty or contains any whitespace — including padding and
+  /// interior spaces, so a malformed path is rejected instead of silently
+  /// trimmed.
+  static final RegExp _bindWhitespace = RegExp(r'\s');
+
+  static List<String> parseBindSegments(String path) {
+    var normalized = path;
+    if (normalized.startsWith(r'$.')) {
+      normalized = normalized.substring(2);
+    }
+    final segments = normalized.split('.');
+    for (final segment in segments) {
+      if (segment.isEmpty || _bindWhitespace.hasMatch(segment)) {
+        throw const HudValidationException(
+          'Bind path segments must be non-empty and whitespace-free.',
+        );
+      }
+    }
+    return segments;
+  }
+
+  /// The normalized (dot-joined, prefix-free) form of a bind path; throws
+  /// on a malformed path.
+  static String normalizeBindPath(String path) =>
+      parseBindSegments(path).join('.');
+
+  /// Resolves [path] inside [model], or null when any segment is missing or
+  /// a non-map value blocks the walk.
+  static Object? resolveDataModelPath(
+    Map<String, Object?>? model,
+    String path,
+  ) {
+    if (model == null) {
+      return null;
+    }
+    Object? current = model;
+    for (final segment in parseBindSegments(path)) {
+      if (current is! Map<String, Object?>) {
+        return null;
+      }
+      if (!current.containsKey(segment)) {
+        return null;
+      }
+      current = current[segment];
+    }
+    return current;
+  }
+
+  /// Formats a data-model value for in-place text rendering: strings pass
+  /// through, integral doubles lose the trailing `.0`, booleans become
+  /// `true`/`false`, null becomes the empty string.
+  static String formatHudDataValue(Object? value) => switch (value) {
+    null => '',
+    final String text => text,
+    final int number => '$number',
+    final double number => number == number.roundToDouble()
+        ? '${number.toInt()}'
+        : '$number',
+    final bool flag => flag ? 'true' : 'false',
+    _ => '$value',
+  };
+
+  /// Element ids of text components bound to [path] (normalized or raw;
+  /// both forms match). Empty when nothing binds the path.
+  Iterable<String> elementIdsBoundTo(String path) {
+    final binds = this.binds;
+    if (binds == null || binds.isEmpty) {
+      return const [];
+    }
+    final normalized = normalizeBindPath(path);
+    return binds.entries
+        .where((entry) => normalizeBindPath(entry.value) == normalized)
+        .map((entry) => entry.key);
   }
 
   /// Counts every block in the tree, including blocks nested inside
@@ -1026,6 +1158,7 @@ final class HudDocument {
       title: title,
       revision: revision,
       dataModel: dataModel,
+      binds: binds,
     );
   }
 

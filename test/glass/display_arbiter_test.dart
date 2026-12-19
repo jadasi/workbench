@@ -5,6 +5,8 @@ import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_patch.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -779,6 +781,193 @@ void main() {
       await pump();
 
       expect(decisions, isEmpty);
+    });
+  });
+
+  group('ui.update patches', () {
+    UiUpdateMessage update({
+      String documentId = 'text-doc',
+      int revision = 2,
+      required List<HudWirePatch> patches,
+    }) => UiUpdateMessage(
+      documentId: documentId,
+      revision: revision,
+      patches: patches,
+    );
+
+    HudDocument boundDoc() => HudDocument(
+      documentId: 'bound-doc',
+      dataModel: const {
+        'metrics': {'temp': 42},
+      },
+      binds: const {'temp': 'metrics.temp'},
+      blocks: <HudBlock>[
+        HudTextBlock(elementId: id('temp'), text: '42'),
+      ],
+    );
+
+    test('a text patch updates in place without rebuilding the page',
+        () async {
+      arbiter.submit(textDoc());
+      await pump();
+      final rendersBefore =
+          driver.operations
+              .where((op) => op.kind == MockDriverOperationKind.renderPage)
+              .length;
+
+      final outcome = await arbiter.applyUpdate(
+        update(patches: [
+          const HudComponentTextPatch(componentId: 't', text: 'tick'),
+        ]),
+      );
+      await pump();
+
+      expect(outcome.applied, isTrue);
+      expect(outcome.warnings, isEmpty);
+      expect(outcome.textUpdates, [
+        const HudTextUpdate(elementId: 't', text: 'tick'),
+      ]);
+      final updateOp =
+          driver.lastOperationOfType(MockDriverOperationKind.updateText);
+      expect(updateOp, isNotNull);
+      expect(updateOp!.detail, contains('element=t'));
+      // The page was never rebuilt: no new renderPage operation.
+      expect(
+        driver.operations
+            .where((op) => op.kind == MockDriverOperationKind.renderPage)
+            .length,
+        rendersBefore,
+      );
+      // The current document advanced, so later patches see the new state.
+      final text = arbiter.currentDocument!.blocks.single as HudTextBlock;
+      expect(text.text, 'tick');
+    });
+
+    test('a data patch re-resolves bound components through updateText',
+        () async {
+      arbiter.submit(boundDoc());
+      await pump();
+
+      final outcome = await arbiter.applyUpdate(
+        update(
+          documentId: 'bound-doc',
+          patches: [const HudDataPatch(path: 'metrics.temp', value: 43)],
+        ),
+      );
+      await pump();
+
+      expect(outcome.applied, isTrue);
+      expect(outcome.textUpdates, [
+        const HudTextUpdate(elementId: 'temp', text: '43'),
+      ]);
+      expect(
+        driver.lastOperationOfType(MockDriverOperationKind.updateText)!.detail,
+        contains('element=temp'),
+      );
+      final temp =
+          arbiter.currentDocument!.blocks.single as HudTextBlock;
+      expect(temp.text, '43');
+    });
+
+    test('an update for a non-current document is a no-op with a warning',
+        () async {
+      arbiter.submit(textDoc());
+      await pump();
+
+      final outcome = await arbiter.applyUpdate(
+        update(
+          documentId: 'other-doc',
+          patches: [
+            const HudComponentTextPatch(componentId: 't', text: 'x'),
+          ],
+        ),
+      );
+      await pump();
+
+      expect(outcome.applied, isFalse);
+      expect(
+        driver.lastOperationOfType(MockDriverOperationKind.updateText),
+        isNull,
+      );
+      expect(
+        warnings.any((warning) => warning.contains('non-current')),
+        isTrue,
+      );
+      // The current document did not move.
+      expect(arbiter.currentDocument!.documentId, 'text-doc');
+    });
+
+    test('a driver rejection becomes a warning but the model still advances',
+        () async {
+      arbiter.submit(textDoc());
+      await pump();
+      final longLine = 'x' * 100; // far beyond the 48-column metric
+
+      final outcome = await arbiter.applyUpdate(
+        update(patches: [
+          const HudComponentTextPatch(componentId: 't', text: 'ignored'),
+          HudComponentTextPatch(componentId: 't', text: longLine),
+        ]),
+      );
+      await pump();
+
+      expect(outcome.applied, isTrue);
+      expect(
+        outcome.warnings.map((warning) => warning.code),
+        contains(HudPatchWarningCode.driverUpdateRejected),
+      );
+      // Only the fitting patch reached the driver as accepted.
+      expect(outcome.textUpdates, hasLength(1));
+      expect(outcome.textUpdates.single.text, 'ignored');
+      // The document model still advanced to the last patch's text; the
+      // next full render would show it.
+      final text = arbiter.currentDocument!.blocks.single as HudTextBlock;
+      expect(text.text, longLine);
+    });
+
+    test('an unknown component warns without touching the driver', () async {
+      arbiter.submit(textDoc());
+      await pump();
+
+      final outcome = await arbiter.applyUpdate(
+        update(patches: [
+          const HudComponentTextPatch(componentId: 'ghost', text: 'x'),
+        ]),
+      );
+      await pump();
+
+      expect(outcome.applied, isTrue);
+      expect(outcome.warnings.single.code,
+          HudPatchWarningCode.unknownComponent);
+      expect(
+        driver.lastOperationOfType(MockDriverOperationKind.updateText),
+        isNull,
+      );
+    });
+
+    test('an empty patch list applies without driver traffic', () async {
+      arbiter.submit(textDoc());
+      await pump();
+      final rendersBefore =
+          driver.operations
+              .where((op) => op.kind == MockDriverOperationKind.renderPage)
+              .length;
+
+      final outcome = await arbiter.applyUpdate(
+        update(revision: 3, patches: const []),
+      );
+      await pump();
+
+      expect(outcome.applied, isTrue);
+      expect(outcome.textUpdates, isEmpty);
+      expect(outcome.warnings, isEmpty);
+      expect(arbiter.currentDocument!.revision, 3);
+      expect(
+        driver.operations
+            .where((op) => op.kind == MockDriverOperationKind.renderPage)
+            .length,
+        rendersBefore,
+      );
     });
   });
 }
