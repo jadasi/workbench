@@ -243,15 +243,20 @@ void main() {
       final confirm = HudDocument(
         documentId: 'doc',
         blocks: <HudBlock>[
-          HudConfirmBlock(elementId: id('c'), prompt: 'p'),
+          HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            stakes: 'Amount 240.00',
+          ),
         ],
       );
       final movedConfirm =
           confirm.withSelection('c', id('c-confirm'));
-      expect(
-        (movedConfirm.blocks.single as HudConfirmBlock).selectedOptionId,
-        id('c-confirm'),
-      );
+      final movedConfirmBlock =
+          movedConfirm.blocks.single as HudConfirmBlock;
+      expect(movedConfirmBlock.selectedOptionId, id('c-confirm'));
+      // The arbiter rebuild must carry the stakes through.
+      expect(movedConfirmBlock.stakes, 'Amount 240.00');
     });
 
     test('throws for unknown block id and non-interactive blocks', () {
@@ -759,11 +764,12 @@ void main() {
       HudChoiceOption(optionId: id('o2'), label: 'two'),
     ];
 
-    test('confirm carries risk, ttl, and nonce; risk defaults to low', () {
+    test('confirm carries risk, ttl, nonce, and stakes; defaults safe', () {
       final plain = HudConfirmBlock(elementId: id('c'), prompt: 'p');
       expect(plain.risk, HudRisk.low);
       expect(plain.ttl, isNull);
       expect(plain.nonce, isNull);
+      expect(plain.stakes, isNull);
 
       final full = HudConfirmBlock(
         elementId: id('c'),
@@ -771,11 +777,26 @@ void main() {
         risk: HudRisk.high,
         ttl: const Duration(seconds: 55),
         nonce: 'n-1',
+        stakes: 'Amount 240.00',
       );
       expect(full.risk, HudRisk.high);
       expect(full.ttl, const Duration(seconds: 55));
       expect(full.nonce, 'n-1');
+      expect(full.stakes, 'Amount 240.00');
       expect(docWith(full).blocks, hasLength(1));
+    });
+
+    test('confirm stakes reject control characters', () {
+      expect(
+        () => docWith(
+          HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            stakes: 'bad\u0007stakes',
+          ),
+        ),
+        throwsA(isA<HudValidationException>()),
+      );
     });
 
     test('choice carries ttl and nonce', () {

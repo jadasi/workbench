@@ -250,6 +250,7 @@ final class HudConfirmBlock extends HudBlock {
     this.risk = HudRisk.low,
     this.ttl,
     this.nonce,
+    this.stakes,
   });
 
   final String prompt;
@@ -272,6 +273,12 @@ final class HudConfirmBlock extends HudBlock {
   /// Replay-protection nonce for this decision, same semantics as
   /// [HudChoiceBlock.nonce].
   final String? nonce;
+
+  /// What is at stake in this approval (design system §6 high-risk target:
+  /// the stakes are the largest thing on screen). Pre-formatted by the
+  /// agent, exactly as it must be read — no currency parsing. Null when
+  /// the approval has no explicit stakes.
+  final String? stakes;
 }
 
 final class HudIconBlock extends HudBlock {
@@ -755,6 +762,10 @@ final class HudDocument {
       ):
         _rejectControlCharacters(prompt, block.elementId);
         bytes += prompt.length;
+        if (block.stakes != null) {
+          _rejectControlCharacters(block.stakes!, block.elementId);
+          bytes += block.stakes!.length;
+        }
         _validateDeadline(ttl, nonce, block.elementId);
         if (selectedOptionId != null &&
             selectedOptionId.value != '${block.elementId.value}-confirm' &&
@@ -974,6 +985,7 @@ final class HudDocument {
                   risk: block.risk,
                   ttl: block.ttl,
                   nonce: block.nonce,
+                  stakes: block.stakes,
                 ),
               );
               replaced = true;

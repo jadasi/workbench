@@ -1309,6 +1309,66 @@ void main() {
       expect(frame.decisionId, 'd1');
     });
 
+    test('stakes ride above the prompt inside the frame rect', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Pay vendor ending 4412',
+              decisionId: 'd1',
+              risk: HudRisk.high,
+              stakes: 'Amount 240.00',
+            ),
+          ],
+        ),
+      );
+      final frame = layout.elements.single;
+      // Text fallback for the subject-band hero: stakes first, prompt below.
+      expect(frame.text, 'Amount 240.00\nPay vendor ending 4412');
+      expect(frame.subRows, hasLength(2));
+      expect(frame.rect.rowSpan, 4); // 1 stakes + 1 prompt + 2 answers.
+    });
+
+    test('wrapped stakes stay inside the frame rect', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Pay?',
+              stakes: 'word ' * 20, // wraps across several rows at 48 cols
+            ),
+          ],
+        ),
+      );
+      final frame = layout.elements.single;
+      final lines = frame.text!.split('\n');
+      expect(lines.length, greaterThan(2)); // wrapped stakes + prompt.
+      expect(frame.rect.rowSpan, lines.length + 2);
+      expect(frame.subRows, hasLength(2));
+    });
+
+    test('empty stakes add no frame rows', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudConfirmBlock(
+              elementId: id('k'),
+              prompt: 'Delete?',
+              stakes: '',
+            ),
+          ],
+        ),
+      );
+      final frame = layout.elements.single;
+      expect(frame.text, 'Delete?');
+      expect(frame.rect.rowSpan, 3);
+    });
+
     test('a wrapped prompt stays inside the frame rect', () {
       final layout = compileDoc(
         HudDocument(

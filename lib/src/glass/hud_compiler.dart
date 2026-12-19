@@ -654,8 +654,18 @@ final class _CompileRun {
         } else {
           selectedId = options.first.optionId.value;
         }
+        // Stakes (design system §6 high-risk target: the stakes are the
+        // largest thing on screen) ride above the prompt inside the frame.
+        // The pixel-driver subject-band hero rendering waits on the image
+        // path; this is the defined text fallback.
+        final stakesLines =
+            block is HudConfirmBlock &&
+                block.stakes != null &&
+                block.stakes!.isNotEmpty
+            ? wrapTextCells(block.stakes!, width, metrics)
+            : const <String>[];
         final promptLines = wrapTextCells(prompt, width, metrics);
-        if (!reserve(promptLines.length + 1)) {
+        if (!reserve(stakesLines.length + promptLines.length + 1)) {
           break;
         }
         // The fixed decision frame (design system §5.3, §6): prompt and
@@ -665,7 +675,7 @@ final class _CompileRun {
         // restyle the frame (subject band, borders, dot cursor); text
         // drivers render the prompt above the answers.
         final frameRow = cursor;
-        cursor += promptLines.length;
+        cursor += stakesLines.length + promptLines.length;
         final window = _selectionWindow(
           count: options.length,
           selectedIndex: options.indexWhere(
@@ -674,9 +684,10 @@ final class _CompileRun {
           available: availableRows(),
           paging: paging,
         );
+        final frameLines = <String>[...stakesLines, ...promptLines];
         if (window.space <= 0) {
-          // Unreachable after reserve(prompt + 1), but degrade to a
-          // prompt-only frame rather than dropping the prompt.
+          // Unreachable after reserve(stakes + prompt + 1), but degrade to
+          // a prompt-only frame rather than dropping the prompt.
           elements.add(
             LayoutElement(
               elementId: block.elementId.value,
@@ -685,10 +696,10 @@ final class _CompileRun {
                 column: column,
                 row: frameRow,
                 columnSpan: width,
-                rowSpan: promptLines.length,
+                rowSpan: frameLines.length,
               ),
               pageIndex: pageIndex,
-              text: promptLines.join('\n'),
+              text: frameLines.join('\n'),
               decisionId: decisionValue,
               truncated: true,
             ),
@@ -724,10 +735,10 @@ final class _CompileRun {
               column: column,
               row: frameRow,
               columnSpan: width,
-              rowSpan: promptLines.length + window.space,
+              rowSpan: frameLines.length + window.space,
             ),
             pageIndex: pageIndex,
-            text: promptLines.join('\n'),
+            text: frameLines.join('\n'),
             subRows: subRows,
             focusItemId: selectedId,
             decisionId: decisionValue,
