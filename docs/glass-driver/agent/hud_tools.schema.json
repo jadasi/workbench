@@ -1,0 +1,283 @@
+[
+  {
+    "description": "Render a full HUD document (flat components; children are id references). choice and confirm are not allowed here; use hud_decide. Live-value patches (ui.update) are a separate later tool. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 2.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bind": {
+                "type": "string"
+              },
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "props": {
+                "type": "object"
+              },
+              "type": {
+                "enum": [
+                  "text",
+                  "keyValue",
+                  "status",
+                  "progress",
+                  "list",
+                  "icon",
+                  "divider",
+                  "header",
+                  "badge",
+                  "footer",
+                  "stat",
+                  "spark",
+                  "line",
+                  "bar",
+                  "stack",
+                  "row",
+                  "tiles",
+                  "card"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "dataModel": {
+          "type": "object"
+        },
+        "documentId": {
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "p0",
+            "p1",
+            "p2",
+            "p3"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "ttl": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "documentId",
+        "root",
+        "components"
+      ],
+      "type": "object"
+    },
+    "name": "hud_render",
+    "x-contract-revision": 2
+  },
+  {
+    "description": "Ask the wearer for a decision. Like hud_render but components may include choice and confirm, the only components that collect a decision. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 2.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bind": {
+                "type": "string"
+              },
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "props": {
+                "type": "object"
+              },
+              "type": {
+                "enum": [
+                  "text",
+                  "keyValue",
+                  "status",
+                  "progress",
+                  "list",
+                  "choice",
+                  "confirm",
+                  "icon",
+                  "divider",
+                  "header",
+                  "badge",
+                  "footer",
+                  "stat",
+                  "spark",
+                  "line",
+                  "bar",
+                  "stack",
+                  "row",
+                  "tiles",
+                  "card"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "dataModel": {
+          "type": "object"
+        },
+        "documentId": {
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "p0",
+            "p1",
+            "p2",
+            "p3"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "root": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "ttl": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "documentId",
+        "root",
+        "components"
+      ],
+      "type": "object"
+    },
+    "name": "hud_decide",
+    "x-contract-revision": 2
+  },
+  {
+    "description": "Preview a document without displaying it and return lint results. Accepts the same flat components, including choice and confirm. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 2.",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bind": {
+                "type": "string"
+              },
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "props": {
+                "type": "object"
+              },
+              "type": {
+                "enum": [
+                  "text",
+                  "keyValue",
+                  "status",
+                  "progress",
+                  "list",
+                  "choice",
+                  "confirm",
+                  "icon",
+                  "divider",
+                  "header",
+                  "badge",
+                  "footer",
+                  "stat",
+                  "spark",
+                  "line",
+                  "bar",
+                  "stack",
+                  "row",
+                  "tiles",
+                  "card"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "documentId": {
+          "type": "string"
+        },
+        "root": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "documentId",
+        "root",
+        "components"
+      ],
+      "type": "object"
+    },
+    "name": "hud_preview",
+    "x-contract-revision": 2
+  }
+]

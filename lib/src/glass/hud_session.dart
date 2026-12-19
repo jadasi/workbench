@@ -240,6 +240,7 @@ final class HudSession {
             code: HudLintCode.staleRevision,
             severity: HudLintSeverity.warning,
             message: 'revision $revision dropped as stale or duplicate',
+            fix: 'Send a revision greater than the last applied one.',
           ),
         ],
       ),

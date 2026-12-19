@@ -45,6 +45,8 @@ void main() {
           'NO_FOOTER_ACTION',
           'IMAGE_UPDATE_RATE',
           'STALE_REVISION',
+          'CHART_UNWARRANTED',
+          'DUPLICATE_STATUS',
         ],
       );
     });

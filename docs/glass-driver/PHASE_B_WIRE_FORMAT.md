@@ -356,7 +356,27 @@ codes (severity `warning` unless noted):
 
 `MULTIPLE_FOCUS`, `LIT_BUDGET`, `TRUNCATED`, `GLYPH_DROPPED`,
 `CONTAINER_BUDGET`, `FIGURE_DENSITY`, `RAW_STYLE`, `DECISION_EMBEDDED`,
-`NO_FOOTER_ACTION`, `IMAGE_UPDATE_RATE`, `STALE_REVISION`.
+`NO_FOOTER_ACTION`, `IMAGE_UPDATE_RATE`, `STALE_REVISION`,
+`CHART_UNWARRANTED`, `DUPLICATE_STATUS`.
+
+`CHART_UNWARRANTED` (document level): a `spark` with fewer than 3 samples, a
+`line` whose every series has fewer than 3 points, or a `bar` with fewer than
+2 bars. `DUPLICATE_STATUS` (document level): two `status` components with the
+same label (trimmed, case-insensitive), or a `status` whose label equals the
+header title.
+
+Each lint entry may also carry these optional fields (additive; absent when
+not applicable, so older consumers are unaffected):
+
+- `path`: dot/bracket path to the offending element, when computable.
+- `fix`: one short actionable sentence telling the agent what to change. It
+  never contains document text.
+- `autoApplied`: `true` only when the phone already performed the correction
+  (currently `TRUNCATED` and `GLYPH_DROPPED`); omitted otherwise.
+
+`unknownProp` errors name the nearest pinned prop when one is within edit
+distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
+`ui.capabilities` reports `contractRevision` 2.
 
 ## Validation harness
 

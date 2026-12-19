@@ -7,7 +7,7 @@
 ///
 /// - Document level ([lintDocument]): `MULTIPLE_FOCUS`,
 ///   `DECISION_EMBEDDED`, `NO_FOOTER_ACTION`, `FIGURE_DENSITY`,
-///   `GLYPH_DROPPED`.
+///   `GLYPH_DROPPED`, `CHART_UNWARRANTED`, `DUPLICATE_STATUS`.
 /// - Layout level ([lintLayout]): `TRUNCATED`, `CONTAINER_BUDGET`.
 /// - Preview rasterizer (B0c gallery workstream): `LIT_BUDGET`, computed
 ///   from the rasterized pixel buffer against [HudTokens] budgets.
@@ -45,7 +45,9 @@ enum HudLintCode {
   decisionEmbedded('DECISION_EMBEDDED'),
   noFooterAction('NO_FOOTER_ACTION'),
   imageUpdateRate('IMAGE_UPDATE_RATE'),
-  staleRevision('STALE_REVISION');
+  staleRevision('STALE_REVISION'),
+  chartUnwarranted('CHART_UNWARRANTED'),
+  duplicateStatus('DUPLICATE_STATUS');
 
   const HudLintCode(this.wireName);
 
@@ -61,6 +63,9 @@ final class HudLintFinding {
     required this.severity,
     required this.message,
     this.elementId,
+    this.path,
+    this.fix,
+    this.autoApplied = false,
   });
 
   final HudLintCode code;
@@ -70,10 +75,20 @@ final class HudLintFinding {
   /// Element (block) the finding applies to, when it is element-scoped.
   final String? elementId;
 
+  /// Dot/bracket path to the offending element, when computable.
+  final String? path;
+
+  /// One short actionable sentence telling an agent what to change.
+  final String? fix;
+
+  /// True only where the phone already performed the correction.
+  final bool autoApplied;
+
   @override
   String toString() =>
       '${code.wireName} (${severity.name})'
-      '${elementId == null ? '' : ' [$elementId]'}: $message';
+      '${elementId == null ? '' : ' [$elementId]'}: $message'
+      '${fix == null ? '' : ' Fix: $fix'}';
 }
 
 /// The findings of one lint run, in deterministic document order.
@@ -130,9 +145,17 @@ HudLintReport lintDocument(HudDocument document) {
   final focusIds = <String>[];
   var interactiveCount = 0;
   var footerHints = 0;
+  final statusLabels = <String, List<String>>{};
+  String? headerTitle;
 
   _walkBlocks(document.blocks, (block, {required bool nested}) {
     switch (block) {
+      case HudHeaderBlock(:final title):
+        headerTitle ??= _normalizedLabel(title);
+      case HudStatusBlock(:final label):
+        statusLabels
+            .putIfAbsent(_normalizedLabel(label), () => <String>[])
+            .add(block.elementId.value);
       case HudTextBlock(:final emphasis):
         if (emphasis == HudEmphasis.focus) {
           focusIds.add(block.elementId.value);
@@ -151,12 +174,17 @@ HudLintReport lintDocument(HudDocument document) {
               message: 'Decision "${block.elementId.value}" is nested '
                   'inside a container; decisions must render in the '
                   'fixed decision frame.',
+              fix: 'Send the decision as its own decision.request document, '
+                  'not inside a container.',
             ),
           );
         }
       case HudFooterBlock(:final hints):
         footerHints += hints.length;
       case HudLineBlock(:final series):
+        if (series.every((entry) => entry.points.length < 3)) {
+          findings.add(_chartUnwarranted(block.elementId.value, 'Line chart'));
+        }
         for (final lineSeries in series) {
           if (lineSeries.points.length > HudTokens.canvasWidth) {
             findings.add(
@@ -168,11 +196,16 @@ HudLintReport lintDocument(HudDocument document) {
                     '${lineSeries.points.length} points, more than the '
                     '${HudTokens.canvasWidth} pixel columns; the renderer '
                     'will downsample.',
+                fix: 'Send at most ${HudTokens.canvasWidth} points or '
+                    'aggregate the series.',
               ),
             );
           }
         }
       case HudSparkBlock(:final series):
+        if (series.length < 3) {
+          findings.add(_chartUnwarranted(block.elementId.value, 'Spark'));
+        }
         if (series.length > HudTokens.canvasWidth) {
           findings.add(
             HudLintFinding(
@@ -182,10 +215,15 @@ HudLintReport lintDocument(HudDocument document) {
               message: 'Spark series has ${series.length} samples, more '
                   'than the ${HudTokens.canvasWidth} pixel columns; the '
                   'renderer will downsample.',
+              fix: 'Send at most ${HudTokens.canvasWidth} samples or '
+                  'aggregate the series.',
             ),
           );
         }
       case HudBarBlock(:final bars):
+        if (bars.length < 2) {
+          findings.add(_chartUnwarranted(block.elementId.value, 'Bar chart'));
+        }
         // Defense-in-depth: the document's hard bar cap normally rejects
         // over-dense charts before lint runs; this warns if the cap is
         // ever raised.
@@ -198,6 +236,8 @@ HudLintReport lintDocument(HudDocument document) {
               message: 'Bar chart has ${bars.length} bars, more than the '
                   '$maximumBarCount that stay legible; outlined bars or '
                   'grouping is preferred.',
+              fix: 'Send at most $maximumBarCount bars or aggregate the '
+                  'series.',
             ),
           );
         }
@@ -216,12 +256,34 @@ HudLintReport lintDocument(HudDocument document) {
                 '${dropped.length} character(s) outside the tested '
                 'firmware glyph allowlist (${dropped.join(' ')}); they '
                 'will be replaced.',
+            fix: 'Use only glyphs in the firmware allowlist.',
+            autoApplied: true,
           ),
         );
       }
     }
   });
 
+  for (final ids in statusLabels.entries) {
+    final matchesHeader = headerTitle != null && ids.key == headerTitle;
+    if (ids.value.length > 1 || matchesHeader) {
+      for (final statusId in ids.value) {
+        if (ids.value.length == 1 && !matchesHeader) {
+          continue;
+        }
+        findings.add(
+          HudLintFinding(
+            code: HudLintCode.duplicateStatus,
+            severity: HudLintSeverity.warning,
+            elementId: statusId,
+            message: 'Status "$statusId" repeats a state already shown on '
+                'this screen.',
+            fix: 'Show each status once.',
+          ),
+        );
+      }
+    }
+  }
   if (focusIds.length > 1) {
     findings.add(
       HudLintFinding(
@@ -229,6 +291,8 @@ HudLintReport lintDocument(HudDocument document) {
         severity: HudLintSeverity.error,
         message: '${focusIds.length} elements use focus emphasis '
             '(${focusIds.join(', ')}); at most one per screen.',
+        fix: 'Keep focus emphasis on one element; use primary for the '
+            'rest.',
       ),
     );
   }
@@ -239,11 +303,23 @@ HudLintReport lintDocument(HudDocument document) {
         severity: HudLintSeverity.warning,
         message: 'Interactive surface has no footer hints; add a footer '
             'block describing the available gestures.',
+        fix: 'Add a footer hint for every available gesture.',
       ),
     );
   }
   return HudLintReport(findings);
 }
+
+String _normalizedLabel(String value) => value.trim().toLowerCase();
+
+HudLintFinding _chartUnwarranted(String id, String kind) => HudLintFinding(
+      code: HudLintCode.chartUnwarranted,
+      severity: HudLintSeverity.warning,
+      elementId: id,
+      message: '$kind "$id" has too little data to justify a chart.',
+      fix: 'Use a stat for a single value; charts need at least 3 points '
+          '(bars: 2).',
+    );
 
 /// Every user-visible string in [block], for glyph-allowlist checks.
 /// Container children are visited separately by [_walkBlocks].
@@ -358,6 +434,8 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
               ? 'Content in "${element.elementId}" was cut to fit.'
               : 'Text in "${element.elementId}" was cut to fit '
                   '($dropped characters dropped).',
+          fix: 'Shorten the text to fit or split it across pages.',
+          autoApplied: true,
         ),
       );
     }
@@ -370,6 +448,7 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
         severity: HudLintSeverity.warning,
         message: 'Packed $textContainers text containers; more than '
             '$maximumTextContainers degrade to fewer containers.',
+        fix: 'Use fewer components or move detail to a second page.',
       ),
     );
   }
@@ -380,6 +459,7 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
         severity: HudLintSeverity.warning,
         message: 'Packed $imageContainers image containers; more than '
             '$maximumImageContainers degrade to text.',
+        fix: 'Use fewer components or move detail to a second page.',
       ),
     );
   }

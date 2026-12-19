@@ -769,12 +769,45 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   _ => null,
 };
 
+/// `; did you mean "x"?` for the nearest allowed key within edit distance
+/// 2, or an empty string.
+String _didYouMean(String key, Set<String> allowed) {
+  String? best;
+  var bestDistance = 3;
+  for (final candidate in allowed.toList()..sort()) {
+    final distance = _editDistance(key, candidate);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return best == null ? '' : '; did you mean "$best"?';
+}
+
+int _editDistance(String a, String b) {
+  var previous = List<int>.generate(b.length + 1, (i) => i);
+  for (var i = 1; i <= a.length; i++) {
+    final current = List<int>.filled(b.length + 1, 0)..[0] = i;
+    for (var j = 1; j <= b.length; j++) {
+      final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+      current[j] = [
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + cost,
+      ].reduce((x, y) => x < y ? x : y);
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
 void _rejectUnknownKeys(Map<String, dynamic> json, Set<String> allowed) {
   for (final key in json.keys) {
     if (!allowed.contains(key)) {
       throw HudWireException(
         HudWireErrorCode.unknownProp,
-        'Unknown field "$key"; the pinned schema does not define it.',
+        'Unknown prop "$key"; the pinned schema does not define it'
+        '${_didYouMean(key, allowed)}.',
       );
     }
   }
@@ -1397,6 +1430,9 @@ Map<String, dynamic> hudLintFindingToJson(HudLintFinding finding) => {
   'severity': finding.severity.name,
   'message': finding.message,
   if (finding.elementId != null) 'elementId': finding.elementId,
+  if (finding.path != null) 'path': finding.path,
+  if (finding.fix != null) 'fix': finding.fix,
+  if (finding.autoApplied) 'autoApplied': true,
 };
 
 /// Builds the outbound `ui.rendered {documentId, status, warnings[],
@@ -1450,7 +1486,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 1;
+const int hudContractRevision = 2;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
