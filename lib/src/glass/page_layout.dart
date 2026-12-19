@@ -193,6 +193,11 @@ enum LayoutAction {
   none,
   moveSelectionUp,
   moveSelectionDown,
+
+  /// Hold-to-focus (design system §6 v3.1): move focus within the target
+  /// element and claim focus on its decision, arming it for the high-risk
+  /// answer gate.
+  claimFocus,
   selectFocused,
   dismiss,
   nextPage,

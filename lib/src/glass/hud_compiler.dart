@@ -10,6 +10,10 @@
 /// workstream lands, and rows pack their two children into side-by-side
 /// column bands (B0c convergence).
 ///
+/// Gesture bindings follow the §6 v3.1 model in one of two capability-gated
+/// branches: hold = focus on surfaces with proven hold delivery, swipe =
+/// focus cycling everywhere else.
+///
 /// Pure Dart, no Flutter imports.
 library;
 
@@ -137,24 +141,42 @@ final class HudCompiler {
       }
     }
 
-    // Gesture bindings. Element-scoped bindings take resolution priority
-    // over global ones (see PageLayout.resolve).
+    // Gesture bindings (design system §6 v3.1: tap = select, hold = focus,
+    // double-tap = back, swipe = pages). Element-scoped bindings take
+    // resolution priority over global ones (see PageLayout.resolve).
+    //
+    // Two branches, selected by the holdGestures capability:
+    // - Hold delivery proven: hold claims focus (scoped), swipe pages
+    //   (global bindings below only).
+    // - Hold delivery unproven (default): swipe cycles focus (scoped, and
+    //   therefore wins over paging while interactive), the degraded branch
+    //   of §6.
     final bindings = <GestureBinding>[];
     if (run.hasInteractive && profile.capabilities.choiceGestures) {
-      bindings.add(
-        GestureBinding(
-          kind: GestureKind.swipeUp,
-          action: LayoutAction.moveSelectionUp,
-          targetElementId: run.interactiveElementId,
-        ),
-      );
-      bindings.add(
-        GestureBinding(
-          kind: GestureKind.swipeDown,
-          action: LayoutAction.moveSelectionDown,
-          targetElementId: run.interactiveElementId,
-        ),
-      );
+      if (profile.capabilities.holdGestures) {
+        bindings.add(
+          GestureBinding(
+            kind: GestureKind.longPress,
+            action: LayoutAction.claimFocus,
+            targetElementId: run.interactiveElementId,
+          ),
+        );
+      } else {
+        bindings.add(
+          GestureBinding(
+            kind: GestureKind.swipeUp,
+            action: LayoutAction.moveSelectionUp,
+            targetElementId: run.interactiveElementId,
+          ),
+        );
+        bindings.add(
+          GestureBinding(
+            kind: GestureKind.swipeDown,
+            action: LayoutAction.moveSelectionDown,
+            targetElementId: run.interactiveElementId,
+          ),
+        );
+      }
       bindings.add(
         GestureBinding(
           kind: GestureKind.singleTap,

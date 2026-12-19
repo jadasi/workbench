@@ -118,9 +118,11 @@ The byte model reproduces all three P5 measurements exactly (2,166 /
   Answer labels name the outcome ("Pay vendor"); the gesture lives in the
   footer, so no label reads as if holding confirms.
 - **Gestures.** The gallery shows the §6 v3.1 model: tap = select, hold =
-  focus, double-tap = back, swipe = pages. Today the compiler still binds
-  swipe to move the selection (the degraded branch). Aligning that binding
-  is compiler work for after approval; aesthetics does not change it.
+  focus, double-tap = back, swipe = pages. The compiler now emits that
+  model on surfaces with proven hold delivery (`holdGestures` capability:
+  hold claims focus, swipe pages) and keeps the degraded branch
+  (swipe cycles focus) elsewhere; high-risk taps are gated on hold-to-focus
+  or two consecutive focus swipes. Aesthetics does not change the bindings.
 
 ## 4. Render-speed research (facts, levers, unknowns)
 
@@ -228,14 +230,14 @@ current document model cannot produce:
 
 | Screen | Gap |
 | --- | --- |
-| confirm_high_risk | `HudConfirmBlock` has no amount or stakes field and no `risk`. |
-| All decisions | No agent or deadline fields reach the header. The fixed decision frame (subject, prompt, stacked answers, cursor) is not a compiler layout. |
+| confirm_high_risk | `HudConfirmBlock` now carries `risk`, `ttl`, and `nonce` (B0c slice 1), but has no amount or stakes field. |
+| All decisions | Deadline and risk reach the header status strip (B0c slice 1). The fixed decision frame (subject, prompt, stacked answers, cursor) is not a compiler layout. |
 | choice_paged | §5.5 calls for a firmware list. Direct BLE has no list container, so the target is text plus a raster cursor. |
-| Read-only footers | There is no provenance (source, freshness) field. |
-| Header status strip | `statusIconIds` exist but nothing renders them. Countdown and risk tags have no fields. |
+| Read-only footers | Provenance (source, freshness) now compiles to the footer (B0c slice 1). |
+| Header status strip | Countdown and risk tags now render in the header status line (B0c slice 1). `statusIconIds` exist but nothing renders them for pixel drivers. |
 | Figures | `PageLayout` carries only text fallbacks for stat, spark, line and bar, not series data. |
-| Rows, tiles, cards | The compiler flattens containers to stack order. Side-by-side packing and image-container assignment are missing. |
-| Gestures | Compiler bindings use the swipe-moves-focus branch rather than §6 hold = focus. |
+| Rows, tiles, cards | Rows now pack side-by-side (B0c slice 2). Tiles and cards still flatten to stack order, and image-container assignment is missing pending the figures workstream. |
+| Gestures | Aligned (B0c gesture slice): the compiler emits §6 hold = focus on `holdGestures` surfaces and keeps the degraded swipe-cycles-focus branch elsewhere; high-risk taps are gated on hold-to-focus or two consecutive focus swipes. |
 
 ## 8. What lands after approval
 

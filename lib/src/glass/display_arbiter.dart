@@ -8,7 +8,8 @@
 /// - (documentId, nonce) replay dedupe,
 /// - lease acquisition/renewal on behalf of the app,
 /// - gesture routing: resolves gestures against the current layout and
-///   applies selection moves, decision selection, dismiss, and paging.
+///   applies selection moves, hold-to-focus claims, decision selection
+///   (with the §6 high-risk gate), dismiss, and paging.
 ///
 /// Drivers stay dumb executors: they enforce leases and render what they are
 /// told, never deciding what wins.
@@ -143,6 +144,15 @@ final class DisplayArbiter {
   HudDocument? _currentDocument;
   PageLayout? _currentLayout;
   int _visiblePageIndex = 0;
+
+  /// Decision the user has hold-to-focus claimed (design system §6 v3.1).
+  /// A high-risk confirm answers on tap only after this claim, or after the
+  /// degraded branch's two-consecutive-focus-swipes rule.
+  String? _armedDecisionId;
+
+  /// Consecutive focus-cycling swipe gestures (degraded branch). Reset by
+  /// any other resolved gesture and by every document change.
+  int _consecutiveFocusSwipes = 0;
   bool _started = false;
   bool _disposed = false;
 
@@ -260,6 +270,10 @@ final class DisplayArbiter {
     if (layout != null) {
       final expiresAt = layout.expiresAt;
       if (expiresAt != null && !now.isBefore(expiresAt)) {
+        // Expiry ends the decision's focus session: a hold claim and the
+        // degraded swipe streak die with the document (design system §6).
+        _armedDecisionId = null;
+        _consecutiveFocusSwipes = 0;
         _currentDocument = null;
         _currentLayout = null;
         _advanceAfterExpiry(now);
@@ -302,6 +316,13 @@ final class DisplayArbiter {
     HudDocument document,
     ArbiterRenderReason reason,
   ) async {
+    if (reason != ArbiterRenderReason.selectionMove) {
+      // A document change ends the previous decision's focus session: the
+      // hold-to-focus claim and the degraded swipe streak do not carry over
+      // (design system §6 v3.1).
+      _armedDecisionId = null;
+      _consecutiveFocusSwipes = 0;
+    }
     final layout = compiler.compile(document, now: _now());
     _currentDocument = document;
     _currentLayout = layout;
@@ -327,7 +348,8 @@ final class DisplayArbiter {
 
   /// Routes a gesture (from the driver's event stream or an input source)
   /// against the current layout. The arbiter is the policy layer: it applies
-  /// selection moves, decisions, dismiss, and paging.
+  /// selection moves, hold-to-focus claims, decisions (with the high-risk
+  /// gate), dismiss, and paging.
   void onGesture(InputEvent event) {
     if (_disposed) {
       return;
@@ -342,14 +364,24 @@ final class DisplayArbiter {
     }
     switch (resolution.action) {
       case LayoutAction.moveSelectionUp:
+        _consecutiveFocusSwipes += 1;
         _moveSelection(-1);
       case LayoutAction.moveSelectionDown:
+        _consecutiveFocusSwipes += 1;
         _moveSelection(1);
+      case LayoutAction.claimFocus:
+        _consecutiveFocusSwipes = 0;
+        _claimFocus(layout);
       case LayoutAction.selectFocused:
+        // No streak reset here: the high-risk gate reads the streak. Both
+        // terminal paths inside _selectFocused (ignored tap and emitted
+        // decision) reset it.
         _selectFocused(layout, resolution);
       case LayoutAction.dismiss:
+        _consecutiveFocusSwipes = 0;
         _dismiss();
       case LayoutAction.nextPage:
+        _consecutiveFocusSwipes = 0;
         unawaited(
           driver
               .showPage(
@@ -363,6 +395,7 @@ final class DisplayArbiter {
               }),
         );
       case LayoutAction.previousPage:
+        _consecutiveFocusSwipes = 0;
         unawaited(
           driver
               .showPage(
@@ -377,6 +410,23 @@ final class DisplayArbiter {
         );
       case LayoutAction.none:
         break;
+    }
+  }
+
+  /// Hold-to-focus (design system §6 v3.1): move focus one step forward
+  /// within the interactive element, then claim focus on its decision. The
+  /// claim is what lets a later tap answer even a high-risk confirm; on
+  /// endpoints without proven hold delivery the compiler never emits this
+  /// binding and the two-swipe streak rule takes its place.
+  void _claimFocus(PageLayout layout) {
+    final interactive = _findInteractive(layout);
+    if (interactive == null) {
+      return;
+    }
+    _moveSelection(1);
+    final decisionId = interactive.decisionId;
+    if (decisionId != null) {
+      _armedDecisionId = decisionId;
     }
   }
 
@@ -468,12 +518,28 @@ final class DisplayArbiter {
     if (document != null) {
       final block = _findBlock(document.blocks, interactive.elementId);
       if (block is HudConfirmBlock) {
+        if (block.risk == HudRisk.high) {
+          // High-risk gate (design system §6 v3.1): a stray tap alone can
+          // never confirm. It answers after hold-to-focus claimed this
+          // decision (primary branch) or after two consecutive focus-cycle
+          // swipes (degraded branch, hold delivery unproven).
+          final armed = _armedDecisionId == decisionId;
+          if (!armed && _consecutiveFocusSwipes < 2) {
+            onWarning?.call(
+              'high-risk tap ignored without hold-to-focus: $decisionId',
+            );
+            _consecutiveFocusSwipes = 0;
+            return;
+          }
+        }
         confirmed = choiceId == '${block.elementId.value}-confirm';
       }
     }
     if (_decisions.isClosed) {
       return;
     }
+    _armedDecisionId = null;
+    _consecutiveFocusSwipes = 0;
     _decisions.add(
       ArbiterDecision(
         decisionId: decisionId,
@@ -486,6 +552,8 @@ final class DisplayArbiter {
   }
 
   void _dismiss() {
+    _armedDecisionId = null;
+    _consecutiveFocusSwipes = 0;
     _currentDocument = null;
     _currentLayout = null;
     _advanceAfterExpiry(_now());

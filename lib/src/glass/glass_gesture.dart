@@ -32,8 +32,8 @@ enum InputSurface {
 /// A discrete input action, normalized across glass and input-source hardware.
 ///
 /// G2/R1 wire gesture types map as: `0 -> singleTap`, `1 -> swipeUp`,
-/// `2 -> swipeDown`, `3 -> doubleTap`. Devices with positional input can add
-/// the swipeLeft/swipeRight/longPress kinds.
+/// `2 -> swipeDown`, `3 -> doubleTap`, `9 -> longPress` (hold_start).
+/// Devices with positional input can add the swipeLeft/swipeRight kinds.
 enum GestureKind {
   singleTap,
   doubleTap,
@@ -86,9 +86,10 @@ final class InputEvent {
 /// Maps a device wire gesture type to a normalized [GestureKind].
 ///
 /// `deviceGestureType` is the raw integer carried by the device protocol
-/// (G2/R1: 0 single tap, 1 swipe up, 2 swipe down, 3 double tap). Unknown
-/// codes normalize to [GestureKind.unknown] rather than throwing, so a
-/// firmware gesture change degrades instead of crashing the input path.
+/// (G2/R1: 0 single tap, 1 swipe up, 2 swipe down, 3 double tap, 9
+/// hold_start). Unknown codes normalize to [GestureKind.unknown] rather
+/// than throwing, so a firmware gesture change degrades instead of
+/// crashing the input path.
 GestureKind normalizeGestureKind(int deviceGestureType, {String? deviceName}) {
   switch (deviceGestureType) {
     case 0:
@@ -99,6 +100,12 @@ GestureKind normalizeGestureKind(int deviceGestureType, {String? deviceName}) {
       return GestureKind.swipeDown;
     case 3:
       return GestureKind.doubleTap;
+    case 9:
+      // G2 hold_start (docs/G2_FIRMWARE_CONTROL.md; delivery proven on
+      // firmware 2.5.0.14 by B0b probe 9). The matching hold_release (10)
+      // is consumed by driver-side start/release pairing and must not
+      // surface as a second gesture, so it falls through to unknown.
+      return GestureKind.longPress;
   }
   final name = deviceName?.toLowerCase().replaceAll(RegExp('[_\\s-]'), '');
   if (name != null) {

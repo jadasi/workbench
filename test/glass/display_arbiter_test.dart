@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:even_g2_r1_poc/src/glass/display_arbiter.dart';
+import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/page_layout.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 HudElementId id(String value) => HudElementId.parse(value);
@@ -53,6 +57,28 @@ HudDocument textDoc({
       HudTextBlock(
         elementId: id('t'),
         text: List.generate(lines, (i) => 'line $i').join('\n'),
+      ),
+    ],
+  );
+}
+
+HudDocument confirmDoc({
+  String documentId = 'confirm-doc',
+  String? nonce,
+  HudRisk risk = HudRisk.low,
+  String decisionId = 'decision-9',
+  Duration? ttl,
+}) {
+  return HudDocument(
+    documentId: documentId,
+    nonce: nonce,
+    ttl: ttl,
+    blocks: <HudBlock>[
+      HudConfirmBlock(
+        elementId: id('c'),
+        prompt: 'Delete everything?',
+        decisionId: decisionId,
+        risk: risk,
       ),
     ],
   );
@@ -462,6 +488,203 @@ void main() {
       );
       await pump();
       expect(arbiter.visiblePageIndex, 0);
+    });
+  });
+
+  group('hold-to-focus and the high-risk gate (design system §6 v3.1)', () {
+    late List<ArbiterDecision> decisions;
+    late StreamSubscription<ArbiterDecision> decisionSub;
+
+    InputEvent tap() => InputEvent(
+      kind: GestureKind.singleTap,
+      surface: InputSurface.glassTemple,
+      occurredAt: clock,
+    );
+
+    InputEvent hold() => InputEvent(
+      kind: GestureKind.longPress,
+      surface: InputSurface.glassTemple,
+      occurredAt: clock,
+    );
+
+    InputEvent swipeDown() => InputEvent(
+      kind: GestureKind.swipeDown,
+      surface: InputSurface.glassTemple,
+      occurredAt: clock,
+    );
+
+    setUp(() {
+      decisions = <ArbiterDecision>[];
+      decisionSub = arbiter.decisions.listen(decisions.add);
+    });
+
+    tearDown(() async {
+      await decisionSub.cancel();
+    });
+
+    // A hold-capable profile: the compiler emits the primary gesture branch
+    // (hold = focus, swipe = pages) instead of the degraded swipe-selection.
+    Future<DisplayArbiter> holdCapableArbiter() async {
+      final profile = GlassDeviceProfile(
+        deviceId: 'hold-test',
+        displayName: 'Hold HUD',
+        metrics: DeviceMetrics(columnCount: 48, rowCount: 8),
+        capabilities: GlassCapabilities(
+          textPages: true,
+          choiceGestures: true,
+          holdGestures: true,
+        ),
+      );
+      final holdDriver = MockGlassDriver(profile: profile, clock: () => clock);
+      await holdDriver.connect(const GlassTarget(driverId: 'hold-test'));
+      final holdArbiter = DisplayArbiter(
+        driver: holdDriver,
+        now: () => clock,
+        onWarning: warnings.add,
+      );
+      holdArbiter.start();
+      await pump();
+      addTearDown(() async {
+        await holdArbiter.dispose();
+        await holdDriver.dispose();
+      });
+      return holdArbiter;
+    }
+
+    test('hold moves focus to confirm and arms the decision', () async {
+      final holdArbiter = await holdCapableArbiter();
+      holdArbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      holdArbiter.onGesture(hold());
+      await pump();
+      expect(
+        holdArbiter.currentLayout!.elementById('c')!.focusItemId,
+        'c-confirm',
+      );
+    });
+
+    test('hold-then-tap answers a high-risk confirm', () async {
+      final holdArbiter = await holdCapableArbiter();
+      final holdDecisions = <ArbiterDecision>[];
+      final holdSub = holdArbiter.decisions.listen(holdDecisions.add);
+      addTearDown(holdSub.cancel);
+      holdArbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      holdArbiter.onGesture(hold());
+      await pump();
+      holdArbiter.onGesture(tap());
+      await pump();
+
+      expect(holdDecisions, hasLength(1));
+      expect(holdDecisions.single.decisionId, 'decision-9');
+      expect(holdDecisions.single.choiceId, 'c-confirm');
+      expect(holdDecisions.single.confirmed, isTrue);
+    });
+
+    test('a stray tap on a high-risk confirm is ignored', () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, isEmpty);
+      expect(
+        warnings,
+        contains('high-risk tap ignored without hold-to-focus: decision-9'),
+      );
+    });
+
+    test('a low-risk confirm answers on a single tap', () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.low));
+      await pump();
+
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, hasLength(1));
+      expect(decisions.single.decisionId, 'decision-9');
+    });
+
+    test('one swipe alone does not satisfy the degraded-branch gate',
+        () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      arbiter.onGesture(swipeDown());
+      await pump();
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, isEmpty);
+    });
+
+    test('two consecutive swipes satisfy the degraded-branch gate', () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      arbiter.onGesture(swipeDown());
+      await pump();
+      arbiter.onGesture(swipeDown());
+      await pump();
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, hasLength(1));
+      expect(decisions.single.confirmed, isTrue);
+    });
+
+    test('an ignored tap breaks the swipe streak', () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+
+      arbiter.onGesture(swipeDown());
+      await pump();
+      arbiter.onGesture(tap()); // ignored: resets the streak
+      await pump();
+      arbiter.onGesture(swipeDown());
+      await pump();
+      arbiter.onGesture(tap()); // streak is 1 again: still ignored
+      await pump();
+
+      expect(decisions, isEmpty);
+    });
+
+    test('a document replacement disarms a claimed decision', () async {
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+      arbiter.onGesture(hold());
+      await pump();
+
+      // Replacement renders the same decision again: the claim ends with the
+      // previous layout, so a tap alone cannot answer.
+      arbiter.submit(confirmDoc(risk: HudRisk.high, nonce: 'next'));
+      await pump();
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, isEmpty);
+    });
+
+    test('expiry disarms a claimed decision', () async {
+      arbiter.submit(
+        confirmDoc(risk: HudRisk.high, ttl: const Duration(seconds: 5)),
+      );
+      await pump();
+      arbiter.onGesture(hold());
+      await pump();
+
+      arbiter.checkExpiry(clock.add(const Duration(seconds: 6)));
+      await pump();
+
+      arbiter.submit(confirmDoc(risk: HudRisk.high, documentId: 'fresh'));
+      await pump();
+      arbiter.onGesture(tap());
+      await pump();
+
+      expect(decisions, isEmpty);
     });
   });
 }

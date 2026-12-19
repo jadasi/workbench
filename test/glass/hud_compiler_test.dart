@@ -12,6 +12,7 @@ final DateTime fixedNow = DateTime.utc(2026, 1, 1, 12);
 GlassDeviceProfile profileWithout({
   bool paging = false,
   bool choiceGestures = false,
+  bool holdGestures = false,
   int columns = 48,
   int rows = 8,
 }) {
@@ -23,6 +24,7 @@ GlassDeviceProfile profileWithout({
       textPages: true,
       paging: paging,
       choiceGestures: choiceGestures,
+      holdGestures: holdGestures,
     ),
   );
 }
@@ -235,6 +237,119 @@ void main() {
             action: LayoutAction.dismiss,
           ),
         ]),
+      );
+    });
+
+    test('hold-capable profile binds hold to focus, swipe stays paging', () {
+      final compiler = HudCompiler(
+        profile: profileWithout(choiceGestures: true, holdGestures: true),
+      );
+      final layout = compiler.compile(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'Send it?',
+              options: <HudChoiceOption>[
+                HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+                HudChoiceOption(optionId: id('no'), label: 'No'),
+              ],
+              decisionId: 'd1',
+            ),
+          ],
+        ),
+        now: fixedNow,
+      );
+      expect(
+        layout.bindings,
+        containsAll(<GestureBinding>[
+          GestureBinding(
+            kind: GestureKind.longPress,
+            action: LayoutAction.claimFocus,
+            targetElementId: 'c',
+          ),
+          GestureBinding(
+            kind: GestureKind.singleTap,
+            action: LayoutAction.selectFocused,
+            targetElementId: 'c',
+          ),
+          const GestureBinding(
+            kind: GestureKind.doubleTap,
+            action: LayoutAction.dismiss,
+          ),
+        ]),
+      );
+      // The degraded swipe-selection bindings must not appear on a
+      // hold-capable profile.
+      expect(
+        layout.bindings.where(
+          (binding) =>
+              binding.action == LayoutAction.moveSelectionUp ||
+              binding.action == LayoutAction.moveSelectionDown,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('degraded profile keeps swipe selection and never binds hold', () {
+      final compiler = HudCompiler(profile: previewTestProfile);
+      final layout = compiler.compile(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'Send it?',
+              options: <HudChoiceOption>[
+                HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+                HudChoiceOption(optionId: id('no'), label: 'No'),
+              ],
+              decisionId: 'd1',
+            ),
+          ],
+        ),
+        now: fixedNow,
+      );
+      expect(
+        layout.bindings
+            .where((binding) => binding.kind == GestureKind.longPress),
+        isEmpty,
+      );
+      expect(
+        layout.bindings,
+        containsAll(<GestureBinding>[
+          GestureBinding(
+            kind: GestureKind.swipeUp,
+            action: LayoutAction.moveSelectionUp,
+            targetElementId: 'c',
+          ),
+          GestureBinding(
+            kind: GestureKind.swipeDown,
+            action: LayoutAction.moveSelectionDown,
+            targetElementId: 'c',
+          ),
+        ]),
+      );
+    });
+
+    test('hold-capable profile does not bind hold without a decision', () {
+      final compiler = HudCompiler(
+        profile: profileWithout(choiceGestures: true, holdGestures: true),
+      );
+      final layout = compiler.compile(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: id('t'), text: 'hello'),
+          ],
+        ),
+        now: fixedNow,
+      );
+      expect(
+        layout.bindings
+            .where((binding) => binding.action == LayoutAction.claimFocus),
+        isEmpty,
       );
     });
 

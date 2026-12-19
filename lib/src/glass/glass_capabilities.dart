@@ -18,6 +18,7 @@ final class GlassCapabilities {
     this.bitmaps = false,
     this.listContainers = false,
     this.choiceGestures = false,
+    this.holdGestures = false,
     this.paging = false,
     this.color = false,
     this.leaseEnforcement = false,
@@ -38,6 +39,14 @@ final class GlassCapabilities {
 
   /// Gesture-targeted choice/decision UI (selection + confirm bindings).
   final bool choiceGestures;
+
+  /// Hold (long-press) delivery is proven on this surface, so the compiler
+  /// emits the design-system §6 v3.1 primary gesture model (hold = focus).
+  /// When false, the compiler keeps the degraded branch (swipe cycles focus)
+  /// for endpoints where hold delivery is unproven. Verified on G2 temple
+  /// firmware 2.5.0.14 (B0b probe 9 rerun, 2026-12-18); other surfaces
+  /// qualify only after their own probe.
+  final bool holdGestures;
 
   /// Multi-page navigation bindings (swipe paging).
   final bool paging;
