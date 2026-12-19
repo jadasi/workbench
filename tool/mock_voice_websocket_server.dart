@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'hud_e2e_scenarios.dart';
+
 Future<void> main() async {
   final environment = Platform.environment;
   final port = int.parse(environment['MOCK_PORT'] ?? '8787');
@@ -17,6 +19,10 @@ Future<void> main() async {
   );
   final acknowledgementDelay = Duration(
     milliseconds: int.parse(environment['MOCK_ACK_DELAY_MS'] ?? '0'),
+  );
+  final hudScenario = environment['MOCK_HUD_SCENARIO'];
+  final hudStepDelay = Duration(
+    milliseconds: int.parse(environment['MOCK_HUD_STEP_MS'] ?? '500'),
   );
   final server = await HttpServer.bind(InternetAddress.anyIPv4, port);
   stdout.writeln('mock_server_ready agents=${agents.length}');
@@ -34,6 +40,8 @@ Future<void> main() async {
         acknowledgementDelay,
         proactiveMessage: proactiveMessage,
         proactiveDelay: Duration(milliseconds: proactiveDelayMs),
+        hudScenario: hudScenario,
+        hudStepDelay: hudStepDelay,
       );
     } on Object {
       request.response.statusCode = HttpStatus.badRequest;
@@ -54,6 +62,8 @@ void _serveSocket(
   Duration acknowledgementDelay, {
   String? proactiveMessage,
   Duration proactiveDelay = Duration.zero,
+  String? hudScenario,
+  Duration hudStepDelay = Duration.zero,
 }) {
   var eventId = 0;
   socket.add(
@@ -65,6 +75,25 @@ void _serveSocket(
       'session_controls': <String>[],
     }),
   );
+  if (hudScenario != null && hudScenario.isNotEmpty) {
+    final script = hudScenarioScript(hudScenario);
+    if (script == null) {
+      stdout.writeln('mock_hud_scenario_unknown scenario=$hudScenario');
+    } else {
+      for (final step in script) {
+        Future<void>.delayed(
+          Duration(milliseconds: step.step * hudStepDelay.inMilliseconds),
+          () {
+          if (socket.readyState != WebSocket.open) {
+            return;
+          }
+          final type = step.message['type'];
+          stdout.writeln('hud_push_sent step=${step.step} type=$type');
+          socket.add(jsonEncode(step.message));
+        });
+      }
+    }
+  }
   if (proactiveMessage != null &&
       proactiveMessage.isNotEmpty &&
       agents.isNotEmpty) {
@@ -96,6 +125,16 @@ void _serveSocket(
     }
     final type = decoded['type'];
     if (type == 'connection.resume') {
+      return;
+    }
+    if (type == 'decision.response') {
+      // Synthetic scenario data only; never log transcripts or secrets.
+      stdout.writeln(
+        'decision_response_received '
+        'decision_id=${decoded['decisionId']} '
+        'choice_id=${decoded['choiceId']} '
+        'confirmed=${decoded['confirmed']}',
+      );
       return;
     }
     if (type == 'message.send') {

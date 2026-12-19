@@ -382,6 +382,27 @@ final class DisplayArbiter {
     );
   }
 
+  /// Dismisses the CURRENT document when its id matches [documentId] — the
+  /// `ui.clear` wire path. A non-current id warns and does nothing, so a
+  /// stale clear can never tear down another document's surface.
+  void dismiss(String documentId) {
+    if (_disposed) {
+      return;
+    }
+    if (_currentDocument?.documentId != documentId) {
+      onWarning?.call('ui.clear for non-current document: $documentId');
+      return;
+    }
+    _dismiss();
+    // The wire revision registry owns HUD monotonicity; releasing the
+    // submission-dedupe keys for this id lets a cleared document render
+    // again (for example at a fresh revision 1) without tripping the
+    // bridge's duplicate-delivery guard.
+    _recentNonceKeys.removeWhere(
+      (key) => key.startsWith('$documentId#'),
+    );
+  }
+
   // --- Expiry -----------------------------------------------------------------
 
   /// Expires the current document (and prunes expired queue entries) at

@@ -1,0 +1,214 @@
+/// Shared wire-JSON builders for the B4 hardware-free E2E harness.
+///
+/// One source of truth for the scripted `ui.render` / `ui.update` /
+/// `decision.request` payloads: the mock voice server pushes them
+/// (`MOCK_HUD_SCENARIO`) and the in-process E2E test asserts on the same
+/// bytes. All values are synthetic; nothing here may carry a personal
+/// identifier.
+///
+/// Pure Dart, no Flutter or dart:io imports.
+library;
+
+/// A status card render: header, a `stat` text line, and a body note. The
+/// `stat` element is the `ui.update` tick target.
+Map<String, Object?> cardRenderJson({
+  String documentId = 'status-card',
+  int revision = 1,
+  String statText = 'CPU 41%',
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Status',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{'id': 'head', 'type': 'header', 'props': {'title': 'Status'}},
+        <String, Object>{'id': 'stat', 'type': 'text', 'props': {'text': statText}},
+        <String, Object>{
+          'id': 'note',
+          'type': 'text',
+          'props': {'text': 'all systems nominal'},
+        },
+      ],
+    },
+  };
+}
+
+/// Ticks the card's `stat` text in place; never rebuilds the page.
+Map<String, Object?> statTickJson({
+  String documentId = 'status-card',
+  int revision = 2,
+  String statText = 'CPU 63%',
+}) {
+  return <String, Object?>{
+    'type': 'ui.update',
+    'documentId': documentId,
+    'revision': revision,
+    'patches': <Map<String, Object>>[
+      <String, Object>{'id': 'stat', 'text': statText},
+    ],
+  };
+}
+
+/// A decision document in the versioned envelope (design system §6).
+Map<String, Object?> decisionRequestJson({
+  String documentId = 'decision-doc',
+  int revision = 1,
+  String decisionId = 'decision-1',
+  String nonce = 'nonce-1',
+  int ttlSeconds = 30,
+}) {
+  return <String, Object?>{
+    'type': 'decision.request',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'ttl': ttlSeconds,
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'ask',
+          'type': 'choice',
+          'props': <String, Object>{
+            'prompt': 'Proceed?',
+            'options': <Map<String, Object>>[
+              <String, Object>{'optionId': 'go', 'label': 'Go'},
+              <String, Object>{'optionId': 'halt', 'label': 'Halt'},
+            ],
+            'decisionId': decisionId,
+            'nonce': nonce,
+          },
+        },
+      ],
+    },
+  };
+}
+
+/// A list window: [itemCount] items, paged by the compiler when the device
+/// window is smaller.
+Map<String, Object?> listWindowJson({
+  String documentId = 'list-doc',
+  int revision = 1,
+  int itemCount = 10,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'title': 'Items',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'items',
+          'type': 'list',
+          'props': <String, Object>{
+            'items': <Map<String, Object>>[
+              for (var i = 0; i < itemCount; i++)
+                <String, Object>{'itemId': 'item-$i', 'text': 'Item $i'},
+            ],
+          },
+        },
+      ],
+    },
+  };
+}
+
+/// A preview request: the phone renders via the Phase A renderer and never
+/// touches the glasses.
+Map<String, Object?> previewJson({String documentId = 'preview-doc'}) {
+  return <String, Object?>{
+    'type': 'ui.preview',
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'title': 'Preview',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 't',
+          'type': 'text',
+          'props': {'text': 'preview content'},
+        },
+      ],
+    },
+  };
+}
+
+/// A text document taller than the 8-row window: [lineCount] one-line text
+/// blocks force the compiler to page, so a swipe exercises `nextPage`.
+Map<String, Object?> pagedTextJson({
+  String documentId = 'paged-doc',
+  int revision = 1,
+  int lineCount = 10,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'title': 'Log',
+      'blocks': <Map<String, Object>>[
+        for (var i = 0; i < lineCount; i++)
+          <String, Object>{
+            'id': 'line-$i',
+            'type': 'text',
+            'props': {'text': 'log line $i'},
+          },
+      ],
+    },
+  };
+}
+
+/// Releases a document's surface.
+Map<String, Object?> clearJson(String documentId) {
+  return <String, Object?>{
+    'type': 'ui.clear',
+    'documentId': documentId,
+  };
+}
+
+/// One scripted mock-server step: push [message] after [step] * step delay.
+final class HudScenarioStep {
+  const HudScenarioStep(this.step, this.message);
+
+  /// Zero-based position in the scenario sequence.
+  final int step;
+  final Map<String, Object?> message;
+}
+
+/// The scripted message sequence for a `MOCK_HUD_SCENARIO` name, or null
+/// for an unknown name. The mock server spaces steps by
+/// `MOCK_HUD_STEP_MS` (default 500 ms).
+List<HudScenarioStep>? hudScenarioScript(String scenario) {
+  switch (scenario) {
+    case 'card':
+      return <HudScenarioStep>[
+        HudScenarioStep(0, cardRenderJson()),
+      ];
+    case 'tick':
+      return <HudScenarioStep>[
+        HudScenarioStep(0, cardRenderJson()),
+        HudScenarioStep(1, statTickJson()),
+      ];
+    case 'decision':
+      return <HudScenarioStep>[
+        HudScenarioStep(0, decisionRequestJson()),
+      ];
+    case 'stale':
+      return <HudScenarioStep>[
+        HudScenarioStep(0, cardRenderJson(revision: 2)),
+        // Older revision: the phone must drop it with rejected feedback.
+        HudScenarioStep(1, cardRenderJson(revision: 1)),
+      ];
+    case 'list':
+      return <HudScenarioStep>[
+        HudScenarioStep(0, listWindowJson()),
+      ];
+    default:
+      return null;
+  }
+}
