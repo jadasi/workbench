@@ -1,0 +1,764 @@
+/// G2 glass driver: the [GlassDriver] contract against the Even Realities
+/// G2 full-page text surface, behind a [G2PageSink] seam.
+///
+/// Design rules (see docs/glass-driver/PHASE_B_PLAN.md §B1):
+/// - The driver renders into a [G2PageSink], never into `G2Connection`
+///   directly. The thin BLE wrapper in `lib/src/ble/` implements the sink
+///   over `showFullPageText`, `sendRawPacket` (4bpp path), and
+///   `exitFullPageText`, and feeds raw [G2GestureEvent] / [G2BatteryStatus]
+///   into [G2GlassDriver.handleGesture] / [G2GlassDriver.handleBatteryStatus].
+/// - Contract tests run against a fake sink without BLE.
+/// - The G2 BLE link itself stays owned by the controller's `G2Connection`;
+///   the driver only reports the connection state the wrapper gives it via
+///   [G2GlassDriver.setConnectionState].
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+import 'dart:async';
+
+import '../protocol/g2_display_text.dart';
+import '../protocol/g2_protocol.dart';
+import 'glass_capabilities.dart';
+import 'glass_driver.dart';
+import 'glass_gesture.dart';
+import 'page_layout.dart';
+
+/// Calibrated G2 device profile: the full 576x288 px display as a 48x9
+/// cell grid (12x32 px cells; 9 rows matches the calibrated full-page text
+/// budget, `G2TextLayout.history.maximumVisibleRows`).
+///
+/// Capability notes (proven on firmware 2.5.0.14):
+/// - No list containers: the compiler degrades lists to paged text windows.
+/// - Hold delivery is proven (B0b probe 9), so the compiler emits the
+///   design-system §6 v3.1 primary gesture model (hold = focus).
+/// - In-place updates re-send the flattened page at identical geometry; the
+///   G2 firmware has no partial-text primitive, so "in place" means the
+///   layout never reflows, not that a single glyph region is patched.
+const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
+  deviceId: 'g2',
+  displayName: 'Even Realities G2',
+  metrics: DeviceMetrics(columnCount: 48, rowCount: 9),
+  capabilities: GlassCapabilities(
+    textPages: true,
+    bitmaps: true,
+    listContainers: false,
+    choiceGestures: true,
+    holdGestures: true,
+    paging: true,
+    color: false,
+    leaseEnforcement: true,
+    positionalInput: false,
+    inPlaceTextUpdate: true,
+    inPlaceImageUpdate: true,
+  ),
+  cellWidthPixels: 12,
+  cellHeightPixels: 32,
+);
+
+/// Selection marker for focused list/choice rows. `▶` is verified to render
+/// in firmware text (CALIBRATION.md P13); unselected rows keep the matching
+/// two-space indent so columns stay aligned.
+const String _selectionMarker = '▶';
+
+/// One flattened full-page render target.
+///
+/// [text] is the complete, sanitized page content (firmware glyph set,
+/// byte-capped). [pageIndex]/[pageCount] drive the G2 page indicator.
+final class G2SinkPage {
+  const G2SinkPage({
+    required this.text,
+    required this.pageIndex,
+    required this.pageCount,
+  });
+
+  final String text;
+  final int pageIndex;
+  final int pageCount;
+
+  @override
+  String toString() =>
+      'G2SinkPage(page $pageIndex/$pageCount, ${text.length} chars)';
+}
+
+/// One in-place image blit target, in full-page pixel coordinates.
+///
+/// [image] is 1 byte per pixel grayscale, row-major; the BLE wrapper
+/// converts it to the G2 4bpp raster and streams it into the image
+/// container.
+final class G2SinkImage {
+  const G2SinkImage({
+    required this.elementId,
+    required this.xPixels,
+    required this.yPixels,
+    required this.image,
+  });
+
+  final String elementId;
+  final int xPixels;
+  final int yPixels;
+  final GlassImageData image;
+
+  @override
+  String toString() =>
+      'G2SinkImage($elementId at $xPixels,$yPixels ${image.width}x${image.height})';
+}
+
+/// The render seam of the G2 driver.
+///
+/// Implementations translate driver output into G2 BLE primitives; they
+/// never interpret the semantic document. Methods may throw on transport
+/// failure; the driver maps that to [GlassOperationStatus.failed].
+abstract interface class G2PageSink {
+  /// Replaces the whole glass page with the flattened [G2SinkPage.text].
+  Future<void> showPage(G2SinkPage page);
+
+  /// Blits an image raster at full-page pixel coordinates.
+  Future<void> showImage(G2SinkImage image);
+
+  /// Returns the device to its default surface (exit full-page text).
+  Future<void> clearPage();
+}
+
+/// The G2 adapter: enforces display leases, flattens compiled layouts into
+/// the firmware text surface through a [G2PageSink], applies in-place
+/// updates with rect-fit rejection, and translates raw G2 input into
+/// [GlassEvent]s.
+///
+/// Keep-alive is a no-op on purpose: the G2 link layer self-maintains its
+/// heartbeats (see `GlassDriverDefaults`).
+final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
+  G2GlassDriver({
+    required G2PageSink sink,
+    this.profile = g2DriverProfile,
+    DateTime Function()? clock,
+    this.leaseRenewDuration = const Duration(seconds: 30),
+  }) : _sink = sink,
+       _clock = clock ?? DateTime.now;
+
+  @override
+  final GlassDeviceProfile profile;
+
+  /// Lease extension length used by [renewLease] (the original acquire
+  /// duration is not retained by the contract).
+  final Duration leaseRenewDuration;
+
+  final G2PageSink _sink;
+  final DateTime Function() _clock;
+
+  final StreamController<GlassEvent> _events =
+      StreamController<GlassEvent>.broadcast();
+
+  GlassConnectionState _state = GlassConnectionState.disconnected;
+  GlassLease? _lease;
+  int _leaseCounter = 0;
+  PageLayout? _currentLayout;
+  int _visiblePageIndex = 0;
+  int? _lastBatteryLevel;
+  bool? _lastBatteryCharging;
+  bool _disposed = false;
+
+  @override
+  String get driverId => profile.deviceId;
+
+  @override
+  GlassConnectionState get state => _state;
+
+  @override
+  Stream<GlassEvent> get events => _events.stream;
+
+  /// The layout most recently rendered, for wrapper diagnostics and tests.
+  PageLayout? get currentLayout => _currentLayout;
+
+  /// The page currently visible within [currentLayout].
+  int get visiblePageIndex => _visiblePageIndex;
+
+  void _emit(GlassEvent event) {
+    if (!_events.isClosed) {
+      _events.add(event);
+    }
+  }
+
+  // --- Lifecycle -----------------------------------------------------------
+
+  /// Contract connect for a driver whose transport is externally managed:
+  /// the BLE wrapper keeps the G2 link up before calling this. Failure of
+  /// the real link is reported through [setConnectionState], never thrown
+  /// from here.
+  @override
+  Future<void> connect(GlassTarget target) async {
+    await setConnectionState(GlassConnectionState.connecting);
+    await setConnectionState(GlassConnectionState.connected);
+  }
+
+  @override
+  Future<void> disconnect() async {
+    await setConnectionState(GlassConnectionState.disconnected);
+  }
+
+  /// Applies a link state change reported by the BLE wrapper. The G2 driver
+  /// does not own the BLE link; `G2Connection` lives in the controller and
+  /// the wrapper forwards its lifecycle here.
+  Future<void> setConnectionState(
+    GlassConnectionState state, {
+    String? message,
+  }) async {
+    if (_disposed) {
+      return;
+    }
+    _state = state;
+    if (state == GlassConnectionState.disconnected) {
+      _currentLayout = null;
+      _visiblePageIndex = 0;
+    }
+    _emit(GlassConnectionEvent(state: state, message: message));
+  }
+
+  @override
+  Future<void> dispose() async {
+    _disposed = true;
+    await _events.close();
+  }
+
+  // --- Lease ---------------------------------------------------------------
+
+  @override
+  Future<GlassLeaseResult> acquireLease({
+    required String holderId,
+    required Duration duration,
+  }) async {
+    final existing = _lease;
+    final now = _clock();
+    if (existing != null && !existing.isExpired(now)) {
+      if (existing.holderId == holderId) {
+        final renewed = GlassLease(
+          leaseId: existing.leaseId,
+          holderId: existing.holderId,
+          acquiredAt: existing.acquiredAt,
+          expiresAt: now.add(duration),
+        );
+        _lease = renewed;
+        return GlassLeaseResult(
+          status: GlassLeaseStatus.renewed,
+          lease: renewed,
+        );
+      }
+      return const GlassLeaseResult(
+        status: GlassLeaseStatus.rejectedHeldByOther,
+      );
+    }
+    _leaseCounter += 1;
+    final lease = GlassLease(
+      leaseId: 'g2-lease-$_leaseCounter',
+      holderId: holderId,
+      acquiredAt: now,
+      expiresAt: now.add(duration),
+    );
+    _lease = lease;
+    _emit(
+      GlassLeaseEvent(
+        status: GlassLeaseStatus.granted,
+        lease: lease,
+        holderId: holderId,
+      ),
+    );
+    return GlassLeaseResult(
+      status: GlassLeaseStatus.granted,
+      lease: lease,
+    );
+  }
+
+  @override
+  Future<GlassLeaseResult> renewLease(String leaseId, String holderId) async {
+    final lease = _lease;
+    if (lease == null || lease.leaseId != leaseId) {
+      return const GlassLeaseResult(status: GlassLeaseStatus.notFound);
+    }
+    if (lease.holderId != holderId) {
+      return const GlassLeaseResult(
+        status: GlassLeaseStatus.rejectedHeldByOther,
+      );
+    }
+    final now = _clock();
+    if (lease.isExpired(now)) {
+      _lease = null;
+      _emit(
+        GlassLeaseEvent(
+          status: GlassLeaseStatus.expired,
+          lease: lease,
+          holderId: holderId,
+        ),
+      );
+      return const GlassLeaseResult(status: GlassLeaseStatus.expired);
+    }
+    final renewed = GlassLease(
+      leaseId: lease.leaseId,
+      holderId: lease.holderId,
+      acquiredAt: lease.acquiredAt,
+      expiresAt: now.add(leaseRenewDuration),
+    );
+    _lease = renewed;
+    return GlassLeaseResult(
+      status: GlassLeaseStatus.renewed,
+      lease: renewed,
+    );
+  }
+
+  @override
+  Future<GlassLeaseResult> releaseLease(String leaseId, String holderId) async {
+    final lease = _lease;
+    if (lease == null || lease.leaseId != leaseId) {
+      return const GlassLeaseResult(status: GlassLeaseStatus.notFound);
+    }
+    if (lease.holderId != holderId) {
+      return const GlassLeaseResult(
+        status: GlassLeaseStatus.rejectedHeldByOther,
+      );
+    }
+    _lease = null;
+    _emit(
+      GlassLeaseEvent(
+        status: GlassLeaseStatus.released,
+        lease: lease,
+        holderId: holderId,
+      ),
+    );
+    return const GlassLeaseResult(status: GlassLeaseStatus.released);
+  }
+
+  // --- Page channel ----------------------------------------------------------
+
+  GlassOperationResult _leaseCheck(String? leaseId) {
+    if (!profile.capabilities.leaseEnforcement) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.applied,
+      );
+    }
+    final lease = _lease;
+    if (leaseId == null || lease == null || lease.leaseId != leaseId) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedNoLease,
+        reason: 'no held lease matching request',
+      );
+    }
+    if (lease.isExpired(_clock())) {
+      _lease = null;
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedLeaseExpired,
+        reason: 'lease expired',
+      );
+    }
+    return const GlassOperationResult(status: GlassOperationStatus.applied);
+  }
+
+  GlassOperationResult _notConnected() => const GlassOperationResult(
+    status: GlassOperationStatus.failed,
+    reason: 'not connected',
+  );
+
+  @override
+  Future<GlassOperationResult> renderPage(
+    PageLayout layout, {
+    String? leaseId,
+  }) async {
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    if (_state != GlassConnectionState.connected) {
+      return _notConnected();
+    }
+    _currentLayout = layout;
+    _visiblePageIndex = 0;
+    try {
+      await _sink.showPage(_flatten(layout, pageIndex: 0));
+    } on Object catch (error) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.failed,
+        reason: '$error',
+      );
+    }
+    return const GlassOperationResult(status: GlassOperationStatus.applied);
+  }
+
+  @override
+  Future<GlassOperationResult> showPage(
+    int pageIndex, {
+    String? leaseId,
+  }) async {
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    final layout = _currentLayout;
+    if (layout == null) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'no layout rendered',
+      );
+    }
+    if (pageIndex < 0 || pageIndex >= layout.pageCount) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.applied,
+        reason: 'page out of range; unchanged',
+      );
+    }
+    if (_state != GlassConnectionState.connected) {
+      return _notConnected();
+    }
+    _visiblePageIndex = pageIndex;
+    try {
+      await _sink.showPage(_flatten(layout, pageIndex: pageIndex));
+    } on Object catch (error) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.failed,
+        reason: '$error',
+      );
+    }
+    return const GlassOperationResult(status: GlassOperationStatus.applied);
+  }
+
+  @override
+  Future<GlassOperationResult> updateText(
+    String elementId,
+    String text, {
+    String? leaseId,
+  }) async {
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    if (!profile.capabilities.inPlaceTextUpdate) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.unsupported,
+      );
+    }
+    final layout = _currentLayout;
+    if (layout == null) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'no layout rendered',
+      );
+    }
+    final element = layout.elementById(elementId);
+    if (element == null) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'element $elementId not in current layout',
+      );
+    }
+    // In-place contract: the new text must fit the element's cell rect
+    // without reflow — no more explicit lines than the rect's rows, and no
+    // line wider than the rect's columns (the compiler's monospace cell
+    // model). Otherwise reject so the arbiter can recompile instead.
+    final lines = text.split('\n');
+    if (lines.length > element.rect.rowSpan) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedTooLarge,
+        reason: 'text needs more rows than the element rect allows',
+      );
+    }
+    for (final line in lines) {
+      if (line.runes.length > element.rect.columnSpan) {
+        return const GlassOperationResult(
+          status: GlassOperationStatus.rejectedTooLarge,
+          reason: 'text line exceeds element width',
+        );
+      }
+    }
+    _currentLayout = _copyLayoutWithText(layout, elementId, text);
+    if (_state != GlassConnectionState.connected) {
+      return _notConnected();
+    }
+    try {
+      await _sink.showPage(
+        _flatten(_currentLayout!, pageIndex: _visiblePageIndex),
+      );
+    } on Object catch (error) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.failed,
+        reason: '$error',
+      );
+    }
+    return const GlassOperationResult(
+      status: GlassOperationStatus.appliedInPlace,
+    );
+  }
+
+  @override
+  Future<GlassOperationResult> updateImage(
+    String elementId,
+    GlassImageData image, {
+    String? leaseId,
+  }) async {
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    if (!profile.capabilities.inPlaceImageUpdate) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.unsupported,
+      );
+    }
+    final layout = _currentLayout;
+    if (layout == null) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'no layout rendered',
+      );
+    }
+    final element = layout.elementById(elementId);
+    if (element == null) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'element $elementId not in current layout',
+      );
+    }
+    // The raster must fit the element's cell-allocated pixel area; the
+    // firmware's own raster bounds stay the wire wrapper's concern.
+    final maxWPx = element.rect.columnSpan * profile.cellWidthPixels;
+    final maxHPx = element.rect.rowSpan * profile.cellHeightPixels;
+    if (image.width > maxWPx || image.height > maxHPx) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedTooLarge,
+        reason: 'image exceeds the element rect',
+      );
+    }
+    if (_state != GlassConnectionState.connected) {
+      return _notConnected();
+    }
+    try {
+      await _sink.showImage(
+        G2SinkImage(
+          elementId: elementId,
+          xPixels: element.rect.column * profile.cellWidthPixels,
+          yPixels: element.rect.row * profile.cellHeightPixels,
+          image: image,
+        ),
+      );
+    } on Object catch (error) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.failed,
+        reason: '$error',
+      );
+    }
+    return const GlassOperationResult(
+      status: GlassOperationStatus.appliedInPlace,
+    );
+  }
+
+  @override
+  Future<GlassOperationResult> clearPage({String? leaseId}) async {
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    if (_state != GlassConnectionState.connected) {
+      return _notConnected();
+    }
+    try {
+      await _sink.clearPage();
+    } on Object catch (error) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.failed,
+        reason: '$error',
+      );
+    }
+    _currentLayout = null;
+    _visiblePageIndex = 0;
+    return const GlassOperationResult(status: GlassOperationStatus.applied);
+  }
+
+  // --- Flattening -------------------------------------------------------------
+
+  /// Flattens [layout] page [pageIndex] into one firmware-safe text page.
+  ///
+  /// Elements render top-down in cell-row order; empty cell rows between
+  /// elements become blank lines so vertical rhythm survives the text
+  /// surface. The document title (compiler `footerText`) anchors the last
+  /// row. Content beyond the calibrated row budget degrades away (the
+  /// firmware would not show it anyway).
+  G2SinkPage _flatten(PageLayout layout, {required int pageIndex}) {
+    final footer = layout.footerText;
+    final hasFooter = footer != null && footer.isNotEmpty;
+    final maxLines = hasFooter
+        ? profile.metrics.rowCount - 1
+        : profile.metrics.rowCount;
+    final elements = layout.elementsOnPage(pageIndex)
+      ..sort(
+        (a, b) => a.rect.row != b.rect.row
+            ? a.rect.row.compareTo(b.rect.row)
+            : a.rect.column != b.rect.column
+            ? a.rect.column.compareTo(b.rect.column)
+            : a.elementId.compareTo(b.elementId),
+      );
+    final lines = <String>[];
+    var nextRow = 0;
+    for (final element in elements) {
+      if (element.rect.row > nextRow) {
+        for (var row = nextRow; row < element.rect.row; row++) {
+          if (lines.length >= maxLines) {
+            break;
+          }
+          lines.add('');
+        }
+        nextRow = element.rect.row;
+      }
+      final elementLines = _elementLines(element);
+      final rowLimit = element.rect.rowSpan;
+      for (var i = 0; i < elementLines.length; i++) {
+        if (i >= rowLimit || lines.length >= maxLines) {
+          break;
+        }
+        lines.add(elementLines[i]);
+      }
+      if (element.rect.endRow > nextRow) {
+        nextRow = element.rect.endRow;
+      }
+    }
+    if (hasFooter) {
+      lines.add(footer);
+    }
+    return G2SinkPage(
+      text: sanitizeG2DisplayText(lines.join('\n')),
+      pageIndex: pageIndex,
+      pageCount: layout.pageCount,
+    );
+  }
+
+  /// Text degradation of one element for the firmware text surface.
+  /// Figure kinds render their compiler-provided text fallback; image and
+  /// divider elements contribute no text (raster/visual paths).
+  List<String> _elementLines(LayoutElement element) {
+    switch (element.kind) {
+      case LayoutElementKind.list:
+      case LayoutElementKind.choice:
+        // Design system §5.3: text drivers render the decision frame's
+        // prompt (compiler `text`) above the stacked answers.
+        final prompt = element.text;
+        return <String>[
+          if (prompt != null && prompt.isNotEmpty) ...prompt.split('\n'),
+          for (final row in element.subRows)
+            '${row.selected ? '$_selectionMarker ' : '  '}${row.label}',
+        ];
+      case LayoutElementKind.keyValues:
+        return <String>[
+          for (final row in element.subRows)
+            row.value == null ? row.label : '${row.label}: ${row.value}',
+        ];
+      case LayoutElementKind.image:
+      case LayoutElementKind.divider:
+        return const <String>[];
+      default:
+        final text = element.text;
+        if (text == null || text.isEmpty) {
+          return const <String>[];
+        }
+        return text.split('\n');
+    }
+  }
+
+  PageLayout _copyLayoutWithText(
+    PageLayout layout,
+    String elementId,
+    String text,
+  ) {
+    final elements = layout.elements
+        .map((element) {
+          if (element.elementId != elementId) {
+            return element;
+          }
+          return LayoutElement(
+            elementId: element.elementId,
+            kind: element.kind,
+            rect: element.rect,
+            pageIndex: element.pageIndex,
+            text: text,
+            subRows: element.subRows,
+            status: element.status,
+            progress: element.progress,
+            iconId: element.iconId,
+            statusIcons: element.statusIcons,
+            figure: element.figure,
+            decisionId: element.decisionId,
+            agent: element.agent,
+            focusItemId: element.focusItemId,
+            truncated: element.truncated,
+          );
+        })
+        .toList(growable: false);
+    return PageLayout(
+      layoutId: layout.layoutId,
+      documentId: layout.documentId,
+      metrics: layout.metrics,
+      pageCount: layout.pageCount,
+      elements: elements,
+      bindings: layout.bindings,
+      focusElementId: layout.focusElementId,
+      expiresAt: layout.expiresAt,
+      footerText: layout.footerText,
+    );
+  }
+
+  // --- Raw G2 input ------------------------------------------------------------
+
+  /// Translates one raw G2 gesture into a [GlassGestureEvent], attributing
+  /// it against the last rendered layout's bindings, and emits it.
+  ///
+  /// Returns `true` when the event was consumed: page-lifecycle
+  /// notifications (types 4..7) and recognized gestures are consumed;
+  /// unrecognized codes (for example hold_release, type 10) are not, so a
+  /// legacy consumer can still claim them.
+  bool handleGesture(G2GestureEvent event) {
+    if (_disposed) {
+      return false;
+    }
+    if (event.isLifecycle) {
+      return true;
+    }
+    final kind = normalizeGestureKind(event.type, deviceName: event.name);
+    if (kind == GestureKind.unknown) {
+      return false;
+    }
+    final layout = _currentLayout;
+    String? targetElementId;
+    var action = LayoutAction.none;
+    if (layout != null) {
+      final resolution = layout.resolve(kind);
+      targetElementId = resolution.targetElementId;
+      action = resolution.action;
+    }
+    _emit(
+      GlassGestureEvent(
+        gesture: InputEvent(
+          kind: kind,
+          surface: event.isFromR1
+              ? InputSurface.pairedRing
+              : InputSurface.glassTemple,
+          occurredAt: _clock(),
+          targetElementId: targetElementId,
+          rawType: event.type,
+          rawName: event.name,
+        ),
+        targetElementId: targetElementId,
+        action: action,
+      ),
+    );
+    return true;
+  }
+
+  /// Emits a battery event only when the decoded reading changed (level or
+  /// charging state); repeated identical readings are firmware chatter.
+  void handleBatteryStatus(G2BatteryStatus status) {
+    if (_disposed) {
+      return;
+    }
+    if (_lastBatteryLevel == status.level &&
+        _lastBatteryCharging == status.charging) {
+      return;
+    }
+    _lastBatteryLevel = status.level;
+    _lastBatteryCharging = status.charging;
+    _emit(GlassBatteryEvent(level: status.level, charging: status.charging));
+  }
+}
