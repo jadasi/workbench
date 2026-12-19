@@ -3,8 +3,9 @@
 /// Stock firmware 2.5.0.14 renders an image-update payload whose field 5
 /// `compressMode` is 2 and whose bytes are one LZ4 block (no frame header) of
 /// the 4-bit BMP (CALIBRATION.md design probe P14). Modes 1 and zlib payloads
-/// do not render. Measured (P22): a dense 20,854-byte page compresses to
-/// 4,993 bytes and writes in 697 ms instead of 2,982 ms.
+/// do not render. Measured (P22, recorded 2026-12-18): a dense
+/// 20,854-byte page compresses to 4,993 bytes and writes in 757 ms
+/// instead of 2,873 ms at the default 8/40 ms pacing (CALIBRATION.md).
 ///
 /// Greedy single-pass encoder: a 4-byte hash table, matches up to 64 KiB
 /// back, and the LZ4 end-of-block rules (the last 5 bytes are literals and

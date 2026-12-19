@@ -385,8 +385,11 @@ review of this proposal, approved the two gated production changes:
 2. **Allowlist extension: APPROVED.** `sanitizeG2DisplayText` keeps the
    P13-verified set (everything except `✓`, which stays raster-only).
 
-Still open: only **P22** (LZ4 vs raw write times), built in app 1.0.0+206
-and shown on the probe page; it is a follow-up record, not a landing gate.
+**P22 was read** the same day (app 1.0.0+207, times pulled from the
+`calibration timing` logcat lines): LZ4 shrinks the probe page 4.18x and
+writes it ~3.8x faster at either pacing, confirming the approved default;
+the full table is in `CALIBRATION.md`. Nothing is left open from the
+design stage.
 **P21 was read** the same day: column D (ink L15 / body L2) looks best and
 all round-2 gesture glyphs are approved, so the two-ink pairing is
 finalized at 15/2 (`HudIconTone`). The nod-vs-Phosphor attribution line is

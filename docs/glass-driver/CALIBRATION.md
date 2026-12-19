@@ -589,9 +589,26 @@ swipe, at 20/24/16 px) are approved. The two-ink icon pairing is finalized
 at 15/2; `HudIconTone` in `hud_type.dart` already implements it (ink =
 `intensityFocus`, body = `intensityGhost`).
 
-**P22 pending**: the four write times (raw and LZ4, each at the default
-8/40 ms pacing and at zero pacing) render on the probe page. The owner
-either reads them off the glass or reconnects the Pixel so they can be
-pulled from the `calibration timing` logcat lines. This is a follow-up
-record, not a landing gate: LZ4 in production image sends is
-owner-approved (GOLDEN_STANDARD_PROPOSAL.md §10).
+**P22 read** (owner ran the probe 2026-12-18; times pulled from the
+`calibration timing` logcat lines on the reconnected Pixel, app
+1.0.0+207). One 288x144 page, 20,854 bytes raw:
+
+| Send | Pacing (packet/fragment) | Wire bytes | Write time |
+| --- | --- | --- | --- |
+| raw (mode 0) | 8/40 ms | 20,854 | 2,873 ms |
+| LZ4 (mode 2) | 8/40 ms | 4,993 | 757 ms |
+| raw (mode 0) | 0/0 ms | 20,854 | 1,358 ms |
+| LZ4 (mode 2) | 0/0 ms | 4,993 | 353 ms |
+
+Consequences:
+
+- LZ4 shrinks this dense page 4.18x (20,854 -> 4,993 bytes, 23.9%) and
+  writes it ~3.8x faster at either pacing. The approved production LZ4
+  default (GOLDEN_STANDARD_PROPOSAL.md §10) is confirmed by measurement.
+- Wire throughput is pacing-bound, not compression-bound: ~6.6–7.3 KB/s
+  at 8/40 ms pacing and ~14.1–15.4 KB/s at zero pacing, raw or LZ4. The
+  pauses cost ~2.1x wall time, and P15 already showed they are not needed
+  for correctness on this pairing. The production pacing default stays
+  unchanged pending an owner decision.
+- `HudTokens.imageBytesPerSecond = 7200` matches the raw default-pacing
+  rate (7.26 KB/s), so pacing estimates built on it stay honest.

@@ -403,11 +403,11 @@ follow rules. Minimum set, all present in the scene gallery:
 B0b closed 2026-12-18: every probe P1–P11 has a recorded result in
 `CALIBRATION.md`, `hud_tokens.dart` carries the calibrated values with
 `isProvisional = false`, and no literal intensity or pixel value may appear
-anywhere else in the renderer. The design probes P12–P20 are read and
-recorded (CALIBRATION.md); P21 (icon contrast pairs, round-2 gesture glyphs)
-and P22 (LZ4 vs raw write times) are built in app 1.0.0+206 and await a
-hardware read. The owner approved LZ4 in production image sends and the
-P13 allowlist extension on 2026-12-18 (`GOLDEN_STANDARD_PROPOSAL.md` §10).
+anywhere else in the renderer. The design probes P12–P22 are read and recorded (CALIBRATION.md),
+including P21 (icon contrast pairs, round-2 gesture glyphs) and P22
+(LZ4 vs raw write times) built in app 1.0.0+206. The owner approved LZ4
+in production image sends and the P13 allowlist extension on 2026-12-18
+(`GOLDEN_STANDARD_PROPOSAL.md` §10).
 - `textColor` and `zOrderIndex` behaviors (B0b probes 3 and 4) are both
   resolved: field 13 breaks the page (control-vs-level rerun result),
   and images composite opaque over text (P4). Text emphasis therefore
