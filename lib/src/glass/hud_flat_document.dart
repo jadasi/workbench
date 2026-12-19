@@ -50,10 +50,70 @@ const Set<String> _envelopeKeys = {
   'priority',
   'ttl',
   'nonce',
+  'decisionId',
   'dataModel',
   'root',
   'components',
 };
+
+/// Tool-form keys that never reach the wire document.
+const Set<String> _toolOnlyKeys = {'root', 'components', 'decisionId'};
+
+/// Applies the `hud_decide` decision defaults to a flat document and
+/// returns the result (the input is not modified).
+///
+/// Models reliably name a decision and give it a lifetime, but they rarely
+/// invent replay nonces, so the tool form keeps that burden off them:
+///
+/// - A top-level `decisionId` fills every `choice`/`confirm` without one.
+///   With several decisions, each gets `<decisionId>-<componentId>`.
+/// - A missing component `nonce` becomes `<documentId>-r<revision>`.
+///   Revisions only increase, so the bridge still rejects a replay.
+/// - A top-level `ttl` already applies to decision blocks through the
+///   document TTL fallback, so it is left in place.
+Map<String, dynamic> hudFlatApplyDecisionDefaults(Map<String, dynamic> flat) {
+  final components = flat['components'];
+  if (components is! List) {
+    return flat;
+  }
+  final decisions = [
+    for (final raw in components)
+      if (raw is Map<String, dynamic> &&
+          (raw['type'] == 'choice' || raw['type'] == 'confirm'))
+        raw,
+  ];
+  if (decisions.isEmpty) {
+    return flat;
+  }
+  final topDecisionId = flat['decisionId'];
+  final documentId = flat['documentId'];
+  final revision = flat['revision'] is int ? flat['revision'] as int : 1;
+  return <String, dynamic>{
+    ...flat,
+    'components': [
+      for (final raw in components)
+        if (raw is Map<String, dynamic> && decisions.contains(raw))
+          <String, dynamic>{
+            ...raw,
+            'props': <String, dynamic>{
+              ...?(raw['props'] as Map<String, dynamic>?),
+              if ((raw['props'] as Map?)?['decisionId'] == null &&
+                  topDecisionId is String &&
+                  topDecisionId.isNotEmpty)
+                'decisionId': decisions.length == 1
+                    ? topDecisionId
+                    : '$topDecisionId-${raw['id']}',
+              if ((raw['props'] as Map?)?['nonce'] == null &&
+                  documentId is String &&
+                  documentId.isNotEmpty)
+                'nonce': '$documentId-r$revision',
+            },
+          }
+        else
+          raw,
+    ],
+  };
+}
 const Set<String> _flatComponentKeys = {
   'id',
   'type',
@@ -66,7 +126,8 @@ Never _fail(HudFlatErrorCode code, String message, [String path = '']) =>
     throw HudFlatDocumentException(code, message, path);
 
 /// Converts the flat form into the wire `doc` map (nested `blocks`).
-Map<String, dynamic> hudFlatToWireDocument(Map<String, dynamic> flat) {
+Map<String, dynamic> hudFlatToWireDocument(Map<String, dynamic> input) {
+  final flat = hudFlatApplyDecisionDefaults(input);
   for (final key in flat.keys) {
     if (!_envelopeKeys.contains(key)) {
       _fail(HudFlatErrorCode.malformed, 'Unknown document key "$key".');
@@ -240,7 +301,7 @@ Map<String, dynamic> hudFlatToWireDocument(Map<String, dynamic> flat) {
   }
   return <String, dynamic>{
     for (final e in flat.entries)
-      if (e.key != 'root' && e.key != 'components') e.key: e.value,
+      if (!_toolOnlyKeys.contains(e.key)) e.key: e.value,
     'blocks': blocks,
   };
 }

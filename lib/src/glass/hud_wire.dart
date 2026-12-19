@@ -1512,7 +1512,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 4;
+const int hudContractRevision = 5;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the

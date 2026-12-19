@@ -243,6 +243,14 @@ int _violations(
   List<Map<String, dynamic>> components,
 ) {
   var count = 0;
+  // Judge decision completeness after the tool-form defaults the converter
+  // applies, so scoring and the phone agree on what a decision carries.
+  components = [
+    for (final comp
+        in (hudFlatApplyDecisionDefaults(input)['components'] as List? ??
+            const []))
+      if (comp is Map<String, dynamic>) comp,
+  ];
   final decisions = [
     for (final comp in components)
       if (comp['type'] == 'choice' || comp['type'] == 'confirm') comp,

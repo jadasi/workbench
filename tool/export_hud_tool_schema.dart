@@ -35,12 +35,23 @@ Map<String, Object?> _componentSchema(List<String> types) => {
   },
 };
 
-Map<String, Object?> _inputSchema(List<String> types, {required bool full}) => {
+Map<String, Object?> _inputSchema(
+  List<String> types, {
+  required bool full,
+  bool decide = false,
+}) => {
   'type': 'object',
   'additionalProperties': false,
-  'required': ['documentId', 'root', 'components'],
+  'required': [
+    'documentId',
+    if (decide) 'decisionId',
+    if (decide) 'ttl',
+    'root',
+    'components',
+  ],
   'properties': {
     'documentId': {'type': 'string'},
+    if (decide) 'decisionId': {'type': 'string'},
     if (full) 'revision': {'type': 'integer', 'minimum': 0},
     if (full) 'title': {'type': 'string'},
     if (full)
@@ -95,12 +106,13 @@ List<Map<String, Object?>> buildHudToolSchemas() {
     String description,
     List<String> types, {
     required bool full,
+    bool decide = false,
   }) => {
     'name': name,
     'description':
         '$description See docs/glass-driver/AGENT_HUD_GUIDE.md; '
         'contractRevision $hudContractRevision.',
-    'input_schema': _inputSchema(types, full: full),
+    'input_schema': _inputSchema(types, full: full, decide: decide),
     'x-contract-revision': hudContractRevision,
   };
   return [
@@ -127,14 +139,17 @@ List<Map<String, Object?>> buildHudToolSchemas() {
     tool(
       'hud_decide',
       'Ask the wearer to approve (confirm) or pick one option (choice). '
-          'This is the only way to collect a decision. Set decisionId, a '
-          'fresh nonce, and a ttl; the answer returns as decision.response. '
+          'This is the only way to collect a decision. Always set the '
+          'top-level decisionId (your name for this question) and ttl '
+          '(seconds you will wait); the phone adds the replay nonce. The '
+          'answer returns as decision.response with that decisionId. '
           'No answer after the ttl means not answered. Use risk high for '
           'anything destructive or costly. A vote is a choice. Up to 4 '
           'options show inline, 5-8 page; split larger decisions. Never '
           'style or embed a decision inside a layout.',
       all,
       full: true,
+      decide: true,
     ),
     {
       'name': 'hud_update',

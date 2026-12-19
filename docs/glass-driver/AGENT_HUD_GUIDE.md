@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 4 (2026-12-19). This is the agent-facing guide to
+STATUS: contract revision 5 (2026-12-19). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -142,10 +142,14 @@ degraded, and the lint finding tells you which.
   deliberate hold before a tap counts.
 - `choice`: `prompt`, `options` `[{optionId, label}]`. Up to 4 options show
   inline and 5–8 page. For more, split the decision.
-- Always set `decisionId`, a fresh `nonce`, and a `ttl`. The answer comes
-  back as `decision.response {decisionId, nonce, choiceId, confirmed}`. A
-  decision that expires sends no answer, so treat silence after the TTL as
-  "not answered".
+- Always set the top-level `decisionId` (your name for the question) and
+  `ttl` (seconds you will wait). The phone adds the replay `nonce`, so you
+  never invent one. The answer comes back as `decision.response
+  {decisionId, nonce, choiceId, confirmed}`. A decision that expires sends
+  no answer, so treat silence after the TTL as "not answered".
+- Put the question in the decision's `prompt`. Add nothing else unless the
+  wearer needs it to decide: no separate title text, no header repeating
+  the prompt.
 - A vote is a `choice`. A poll result is display only (see below).
 - Decisions cannot be styled, wrapped, or embedded in a layout.
 
@@ -182,9 +186,13 @@ finish.
 **A comparison of two or three items.** Use a `table` with one row per item
 and up to four short attributes, or one `card` per page.
 
-**Maps, scatter plots, heatmaps, dashboards.** Do not. Send the answer as
-text (distance, direction, the single most important number) and offer to
-show detail on the phone.
+**Maps, scatter plots, heatmaps, dashboards.** Do not draw them, but still
+answer on the glasses: call `hud_render` with a short `text` component
+(distance, direction, the single most important number) and offer to show
+detail on the phone. The same applies to any chart the data cannot
+support, such as a line through two points: render the numbers with
+`data` instead. Never reply without a tool call when the wearer asked to
+see something.
 
 ## Fixing problems
 

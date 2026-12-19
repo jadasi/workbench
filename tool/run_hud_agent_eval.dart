@@ -273,6 +273,7 @@ Future<_CaseRun> _runCase(
   String? stopReason;
   String? toolName;
   String? failure;
+  Map<String, dynamic>? finalInput;
   var servedByFallback = false;
 
   for (var attempt = 0; attempt <= repairs; attempt++) {
@@ -291,6 +292,7 @@ Future<_CaseRun> _runCase(
       break;
     }
     toolName = turn.toolName;
+    finalInput = turn.input;
     final result = scoreHudToolCall(
       evalCase,
       toolName: toolName!,
@@ -328,6 +330,9 @@ Future<_CaseRun> _runCase(
       'passed': last?.passed ?? false,
       'repairsUsed': repairsUsed,
       'errors': last?.errors ?? const <String>[],
+      // Synthetic prompts only; kept for diagnosis in the report, which is
+      // written outside the repository.
+      'input': ?finalInput,
       'inputTokens': inputTokens,
       'outputTokens': outputTokens,
     },

@@ -17,10 +17,28 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
 | C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |
-| C4d eval | Offline layer done (50 cases, all references pass). Model layer written, **not run: needs owner approval and credentials** | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
+| C4d eval | Offline layer done (50 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
 | C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
 
-Contract revision is 4.
+Contract revision is 5.
+
+C4d model baseline (2026-12-19, local Qwen4-35B-A3B, IQ4_XS, OpenAI-compatible
+server, temperature 0, 2 repairs, contract revision 5):
+
+| Run | First-try valid | Component choice | Lint clean | Pass | Decision-safety violations |
+|---|---|---|---|---|---|
+| Revision 4 | 94% | 76% | 98% | 64% | 11 |
+| Revision 5 | 96% | 88% | 100% | 88% | **0** |
+
+The first run found a real contract gap: the model named decisions but
+never set `decisionId` or a nonce, so the phone could not have answered
+them. Revision 5 makes `hud_decide` require a top-level `decisionId` and
+`ttl`, and the converter derives the nonce. Remaining misses: 3 cases add a
+caption `text` next to `data` or `checklist` (the guide's own poll recipe
+does the same, so those golden cases may be too strict; owner call), one
+two-series comparison rendered as a `table` instead of `data` `lines`, one
+"build passed" note rendered as a `status`, and one two-point chart request
+rendered as `keyValue` instead of `data`.
 
 ## Direction
 

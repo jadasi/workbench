@@ -181,4 +181,72 @@ void main() {
       expect(back, doc, reason: '${env['type']}');
     }
   });
+
+  group('hud_decide decision defaults', () {
+    Map<String, dynamic> decide({String? componentNonce}) => {
+      'documentId': 'deploy-ask',
+      'revision': 3,
+      'decisionId': 'approve-deploy',
+      'ttl': 60,
+      'root': ['ask'],
+      'components': [
+        {
+          'id': 'ask',
+          'type': 'confirm',
+          'props': {
+            'prompt': 'Deploy now?',
+            'risk': 'low',
+            'nonce': ?componentNonce,
+          },
+        },
+      ],
+    };
+
+    test('top-level decisionId and a derived nonce reach the decision', () {
+      final doc = hudFlatToWireDocument(decide());
+      final props = (doc['blocks'] as List).single['props'] as Map;
+      expect(props['decisionId'], 'approve-deploy');
+      expect(props['nonce'], 'deploy-ask-r3');
+      expect(doc.containsKey('decisionId'), isFalse);
+      expect(doc['ttl'], 60);
+      final parsed = parseHudWireInbound({
+        'type': 'decision.request',
+        'documentId': 'deploy-ask',
+        'revision': 3,
+        'doc': doc,
+      });
+      expect(parsed, isA<DecisionRequestMessage>());
+    });
+
+    test('an explicit component nonce is kept', () {
+      final doc = hudFlatToWireDocument(decide(componentNonce: 'n-1'));
+      final props = (doc['blocks'] as List).single['props'] as Map;
+      expect(props['nonce'], 'n-1');
+    });
+
+    test('several decisions get distinct ids', () {
+      final flat = decide()
+        ..['root'] = ['ask', 'pick']
+        ..['components'] = [
+          ...(decide()['components'] as List),
+          {
+            'id': 'pick',
+            'type': 'choice',
+            'props': {
+              'prompt': 'Which region?',
+              'options': [
+                {'optionId': 'a', 'label': 'A'},
+                {'optionId': 'b', 'label': 'B'},
+              ],
+            },
+          },
+        ];
+      final applied = hudFlatApplyDecisionDefaults(flat);
+      final ids = [
+        for (final c in applied['components'] as List)
+          (c as Map)['props']['decisionId'],
+      ];
+      expect(ids, ['approve-deploy-ask', 'approve-deploy-pick']);
+    });
+  });
 }

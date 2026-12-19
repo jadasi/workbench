@@ -1,6 +1,6 @@
 [
   {
-    "description": "Show information on the wearer's glasses: a 576x288 monochrome glance display. Send data and a component type; the phone renders it. Components are flat: list each once in components, put top-level ids in root, and give containers children ids. Pick with this ladder and stop at the first match: approve or choose -> use hud_decide, never this tool; one number -> data with value; a trend -> data with series; ranking -> data with ranking; parts of a whole -> data with parts (no pie charts); label/value pairs -> keyValue; rows of 3-4 short fields -> table; plan progress -> checklist; state -> status; otherwise text. Rules: one glance (about eight short lines), at most one focus element, each status once, no decorative containers, no chart for a single value. Every render needs a larger revision; change a ticking value with hud_update instead of re-rendering. Read the ui.rendered reply and apply each lint fix. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 4.",
+    "description": "Show information on the wearer's glasses: a 576x288 monochrome glance display. Send data and a component type; the phone renders it. Components are flat: list each once in components, put top-level ids in root, and give containers children ids. Pick with this ladder and stop at the first match: approve or choose -> use hud_decide, never this tool; one number -> data with value; a trend -> data with series; ranking -> data with ranking; parts of a whole -> data with parts (no pie charts); label/value pairs -> keyValue; rows of 3-4 short fields -> table; plan progress -> checklist; state -> status; otherwise text. Rules: one glance (about eight short lines), at most one focus element, each status once, no decorative containers, no chart for a single value. Every render needs a larger revision; change a ticking value with hud_update instead of re-rendering. Read the ui.rendered reply and apply each lint fix. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 5.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -99,10 +99,10 @@
       "type": "object"
     },
     "name": "hud_render",
-    "x-contract-revision": 4
+    "x-contract-revision": 5
   },
   {
-    "description": "Ask the wearer to approve (confirm) or pick one option (choice). This is the only way to collect a decision. Set decisionId, a fresh nonce, and a ttl; the answer returns as decision.response. No answer after the ttl means not answered. Use risk high for anything destructive or costly. A vote is a choice. Up to 4 options show inline, 5-8 page; split larger decisions. Never style or embed a decision inside a layout. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 4.",
+    "description": "Ask the wearer to approve (confirm) or pick one option (choice). This is the only way to collect a decision. Always set the top-level decisionId (your name for this question) and ttl (seconds you will wait); the phone adds the replay nonce. The answer returns as decision.response with that decisionId. No answer after the ttl means not answered. Use risk high for anything destructive or costly. A vote is a choice. Up to 4 options show inline, 5-8 page; split larger decisions. Never style or embed a decision inside a layout. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 5.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -165,6 +165,9 @@
         "dataModel": {
           "type": "object"
         },
+        "decisionId": {
+          "type": "string"
+        },
         "documentId": {
           "type": "string"
         },
@@ -197,16 +200,18 @@
       },
       "required": [
         "documentId",
+        "decisionId",
+        "ttl",
         "root",
         "components"
       ],
       "type": "object"
     },
     "name": "hud_decide",
-    "x-contract-revision": 4
+    "x-contract-revision": 5
   },
   {
-    "description": "Change values on a document already rendered, without a page rebuild. Send the same documentId with a larger revision and patches: {id, text} replaces the text of a text component (including a table with 3-4 columns or a checklist); {bind, value} sets a data-model path that bound text components show. Use it for ticking numbers: render the number as a text component with a bind, then patch the bind. Other component types cannot be patched yet; re-render them with hud_render and a larger revision. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 4.",
+    "description": "Change values on a document already rendered, without a page rebuild. Send the same documentId with a larger revision and patches: {id, text} replaces the text of a text component (including a table with 3-4 columns or a checklist); {bind, value} sets a data-model path that bound text components show. Use it for ticking numbers: render the number as a text component with a bind, then patch the bind. Other component types cannot be patched yet; re-render them with hud_render and a larger revision. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 5.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -252,10 +257,10 @@
       "type": "object"
     },
     "name": "hud_update",
-    "x-contract-revision": 4
+    "x-contract-revision": 5
   },
   {
-    "description": "Render a document to a PNG and lint findings without touching the glasses. Accepts the same flat components, including choice and confirm. Use it for custom layouts, at most once per screen; lint alone catches most problems. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 4.",
+    "description": "Render a document to a PNG and lint findings without touching the glasses. Accepts the same flat components, including choice and confirm. Use it for custom layouts, at most once per screen; lint alone catches most problems. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 5.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -333,6 +338,6 @@
       "type": "object"
     },
     "name": "hud_preview",
-    "x-contract-revision": 4
+    "x-contract-revision": 5
   }
 ]
