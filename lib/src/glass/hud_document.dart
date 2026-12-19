@@ -213,6 +213,7 @@ final class HudChoiceBlock extends HudBlock {
     this.decisionId,
     this.ttl,
     this.nonce,
+    this.agent,
   });
 
   final String prompt;
@@ -233,6 +234,10 @@ final class HudChoiceBlock extends HudBlock {
   /// replayed `(decisionId, nonce)` pairs; a rejection is terminal for the
   /// decision. Null when the agent supplies none.
   final String? nonce;
+
+  /// Owning agent name (design system §6: decisions always show the agent
+  /// name). Rendered in the decision frame header; null when unknown.
+  final String? agent;
 }
 
 /// A confirm/cancel decision. Compiled through the same choice machinery as
@@ -251,6 +256,7 @@ final class HudConfirmBlock extends HudBlock {
     this.ttl,
     this.nonce,
     this.stakes,
+    this.agent,
   });
 
   final String prompt;
@@ -279,6 +285,10 @@ final class HudConfirmBlock extends HudBlock {
   /// agent, exactly as it must be read — no currency parsing. Null when
   /// the approval has no explicit stakes.
   final String? stakes;
+
+  /// Owning agent name (design system §6: decisions always show the agent
+  /// name). Rendered in the decision frame header; null when unknown.
+  final String? agent;
 }
 
 final class HudIconBlock extends HudBlock {
@@ -970,6 +980,7 @@ final class HudDocument {
                   decisionId: block.decisionId,
                   ttl: block.ttl,
                   nonce: block.nonce,
+                  agent: block.agent,
                 ),
               );
               replaced = true;
@@ -986,6 +997,7 @@ final class HudDocument {
                   ttl: block.ttl,
                   nonce: block.nonce,
                   stakes: block.stakes,
+                  agent: block.agent,
                 ),
               );
               replaced = true;

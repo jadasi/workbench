@@ -250,6 +250,7 @@ final class LayoutElement {
     this.statusIcons = const [],
     this.figure,
     this.decisionId,
+    this.agent,
     this.focusItemId,
     this.truncated = false,
   });
@@ -289,6 +290,11 @@ final class LayoutElement {
 
   /// Correlation id for decision elements (choice/confirm), null otherwise.
   final String? decisionId;
+
+  /// Owning agent name for decision elements (design system §6: decisions
+  /// always show the agent name). Null for every other kind and for
+  /// decisions with no named agent.
+  final String? agent;
 
   /// Id of the selected/focused sub-row, for interactive elements.
   final String? focusItemId;

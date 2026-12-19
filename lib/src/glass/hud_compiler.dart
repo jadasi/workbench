@@ -130,6 +130,11 @@ final class HudCompiler {
     // countdown; a plain expiring document keeps its ttl as pure page
     // lifecycle.
     final decisionStatus = _decisionStatusText(document);
+    // The decision block's own TTL is the effective deadline when present:
+    // the countdown shown in the frame must match when the arbiter actually
+    // expires the decision (design system §6: timeout means cancel).
+    final decisionDeadline = _decisionDeadline(document);
+    final effectiveTtl = decisionDeadline ?? document.ttl;
     final run = _CompileRun(profile: profile, decisionStatus: decisionStatus);
 
     final blocks = document.blocks;
@@ -217,7 +222,7 @@ final class HudCompiler {
       elements: List.unmodifiable(run.elements),
       bindings: List.unmodifiable(bindings),
       focusElementId: run.focusElementId,
-      expiresAt: document.ttl == null ? null : clock.add(document.ttl!),
+      expiresAt: effectiveTtl == null ? null : clock.add(effectiveTtl),
       footerText: document.title,
     );
   }
@@ -621,6 +626,7 @@ final class _CompileRun {
         final List<HudChoiceOption> options;
         final String? selectedOptionValue;
         final String? decisionValue;
+        final String? agentValue;
         if (block is HudConfirmBlock) {
           prompt = block.prompt;
           options = <HudChoiceOption>[
@@ -637,12 +643,14 @@ final class _CompileRun {
           ];
           selectedOptionValue = block.selectedOptionId?.value;
           decisionValue = block.decisionId;
+          agentValue = block.agent;
         } else {
           final choice = block as HudChoiceBlock;
           prompt = choice.prompt;
           options = choice.options;
           selectedOptionValue = choice.selectedOptionId?.value;
           decisionValue = choice.decisionId;
+          agentValue = choice.agent;
         }
         final String selectedId;
         if (selectedOptionValue != null) {
@@ -701,6 +709,7 @@ final class _CompileRun {
               pageIndex: pageIndex,
               text: frameLines.join('\n'),
               decisionId: decisionValue,
+              agent: agentValue,
               truncated: true,
             ),
           );
@@ -742,6 +751,7 @@ final class _CompileRun {
             subRows: subRows,
             focusItemId: selectedId,
             decisionId: decisionValue,
+            agent: agentValue,
             truncated: window.truncated,
           ),
         );
@@ -1064,6 +1074,42 @@ LayoutStatusState _mapStatus(HudStatusState state) => switch (state) {
   HudStatusState.warning => LayoutStatusState.warning,
   HudStatusState.critical => LayoutStatusState.critical,
 };
+
+/// The decision block's own TTL when the document carries a decision with
+/// one, else null. The compiler uses it as the effective page deadline so
+/// the frame countdown and the arbiter's expiry agree (design system §6).
+Duration? _decisionDeadline(HudDocument document) {
+  HudChoiceBlock? choice;
+  HudConfirmBlock? confirm;
+  void walk(HudBlock block) {
+    switch (block) {
+      case HudChoiceBlock():
+        choice ??= block;
+      case HudConfirmBlock():
+        confirm ??= block;
+      default:
+        final children = switch (block) {
+          HudStackBlock() => block.children,
+          HudRowBlock() => block.children,
+          HudTilesBlock() => block.children,
+          HudCardBlock() => block.children,
+          _ => null,
+        };
+        if (children != null) {
+          for (final child in children) {
+            walk(child);
+          }
+        }
+    }
+  }
+
+  for (final block in document.blocks) {
+    walk(block);
+  }
+  final HudConfirmBlock? confirmBlock = confirm;
+  final HudChoiceBlock? choiceBlock = choice;
+  return confirmBlock?.ttl ?? choiceBlock?.ttl;
+}
 
 /// Header status-strip text for the fixed decision frame (design system §6):
 /// the risk tag (high risk only) followed by the countdown. The decision's

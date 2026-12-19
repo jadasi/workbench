@@ -1,0 +1,1220 @@
+/// Wire codec for agent-driven HUD documents (Phase B2,
+/// G2_HUD_DESIGN_SYSTEM.md §3): the one schema that `ui.render`,
+/// `ui.clear`, `ui.preview`, and `decision.request` carry, the revision
+/// registry that drops stale or duplicate renders, and the outbound
+/// `ui.rendered` / `ui.preview.result` / `decision.response` builders.
+///
+/// A document is a tree of components `{id, type, props, bind?}` plus a
+/// data model. This slice parses and serializes the structure; `bind`
+/// resolution and `ui.update` patches land with the patch slice, so a
+/// component carrying `bind` is rejected with
+/// [HudWireErrorCode.unsupportedBind] rather than silently dropped.
+/// Unknown inbound types keep the bridge's today's swallow behavior:
+/// [parseHudWireInbound] returns null and the caller never claims
+/// handling.
+///
+/// Pure Dart, no Flutter imports.
+library;
+
+import 'hud_document.dart';
+import 'hud_lint.dart';
+
+/// Render outcome carried by `ui.rendered` (design system §3).
+enum HudRenderStatus {
+  /// The document rendered as composed.
+  rendered,
+
+  /// The document rendered after deterministic degradation.
+  degraded,
+
+  /// The document was rejected; nothing rendered.
+  rejected,
+}
+
+/// Machine-readable rejection codes for malformed HUD wire payloads. The
+/// wire layer surfaces them as `ui.rendered status: rejected` feedback so
+/// an agent can self-correct (design system §8).
+enum HudWireErrorCode {
+  /// The envelope or component shape is wrong: missing required field or
+  /// wrong JSON type.
+  malformed,
+
+  /// A component `type` is not one of the pinned block names.
+  unknownBlockType,
+
+  /// A component or document field is not part of the pinned schema.
+  unknownProp,
+
+  /// A component carries `bind`; data-model binding lands with the
+  /// `ui.update` patch slice.
+  unsupportedBind,
+
+  /// The structure parsed but [HudDocument.validate] rejected it.
+  invalidDocument,
+
+  /// The envelope `documentId` differs from the document's own id.
+  documentIdMismatch,
+
+  /// The document `revision` differs from the envelope `revision`.
+  revisionMismatch,
+}
+
+/// A malformed or rejected HUD wire payload. [code] is the machine-readable
+/// reason; [message] is for humans.
+final class HudWireException implements Exception {
+  const HudWireException(this.code, this.message);
+
+  final HudWireErrorCode code;
+  final String message;
+
+  @override
+  String toString() => 'HudWireException(${code.name}): $message';
+}
+
+/// One inbound HUD wire envelope, parsed and validated.
+sealed class HudWireInbound {
+  const HudWireInbound();
+}
+
+/// `ui.render {documentId, revision, doc}`: a full tree plus initial data.
+final class UiRenderMessage extends HudWireInbound {
+  const UiRenderMessage({
+    required this.documentId,
+    required this.revision,
+    required this.document,
+  });
+
+  final String documentId;
+
+  /// Monotonic per-`documentId` revision; the registry drops stale or
+  /// duplicate values before this message ever reaches the arbiter.
+  final int revision;
+
+  final HudDocument document;
+}
+
+/// `ui.clear {documentId}`: release the surface.
+final class UiClearMessage extends HudWireInbound {
+  const UiClearMessage({required this.documentId});
+
+  final String documentId;
+}
+
+/// `ui.preview {doc}`: render through the Phase A preview renderer,
+/// never touching the glasses. No envelope id or revision: a preview is
+/// not a surface.
+final class UiPreviewMessage extends HudWireInbound {
+  const UiPreviewMessage({required this.document});
+
+  final HudDocument document;
+}
+
+/// `decision.request`: a decision document (design system §6), carried in
+/// the same versioned envelope as `ui.render` — one schema, no second
+/// wire form.
+final class DecisionRequestMessage extends HudWireInbound {
+  const DecisionRequestMessage({
+    required this.documentId,
+    required this.revision,
+    required this.document,
+  });
+
+  final String documentId;
+  final int revision;
+  final HudDocument document;
+}
+
+/// Parses one decoded inbound bridge envelope into a [HudWireInbound].
+///
+/// Returns null for types the HUD wire layer does not handle — `ui.update`
+/// until the patch slice lands, and every unknown type — which keeps the
+/// bridge's today's swallow behavior. A malformed envelope of a known type
+/// throws [HudWireException]; the wire layer answers with
+/// `ui.rendered status: rejected`.
+HudWireInbound? parseHudWireInbound(Map<String, dynamic> json) {
+  final type = json['type'];
+  if (type is! String) {
+    return null;
+  }
+  switch (type) {
+    case 'ui.render':
+      final versioned = _parseVersionedDocument(json);
+      return UiRenderMessage(
+        documentId: versioned.documentId,
+        revision: versioned.revision,
+        document: versioned.document,
+      );
+    case 'decision.request':
+      final versioned = _parseVersionedDocument(json);
+      return DecisionRequestMessage(
+        documentId: versioned.documentId,
+        revision: versioned.revision,
+        document: versioned.document,
+      );
+    case 'ui.clear':
+      return UiClearMessage(documentId: _requireString(json, 'documentId'));
+    case 'ui.preview':
+      return UiPreviewMessage(document: _parseDocumentField(json));
+    default:
+      return null;
+  }
+}
+
+/// Parses the shared `{documentId, revision, doc}` envelope used by
+/// `ui.render` and `decision.request`. The envelope `revision` is
+/// authoritative; a document `revision`, when present, must match.
+({String documentId, int revision, HudDocument document})
+_parseVersionedDocument(Map<String, dynamic> json) {
+  final documentId = _requireString(json, 'documentId');
+  final revision = _requireNonNegativeInt(json, 'revision');
+  final document = _parseDocumentField(json);
+  if (document.documentId != documentId) {
+    throw HudWireException(
+      HudWireErrorCode.documentIdMismatch,
+      'Envelope documentId "$documentId" differs from the document '
+      'documentId "${document.documentId}".',
+    );
+  }
+  if (document.revision != null && document.revision != revision) {
+    throw HudWireException(
+      HudWireErrorCode.revisionMismatch,
+      'Envelope revision $revision differs from the document revision '
+      '${document.revision}.',
+    );
+  }
+  return (
+    documentId: documentId,
+    revision: revision,
+    document: document,
+  );
+}
+
+/// Reads and parses the required `doc` field of an envelope.
+HudDocument _parseDocumentField(Map<String, dynamic> json) {
+  final doc = json['doc'];
+  if (doc is! Map<String, dynamic>) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-object "doc".',
+    );
+  }
+  return parseHudDocumentJson(doc);
+}
+
+String _requireString(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value is! String || value.trim().isEmpty) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or empty string "$key".',
+    );
+  }
+  return value;
+}
+
+int _requireNonNegativeInt(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value is int && value >= 0) {
+    return value;
+  }
+  if (value is double && value == value.roundToDouble() && value >= 0) {
+    return value.toInt();
+  }
+  throw HudWireException(
+    HudWireErrorCode.malformed,
+    'Missing or invalid non-negative integer "$key".',
+  );
+}
+/// Parses a `doc` payload into a [HudDocument]. The document shape is
+/// `{documentId, blocks, priority?, ttl?, nonce?, title?, revision?,
+/// dataModel?}`; every component is `{id, type, props}`.
+///
+/// Unknown fields are rejected rather than ignored, so a typo comes back
+/// as a machine-readable error instead of a silently missing property.
+/// Structural and semantic rules stay in [HudDocument.validate]; this
+/// parser only maps JSON onto the typed model.
+HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
+  _rejectUnknownKeys(json, _documentKeys);
+  final documentId = _requireString(json, 'documentId');
+  final rawBlocks = json['blocks'];
+  if (rawBlocks is! List) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-list "blocks".',
+    );
+  }
+  final blocks = <HudBlock>[
+    for (final raw in rawBlocks) _parseBlock(raw),
+  ];
+  final priority = json['priority'] == null
+      ? HudPriority.p2Standard
+      : _parsePriority(json['priority']);
+  final ttlSeconds = json['ttl'] == null
+      ? null
+      : _requireNonNegativeInt(json, 'ttl');
+  final revision = json['revision'] == null
+      ? null
+      : _requireNonNegativeInt(json, 'revision');
+  final dataModel = json['dataModel'];
+  if (dataModel != null && dataModel is! Map<String, Object?>) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"dataModel" must be an object.',
+    );
+  }
+  try {
+    return HudDocument(
+      documentId: documentId,
+      blocks: blocks,
+      priority: priority,
+      ttl: ttlSeconds == null ? null : Duration(seconds: ttlSeconds),
+      nonce: _optionalString(json, 'nonce'),
+      title: _optionalString(json, 'title'),
+      revision: revision,
+      dataModel: dataModel == null
+          ? null
+          : Map<String, Object?>.from(dataModel as Map<String, Object?>),
+    );
+  } on HudValidationException catch (error) {
+    throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
+  }
+}
+
+const Set<String> _documentKeys = {
+  'documentId',
+  'blocks',
+  'priority',
+  'ttl',
+  'nonce',
+  'title',
+  'revision',
+  'dataModel',
+};
+
+/// Parses one component `{id, type, props, bind?}`.
+HudBlock _parseBlock(Object? raw) {
+  if (raw is! Map<String, dynamic>) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Every component must be an object.',
+    );
+  }
+  if (raw.containsKey('bind')) {
+    throw const HudWireException(
+      HudWireErrorCode.unsupportedBind,
+      'Component "bind" is not supported yet; it lands with the '
+      'ui.update patch slice.',
+    );
+  }
+  _rejectUnknownKeys(raw, _componentKeys);
+  final type = raw['type'];
+  if (type is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing component "type".',
+    );
+  }
+  final id = _requireString(raw, 'id');
+  final propKeys = _propsKeysFor(type);
+  if (propKeys == null) {
+    throw HudWireException(
+      HudWireErrorCode.unknownBlockType,
+      'Unknown component type "$type".',
+    );
+  }
+  // A known type with no props means the empty prop set.
+  final props = raw['props'] ?? <String, dynamic>{};
+  if (props is! Map<String, dynamic>) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Component "$id" is missing its "props" object.',
+    );
+  }
+  _rejectUnknownKeys(props, propKeys);
+  try {
+    return switch (type) {
+      'text' => HudTextBlock(
+        elementId: HudElementId.parse(id),
+        text: _requireString(props, 'text'),
+        style: props['style'] == null
+            ? HudTextStyle.body
+            : _parseTextStyle(props['style']),
+        emphasis: props['emphasis'] == null
+            ? null
+            : _parseEmphasis(props['emphasis']),
+      ),
+      'keyValue' => HudKeyValueBlock(
+        elementId: HudElementId.parse(id),
+        entries: _parseEntryList(props, 'entries', _parseKeyValueEntry),
+      ),
+      'status' => HudStatusBlock(
+        elementId: HudElementId.parse(id),
+        label: _requireString(props, 'label'),
+        state: _parseStatusState(_requireField(props, 'state')),
+      ),
+      'progress' => HudProgressBlock(
+        elementId: HudElementId.parse(id),
+        fraction: _requireDouble(props, 'fraction'),
+        label: _optionalString(props, 'label'),
+      ),
+      'list' => HudListBlock(
+        elementId: HudElementId.parse(id),
+        items: _parseEntryList(props, 'items', _parseListItem),
+        selectedItemId: props['selectedItemId'] == null
+            ? null
+            : HudElementId.parse(_requireString(props, 'selectedItemId')),
+      ),
+      'choice' => HudChoiceBlock(
+        elementId: HudElementId.parse(id),
+        prompt: _requireString(props, 'prompt'),
+        options: _parseEntryList(props, 'options', _parseChoiceOption),
+        selectedOptionId: props['selectedOptionId'] == null
+            ? null
+            : HudElementId.parse(_requireString(props, 'selectedOptionId')),
+        decisionId: _optionalString(props, 'decisionId'),
+        ttl: _optionalDuration(props, 'ttl'),
+        nonce: _optionalString(props, 'nonce'),
+        agent: _optionalString(props, 'agent'),
+      ),
+      'confirm' => HudConfirmBlock(
+        elementId: HudElementId.parse(id),
+        prompt: _requireString(props, 'prompt'),
+        confirmLabel: _optionalString(props, 'confirmLabel') ?? 'Confirm',
+        cancelLabel: _optionalString(props, 'cancelLabel') ?? 'Cancel',
+        selectedOptionId: props['selectedOptionId'] == null
+            ? null
+            : HudElementId.parse(_requireString(props, 'selectedOptionId')),
+        decisionId: _optionalString(props, 'decisionId'),
+        risk: props['risk'] == null
+            ? HudRisk.low
+            : _parseRisk(props['risk']),
+        ttl: _optionalDuration(props, 'ttl'),
+        nonce: _optionalString(props, 'nonce'),
+        stakes: _optionalString(props, 'stakes'),
+        agent: _optionalString(props, 'agent'),
+      ),
+      'icon' => HudIconBlock(
+        elementId: HudElementId.parse(id),
+        iconId: _requireString(props, 'iconId'),
+      ),
+      'divider' => HudDividerBlock(elementId: HudElementId.parse(id)),
+      'header' => HudHeaderBlock(
+        elementId: HudElementId.parse(id),
+        title: _requireString(props, 'title'),
+        statusIconIds: props['statusIconIds'] == null
+            ? const []
+            : _parseStringList(props, 'statusIconIds'),
+        agent: _optionalString(props, 'agent'),
+      ),
+      'badge' => HudBadgeBlock(
+        elementId: HudElementId.parse(id),
+        count: props['count'] == null ? null : _requireInt(props, 'count'),
+        label: _optionalString(props, 'label'),
+      ),
+      'footer' => HudFooterBlock(
+        elementId: HudElementId.parse(id),
+        hints: props['hints'] == null
+            ? const []
+            : _parseEntryList(props, 'hints', _parseFooterHint),
+        source: _optionalString(props, 'source'),
+        freshness: _optionalString(props, 'freshness'),
+      ),
+      'stat' => HudStatBlock(
+        elementId: HudElementId.parse(id),
+        value: _requireString(props, 'value'),
+        unit: _optionalString(props, 'unit'),
+        label: _optionalString(props, 'label'),
+        delta: _optionalString(props, 'delta'),
+        trend: props['trend'] == null
+            ? const []
+            : _parseDoubleList(props, 'trend'),
+      ),
+      'spark' => HudSparkBlock(
+        elementId: HudElementId.parse(id),
+        series: _parseDoubleList(props, 'series'),
+        label: _optionalString(props, 'label'),
+        range: props['range'] == null
+            ? null
+            : _parseDoubleList(props, 'range'),
+      ),
+      'line' => HudLineBlock(
+        elementId: HudElementId.parse(id),
+        series: _parseEntryList(props, 'series', _parseLineSeries),
+        xLabel: _optionalString(props, 'xLabel'),
+        yLabel: _optionalString(props, 'yLabel'),
+      ),
+      'bar' => HudBarBlock(
+        elementId: HudElementId.parse(id),
+        bars: _parseEntryList(props, 'bars', _parseBarEntry),
+        orientation: props['orientation'] == null
+            ? HudBarOrientation.vertical
+            : _parseBarOrientation(props['orientation']),
+      ),
+      'stack' => HudStackBlock(
+        elementId: HudElementId.parse(id),
+        children: _parseChildren(props),
+      ),
+      'row' => HudRowBlock(
+        elementId: HudElementId.parse(id),
+        split: _parseRowSplit(_requireField(props, 'split')),
+        children: _parseChildren(props),
+      ),
+      'tiles' => HudTilesBlock(
+        elementId: HudElementId.parse(id),
+        children: _parseChildren(props),
+      ),
+      'card' => HudCardBlock(
+        elementId: HudElementId.parse(id),
+        children: _parseChildren(props),
+        title: _optionalString(props, 'title'),
+      ),
+      _ => throw HudWireException(
+        HudWireErrorCode.unknownBlockType,
+        'Unknown component type "$type".',
+      ),
+    };
+  } on HudValidationException catch (error) {
+    throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
+  }
+}
+
+/// Known keys of a component envelope. `bind` is not here on purpose: it
+/// is rejected explicitly by [HudWireErrorCode.unsupportedBind] so the
+/// error names the real reason.
+const Set<String> _componentKeys = {'id', 'type', 'props'};
+
+const Set<String> _textProps = {'text', 'style', 'emphasis'};
+const Set<String> _keyValueProps = {'entries'};
+const Set<String> _statusProps = {'label', 'state'};
+const Set<String> _progressProps = {'fraction', 'label'};
+const Set<String> _listProps = {'items', 'selectedItemId'};
+const Set<String> _choiceProps = {
+  'prompt',
+  'options',
+  'selectedOptionId',
+  'decisionId',
+  'ttl',
+  'nonce',
+  'agent',
+};
+const Set<String> _confirmProps = {
+  'prompt',
+  'confirmLabel',
+  'cancelLabel',
+  'selectedOptionId',
+  'decisionId',
+  'risk',
+  'ttl',
+  'nonce',
+  'stakes',
+  'agent',
+};
+const Set<String> _iconProps = {'iconId'};
+const Set<String> _dividerProps = <String>{};
+const Set<String> _headerProps = {'title', 'statusIconIds', 'agent'};
+const Set<String> _badgeProps = {'count', 'label'};
+const Set<String> _footerProps = {'hints', 'source', 'freshness'};
+const Set<String> _statProps = {'value', 'unit', 'label', 'delta', 'trend'};
+const Set<String> _sparkProps = {'series', 'label', 'range'};
+const Set<String> _lineProps = {'series', 'xLabel', 'yLabel'};
+const Set<String> _barProps = {'bars', 'orientation'};
+const Set<String> _stackProps = {'children'};
+const Set<String> _rowProps = {'split', 'children'};
+const Set<String> _tilesProps = {'children'};
+const Set<String> _cardProps = {'children', 'title'};
+
+/// The pinned prop keys for a component [type], or null when [type] is not
+/// a known block name (the switch then raises `unknownBlockType`).
+Set<String>? _propsKeysFor(String type) => switch (type) {
+  'text' => _textProps,
+  'keyValue' => _keyValueProps,
+  'status' => _statusProps,
+  'progress' => _progressProps,
+  'list' => _listProps,
+  'choice' => _choiceProps,
+  'confirm' => _confirmProps,
+  'icon' => _iconProps,
+  'divider' => _dividerProps,
+  'header' => _headerProps,
+  'badge' => _badgeProps,
+  'footer' => _footerProps,
+  'stat' => _statProps,
+  'spark' => _sparkProps,
+  'line' => _lineProps,
+  'bar' => _barProps,
+  'stack' => _stackProps,
+  'row' => _rowProps,
+  'tiles' => _tilesProps,
+  'card' => _cardProps,
+  _ => null,
+};
+
+void _rejectUnknownKeys(Map<String, dynamic> json, Set<String> allowed) {
+  for (final key in json.keys) {
+    if (!allowed.contains(key)) {
+      throw HudWireException(
+        HudWireErrorCode.unknownProp,
+        'Unknown field "$key"; the pinned schema does not define it.',
+      );
+    }
+  }
+}
+
+Object _requireField(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing required field "$key".',
+    );
+  }
+  return value;
+}
+
+String? _optionalString(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) {
+    return null;
+  }
+  if (value is! String) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Field "$key" must be a string.',
+    );
+  }
+  return value;
+}
+
+List<HudBlock> _parseChildren(Map<String, dynamic> props) {
+  final children = props['children'];
+  if (children is! List) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      'Container props need a "children" list.',
+    );
+  }
+  return [for (final raw in children) _parseBlock(raw)];
+}
+
+List<T> _parseEntryList<T>(
+  Map<String, dynamic> props,
+  String key,
+  T Function(Map<String, dynamic> entry) parse,
+) {
+  final raw = props[key];
+  if (raw is! List) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-list "$key".',
+    );
+  }
+  return [
+    for (final entry in raw)
+      parse(
+        entry is Map<String, dynamic>
+            ? entry
+            : throw const HudWireException(
+                HudWireErrorCode.malformed,
+                'List entries must be objects.',
+              ),
+      ),
+  ];
+}
+
+List<String> _parseStringList(Map<String, dynamic> props, String key) {
+  final raw = props[key];
+  if (raw is! List) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-list "$key".',
+    );
+  }
+  return [
+    for (final item in raw)
+      item is String
+          ? item
+          : throw HudWireException(
+              HudWireErrorCode.malformed,
+              '"$key" entries must be strings.',
+            ),
+  ];
+}
+
+List<double> _parseDoubleList(Map<String, dynamic> props, String key) {
+  final raw = props[key];
+  if (raw is! List) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-list "$key".',
+    );
+  }
+  return [
+    for (final item in raw)
+      item is num
+          ? item.toDouble()
+          : throw HudWireException(
+              HudWireErrorCode.malformed,
+              '"$key" entries must be numbers.',
+            ),
+  ];
+}
+
+double _requireDouble(Map<String, dynamic> props, String key) {
+  final value = props[key];
+  if (value is! num) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-numeric "$key".',
+    );
+  }
+  return value.toDouble();
+}
+
+int _requireInt(Map<String, dynamic> props, String key) {
+  final value = props[key];
+  if (value is int) {
+    return value;
+  }
+  if (value is double && value == value.roundToDouble()) {
+    return value.toInt();
+  }
+  throw HudWireException(
+    HudWireErrorCode.malformed,
+    'Missing or invalid integer "$key".',
+  );
+}
+
+Duration? _optionalDuration(Map<String, dynamic> props, String key) {
+  if (props[key] == null) {
+    return null;
+  }
+  return Duration(seconds: _requireNonNegativeInt(props, key));
+}
+HudKeyValueEntry _parseKeyValueEntry(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'label', 'value'});
+  return HudKeyValueEntry(
+    label: _requireString(entry, 'label'),
+    value: _requireString(entry, 'value'),
+  );
+}
+
+HudListItem _parseListItem(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'itemId', 'text'});
+  return HudListItem(
+    itemId: HudElementId.parse(_requireString(entry, 'itemId')),
+    text: _requireString(entry, 'text'),
+  );
+}
+
+HudChoiceOption _parseChoiceOption(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'optionId', 'label'});
+  return HudChoiceOption(
+    optionId: HudElementId.parse(_requireString(entry, 'optionId')),
+    label: _requireString(entry, 'label'),
+  );
+}
+
+HudFooterHint _parseFooterHint(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'gesture', 'label'});
+  return HudFooterHint(
+    gesture: _requireString(entry, 'gesture'),
+    label: _requireString(entry, 'label'),
+  );
+}
+
+HudLineSeries _parseLineSeries(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'name', 'points'});
+  return HudLineSeries(
+    name: _requireString(entry, 'name'),
+    points: _parseDoubleList(entry, 'points'),
+  );
+}
+
+HudBarEntry _parseBarEntry(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'label', 'value'});
+  return HudBarEntry(
+    label: _requireString(entry, 'label'),
+    value: _requireDouble(entry, 'value'),
+  );
+}
+
+HudPriority _parsePriority(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"priority" must be a string.',
+    );
+  }
+  return switch (value) {
+    'p0' => HudPriority.p0Interrupt,
+    'p1' => HudPriority.p1Urgent,
+    'p2' => HudPriority.p2Standard,
+    'p3' => HudPriority.p3Ambient,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown priority "$value"; expected p0, p1, p2 or p3.',
+    ),
+  };
+}
+
+HudTextStyle _parseTextStyle(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"style" must be a string.',
+    );
+  }
+  return switch (value) {
+    'title' => HudTextStyle.title,
+    'body' => HudTextStyle.body,
+    'caption' => HudTextStyle.caption,
+    'mono' => HudTextStyle.mono,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown style "$value".',
+    ),
+  };
+}
+
+HudEmphasis _parseEmphasis(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"emphasis" must be a string.',
+    );
+  }
+  return switch (value) {
+    'primary' => HudEmphasis.primary,
+    'secondary' => HudEmphasis.secondary,
+    'focus' => HudEmphasis.focus,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown emphasis "$value".',
+    ),
+  };
+}
+
+HudStatusState _parseStatusState(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"state" must be a string.',
+    );
+  }
+  return switch (value) {
+    'neutral' => HudStatusState.neutral,
+    'active' => HudStatusState.active,
+    'success' => HudStatusState.success,
+    'warning' => HudStatusState.warning,
+    'critical' => HudStatusState.critical,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown status state "$value".',
+    ),
+  };
+}
+
+/// Decision risk (design system §6 pins the wire names `low|med|high`).
+HudRisk _parseRisk(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"risk" must be a string.',
+    );
+  }
+  return switch (value) {
+    'low' => HudRisk.low,
+    'med' || 'medium' => HudRisk.medium,
+    'high' => HudRisk.high,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown risk "$value"; expected low, med or high.',
+    ),
+  };
+}
+
+HudBarOrientation _parseBarOrientation(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"orientation" must be a string.',
+    );
+  }
+  return switch (value) {
+    'vertical' => HudBarOrientation.vertical,
+    'horizontal' => HudBarOrientation.horizontal,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown bar orientation "$value".',
+    ),
+  };
+}
+
+HudRowSplit _parseRowSplit(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"split" must be a string.',
+    );
+  }
+  return switch (value) {
+    'half' => HudRowSplit.half,
+    'third' => HudRowSplit.third,
+    'twoThirds' => HudRowSplit.twoThirds,
+    _ => throw HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Unknown row split "$value".',
+    ),
+  };
+}
+/// Serializes a [HudDocument] to its wire form: the inverse of
+/// [parseHudDocumentJson]. Defaults stay implicit (null optionals are
+/// omitted), so a round trip reproduces the same typed model.
+Map<String, dynamic> hudDocumentToJson(HudDocument document) {
+  return {
+    'documentId': document.documentId,
+    'blocks': [for (final block in document.blocks) _blockToJson(block)],
+    'priority': _priorityWireName(document.priority),
+    if (document.ttl != null) 'ttl': document.ttl!.inSeconds,
+    if (document.nonce != null) 'nonce': document.nonce,
+    if (document.title != null) 'title': document.title,
+    if (document.revision != null) 'revision': document.revision,
+    if (document.dataModel != null) 'dataModel': document.dataModel,
+  };
+}
+
+String _priorityWireName(HudPriority priority) => switch (priority) {
+  HudPriority.p0Interrupt => 'p0',
+  HudPriority.p1Urgent => 'p1',
+  HudPriority.p2Standard => 'p2',
+  HudPriority.p3Ambient => 'p3',
+};
+
+String _styleWireName(HudTextStyle style) => switch (style) {
+  HudTextStyle.title => 'title',
+  HudTextStyle.body => 'body',
+  HudTextStyle.caption => 'caption',
+  HudTextStyle.mono => 'mono',
+};
+
+String _emphasisWireName(HudEmphasis emphasis) => switch (emphasis) {
+  HudEmphasis.primary => 'primary',
+  HudEmphasis.secondary => 'secondary',
+  HudEmphasis.focus => 'focus',
+};
+
+String _statusStateWireName(HudStatusState state) => switch (state) {
+  HudStatusState.neutral => 'neutral',
+  HudStatusState.active => 'active',
+  HudStatusState.success => 'success',
+  HudStatusState.warning => 'warning',
+  HudStatusState.critical => 'critical',
+};
+
+String _riskWireName(HudRisk risk) => switch (risk) {
+  HudRisk.low => 'low',
+  HudRisk.medium => 'med',
+  HudRisk.high => 'high',
+};
+
+String _barOrientationWireName(HudBarOrientation orientation) =>
+    switch (orientation) {
+      HudBarOrientation.vertical => 'vertical',
+      HudBarOrientation.horizontal => 'horizontal',
+    };
+
+String _rowSplitWireName(HudRowSplit split) => switch (split) {
+  HudRowSplit.half => 'half',
+  HudRowSplit.third => 'third',
+  HudRowSplit.twoThirds => 'twoThirds',
+};
+
+/// Serializes one block to `{id, type, props}`.
+Map<String, dynamic> _blockToJson(HudBlock block) {
+  final id = block.elementId.value;
+  return switch (block) {
+    HudTextBlock() => {
+      'id': id,
+      'type': 'text',
+      'props': {
+        'text': block.text,
+        'style': _styleWireName(block.style),
+        if (block.emphasis != null) 'emphasis': _emphasisWireName(block.emphasis!),
+      },
+    },
+    HudKeyValueBlock() => {
+      'id': id,
+      'type': 'keyValue',
+      'props': {
+        'entries': [
+          for (final entry in block.entries)
+            {'label': entry.label, 'value': entry.value},
+        ],
+      },
+    },
+    HudStatusBlock() => {
+      'id': id,
+      'type': 'status',
+      'props': {'label': block.label, 'state': _statusStateWireName(block.state)},
+    },
+    HudProgressBlock() => {
+      'id': id,
+      'type': 'progress',
+      'props': {
+        'fraction': block.fraction,
+        if (block.label != null) 'label': block.label,
+      },
+    },
+    HudListBlock() => {
+      'id': id,
+      'type': 'list',
+      'props': {
+        'items': [
+          for (final item in block.items)
+            {'itemId': item.itemId.value, 'text': item.text},
+        ],
+        if (block.selectedItemId != null)
+          'selectedItemId': block.selectedItemId!.value,
+      },
+    },
+    HudChoiceBlock() => {
+      'id': id,
+      'type': 'choice',
+      'props': {
+        'prompt': block.prompt,
+        'options': [
+          for (final option in block.options)
+            {'optionId': option.optionId.value, 'label': option.label},
+        ],
+        if (block.selectedOptionId != null)
+          'selectedOptionId': block.selectedOptionId!.value,
+        if (block.decisionId != null) 'decisionId': block.decisionId,
+        if (block.ttl != null) 'ttl': block.ttl!.inSeconds,
+        if (block.nonce != null) 'nonce': block.nonce,
+        if (block.agent != null) 'agent': block.agent,
+      },
+    },
+    HudConfirmBlock() => {
+      'id': id,
+      'type': 'confirm',
+      'props': {
+        'prompt': block.prompt,
+        'confirmLabel': block.confirmLabel,
+        'cancelLabel': block.cancelLabel,
+        if (block.selectedOptionId != null)
+          'selectedOptionId': block.selectedOptionId!.value,
+        if (block.decisionId != null) 'decisionId': block.decisionId,
+        'risk': _riskWireName(block.risk),
+        if (block.ttl != null) 'ttl': block.ttl!.inSeconds,
+        if (block.nonce != null) 'nonce': block.nonce,
+        if (block.stakes != null) 'stakes': block.stakes,
+        if (block.agent != null) 'agent': block.agent,
+      },
+    },
+    HudIconBlock() => {'id': id, 'type': 'icon', 'props': {'iconId': block.iconId}},
+    HudDividerBlock() => {
+      'id': id,
+      'type': 'divider',
+      'props': <String, dynamic>{},
+    },
+    HudHeaderBlock() => {
+      'id': id,
+      'type': 'header',
+      'props': {
+        'title': block.title,
+        'statusIconIds': block.statusIconIds,
+        if (block.agent != null) 'agent': block.agent,
+      },
+    },
+    HudBadgeBlock() => {
+      'id': id,
+      'type': 'badge',
+      'props': {
+        if (block.count != null) 'count': block.count,
+        if (block.label != null) 'label': block.label,
+      },
+    },
+    HudFooterBlock() => {
+      'id': id,
+      'type': 'footer',
+      'props': {
+        'hints': [
+          for (final hint in block.hints)
+            {'gesture': hint.gesture, 'label': hint.label},
+        ],
+        if (block.source != null) 'source': block.source,
+        if (block.freshness != null) 'freshness': block.freshness,
+      },
+    },
+    HudStatBlock() => {
+      'id': id,
+      'type': 'stat',
+      'props': {
+        'value': block.value,
+        if (block.unit != null) 'unit': block.unit,
+        if (block.label != null) 'label': block.label,
+        if (block.delta != null) 'delta': block.delta,
+        'trend': block.trend,
+      },
+    },
+    HudSparkBlock() => {
+      'id': id,
+      'type': 'spark',
+      'props': {
+        'series': block.series,
+        if (block.label != null) 'label': block.label,
+        if (block.range != null) 'range': block.range,
+      },
+    },
+    HudLineBlock() => {
+      'id': id,
+      'type': 'line',
+      'props': {
+        'series': [
+          for (final series in block.series)
+            {'name': series.name, 'points': series.points},
+        ],
+        if (block.xLabel != null) 'xLabel': block.xLabel,
+        if (block.yLabel != null) 'yLabel': block.yLabel,
+      },
+    },
+    HudBarBlock() => {
+      'id': id,
+      'type': 'bar',
+      'props': {
+        'bars': [
+          for (final bar in block.bars)
+            {'label': bar.label, 'value': bar.value},
+        ],
+        'orientation': _barOrientationWireName(block.orientation),
+      },
+    },
+    HudStackBlock() => {
+      'id': id,
+      'type': 'stack',
+      'props': {
+        'children': [for (final child in block.children) _blockToJson(child)],
+      },
+    },
+    HudRowBlock() => {
+      'id': id,
+      'type': 'row',
+      'props': {
+        'split': _rowSplitWireName(block.split),
+        'children': [for (final child in block.children) _blockToJson(child)],
+      },
+    },
+    HudTilesBlock() => {
+      'id': id,
+      'type': 'tiles',
+      'props': {
+        'children': [for (final child in block.children) _blockToJson(child)],
+      },
+    },
+    HudCardBlock() => {
+      'id': id,
+      'type': 'card',
+      'props': {
+        'children': [for (final child in block.children) _blockToJson(child)],
+        if (block.title != null) 'title': block.title,
+      },
+    },
+  };
+}
+
+/// Per-`documentId` monotonic revision tracking (design system §3). The
+/// wire layer drops `ui.render`/`ui.update` messages whose revision is
+/// older than or equal to the last applied revision for that documentId
+/// (lint code `STALE_REVISION`) and never renders an older revision over
+/// a newer one.
+final class HudRevisionRegistry {
+  /// Upper bound on tracked document ids. Past the bound the oldest
+  /// insertion is dropped, so a long session cannot grow the map without
+  /// limit; a dropped id simply starts a fresh sequence if it returns.
+  static const int maximumTrackedDocuments = 64;
+
+  final Map<String, int> _lastApplied = <String, int>{};
+
+  /// Returns true when [revision] applies — it is newer than the last
+  /// applied revision for [documentId], or the first for that id — and
+  /// records it as such. Returns false for a stale or duplicate revision;
+  /// the caller must drop the message and warn the sender.
+  bool checkAndRecord(String documentId, int revision) {
+    final last = _lastApplied[documentId];
+    if (last != null && revision <= last) {
+      return false;
+    }
+    if (last == null && _lastApplied.length >= maximumTrackedDocuments) {
+      _lastApplied.remove(_lastApplied.keys.first);
+    }
+    _lastApplied[documentId] = revision;
+    return true;
+  }
+
+  /// The last applied revision for [documentId], or null when the id was
+  /// never applied or was forgotten.
+  int? lastAppliedRevision(String documentId) => _lastApplied[documentId];
+
+  /// Forgets a document id (for example after `ui.clear`), so a later
+  /// render starts a fresh revision sequence.
+  void forget(String documentId) => _lastApplied.remove(documentId);
+
+  /// Drops all tracked ids.
+  void clear() => _lastApplied.clear();
+}
+
+/// Serializes one lint finding for `ui.rendered` / `ui.preview.result`.
+Map<String, dynamic> hudLintFindingToJson(HudLintFinding finding) => {
+  'code': finding.code.wireName,
+  'severity': finding.severity.name,
+  'message': finding.message,
+  if (finding.elementId != null) 'elementId': finding.elementId,
+};
+
+/// Builds the outbound `ui.rendered {documentId, status, warnings[],
+/// lint[]}` feedback envelope (design system §3). Feedback, not just
+/// rejection: `degraded` tells the agent the composition survived with
+/// changes, `rejected` carries the machine-readable reason.
+Map<String, dynamic> hudRenderedJson({
+  required String documentId,
+  required HudRenderStatus status,
+  List<String> warnings = const [],
+  List<HudLintFinding> lint = const [],
+}) => {
+  'type': 'ui.rendered',
+  'documentId': documentId,
+  'status': status.name,
+  'warnings': List<String>.unmodifiable(warnings),
+  'lint': [for (final finding in lint) hudLintFindingToJson(finding)],
+};
+
+/// Builds the outbound `ui.preview.result {png, lint[], budget}` envelope.
+/// [png] is the path to the rendered preview image; the preview never
+/// touches the glasses (B6's `hud_preview` returns the path to the agent).
+Map<String, dynamic> hudPreviewResultJson({
+  required String png,
+  List<HudLintFinding> lint = const [],
+  Map<String, Object?>? budget,
+}) => {
+  'type': 'ui.preview.result',
+  'png': png,
+  'lint': [for (final finding in lint) hudLintFindingToJson(finding)],
+  'budget': ?budget,
+};
+
+/// Builds the outbound `decision.response {decisionId, nonce, choiceId,
+/// confirmed}` envelope (design system §6). It reuses the bounded FIFO and
+/// `message.accepted`-style acknowledgement discipline of agent messages;
+/// a negative or missing ack never claims delivery.
+Map<String, dynamic> decisionResponseJson({
+  required String decisionId,
+  required String nonce,
+  required String choiceId,
+  required bool confirmed,
+}) => {
+  'type': 'decision.response',
+  'decisionId': decisionId,
+  'nonce': nonce,
+  'choiceId': choiceId,
+  'confirmed': confirmed,
+};

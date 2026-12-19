@@ -1515,6 +1515,70 @@ void main() {
       expect(layout.elementById('h')!.text, 'Hermes asks\nHigh risk 0:42');
     });
 
+    test('decision block ttl is the effective page deadline', () {
+      // The compiler folds the decision block's own ttl into the layout's
+      // expiresAt so the frame countdown and the arbiter expiry agree.
+      final layout = compileDoc(
+        decisionDoc(
+          documentTtl: const Duration(minutes: 5),
+          decision: highRiskConfirm(ttl: const Duration(seconds: 42)),
+        ),
+      );
+      expect(
+        layout.expiresAt,
+        fixedNow.add(const Duration(seconds: 42)),
+      );
+    });
+
+    test('document ttl is the deadline when no decision carries one', () {
+      final layout = compileDoc(
+        decisionDoc(
+          documentTtl: const Duration(seconds: 60),
+          decision: highRiskConfirm(),
+        ),
+      );
+      expect(
+        layout.expiresAt,
+        fixedNow.add(const Duration(seconds: 60)),
+      );
+    });
+
+    test('decision elements carry the owning agent name', () {
+      final confirmLayout = compileDoc(
+        decisionDoc(
+          decision: HudConfirmBlock(
+            elementId: id('c'),
+            prompt: 'Pay vendor',
+            risk: HudRisk.high,
+            agent: 'hermes',
+          ),
+        ),
+      );
+      expect(confirmLayout.elementById('c')!.agent, 'hermes');
+
+      final choiceLayout = compileDoc(
+        decisionDoc(
+          decision: HudChoiceBlock(
+            elementId: id('c'),
+            prompt: 'p',
+            options: <HudChoiceOption>[
+              HudChoiceOption(optionId: id('o1'), label: 'one'),
+              HudChoiceOption(optionId: id('o2'), label: 'two'),
+            ],
+            agent: 'atlas',
+          ),
+        ),
+      );
+      expect(choiceLayout.elementById('c')!.agent, 'atlas');
+    });
+
+    test('decision elements without an agent carry null', () {
+      final layout = compileDoc(
+        decisionDoc(decision: highRiskConfirm()),
+      );
+      expect(layout.elementById('c')!.agent, isNull);
+    });
+
     test('decision without a ttl falls back to the document ttl', () {
       final layout = compileDoc(
         decisionDoc(

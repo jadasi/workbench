@@ -70,6 +70,7 @@ final class ArbiterDecision {
     required this.confirmed,
     required this.decidedAt,
     this.targetElementId,
+    this.nonce,
   });
 
   /// Correlation id from the semantic document.
@@ -88,6 +89,11 @@ final class ArbiterDecision {
 
   /// Element id of the choice/confirm block.
   final String? targetElementId;
+
+  /// The decision block's nonce, when it carries one. The wire layer echoes
+  /// it in `decision.response` so the agent can correlate the answer with
+  /// its own request (design system §6).
+  final String? nonce;
 }
 
 final class _QueuedDocument {
@@ -161,6 +167,15 @@ final class DisplayArbiter {
 
   /// Emits user-resolved decisions for the protocol layer to route back.
   Stream<ArbiterDecision> get decisions => _decisions.stream;
+
+  /// The block-level nonce of the current document's decision block, when
+  /// it carries one. A decision response must echo it ([ArbiterDecision
+  /// .nonce]) so the agent can correlate the answer with its own request.
+  String? get currentDecisionNonce => switch (_currentDecisionBlock()) {
+    HudChoiceBlock(:final nonce) => nonce,
+    HudConfirmBlock(:final nonce) => nonce,
+    _ => null,
+  };
 
   PageLayout? get currentLayout => _currentLayout;
   HudDocument? get currentDocument => _currentDocument;
@@ -272,6 +287,9 @@ final class DisplayArbiter {
       if (expiresAt != null && !now.isBefore(expiresAt)) {
         // Expiry ends the decision's focus session: a hold claim and the
         // degraded swipe streak die with the document (design system §6).
+        // The compiler already folds a decision block's own TTL into the
+        // layout's expiresAt, so a decision that times out cancels here —
+        // no decision.response is emitted for an expired decision.
         _armedDecisionId = null;
         _consecutiveFocusSwipes = 0;
         _currentDocument = null;
@@ -538,6 +556,12 @@ final class DisplayArbiter {
     if (_decisions.isClosed) {
       return;
     }
+    final decision = _currentDecisionBlock();
+    final String? armedNonce = switch (decision) {
+      HudChoiceBlock() => decision.nonce,
+      HudConfirmBlock() => decision.nonce,
+      _ => null,
+    };
     _armedDecisionId = null;
     _consecutiveFocusSwipes = 0;
     _decisions.add(
@@ -547,6 +571,7 @@ final class DisplayArbiter {
         confirmed: confirmed,
         decidedAt: _now(),
         targetElementId: interactive.elementId,
+        nonce: armedNonce,
       ),
     );
   }
@@ -581,6 +606,45 @@ final class DisplayArbiter {
         if (found != null) {
           return found;
         }
+      }
+    }
+    return null;
+  }
+
+  /// The current document's decision block (choice or confirm) anywhere in
+  /// the tree, or null when the current document carries no decision.
+  HudBlock? _currentDecisionBlock() {
+    final document = _currentDocument;
+    if (document == null) {
+      return null;
+    }
+    for (final block in document.blocks) {
+      final found = _findDecisionBlock(block);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  static HudBlock? _findDecisionBlock(HudBlock block) {
+    if (block is HudChoiceBlock || block is HudConfirmBlock) {
+      return block;
+    }
+    final children = switch (block) {
+      HudStackBlock() => block.children,
+      HudRowBlock() => block.children,
+      HudTilesBlock() => block.children,
+      HudCardBlock() => block.children,
+      _ => null,
+    };
+    if (children == null) {
+      return null;
+    }
+    for (final child in children) {
+      final found = _findDecisionBlock(child);
+      if (found != null) {
+        return found;
       }
     }
     return null;

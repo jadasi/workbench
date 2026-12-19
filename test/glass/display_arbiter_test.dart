@@ -275,6 +275,100 @@ void main() {
           isNotNull);
     });
 
+    test('a decision block TTL cancels the decision before document TTL',
+        () async {
+      // The compiler folds the decision block's own TTL into the layout's
+      // expiresAt, so the decision cancels at its own deadline even when
+      // the document would live longer.
+      arbiter.submit(
+        HudDocument(
+          documentId: 'decision-ttl',
+          ttl: const Duration(minutes: 5),
+          title: 'Choice',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'Send it?',
+              options: <HudChoiceOption>[
+                HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+                HudChoiceOption(optionId: id('no'), label: 'No'),
+              ],
+              decisionId: 'decision-1',
+              ttl: const Duration(seconds: 10),
+            ),
+          ],
+        ),
+      );
+      await pump();
+      expect(arbiter.currentDocument, isNotNull);
+
+      clock = clock.add(const Duration(seconds: 11));
+      arbiter.checkExpiry(clock);
+      await pump();
+      expect(arbiter.currentDocument, isNull);
+      expect(arbiter.currentDecisionNonce, isNull);
+    });
+
+    test('decision responses carry the block nonce for correlation',
+        () async {
+      final decisions = <ArbiterDecision>[];
+      final sub = arbiter.decisions.listen(decisions.add);
+      addTearDown(sub.cancel);
+      arbiter.submit(
+        HudDocument(
+          documentId: 'nonce-doc',
+          nonce: 'doc-nonce',
+          title: 'Choice',
+          blocks: <HudBlock>[
+            HudChoiceBlock(
+              elementId: id('c'),
+              prompt: 'Send it?',
+              options: <HudChoiceOption>[
+                HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+                HudChoiceOption(optionId: id('no'), label: 'No'),
+              ],
+              decisionId: 'decision-1',
+              nonce: 'decision-nonce',
+            ),
+          ],
+        ),
+      );
+      await pump();
+      expect(arbiter.currentDecisionNonce, 'decision-nonce');
+
+      final tap = InputEvent(
+        kind: GestureKind.singleTap,
+        surface: InputSurface.glassTemple,
+        occurredAt: clock,
+      );
+      arbiter.onGesture(tap);
+      await pump();
+
+      expect(decisions, hasLength(1));
+      expect(decisions.single.decisionId, 'decision-1');
+      expect(decisions.single.nonce, 'decision-nonce');
+    });
+
+    test('a decision without a block nonce reports a null nonce', () async {
+      final decisions = <ArbiterDecision>[];
+      final sub = arbiter.decisions.listen(decisions.add);
+      addTearDown(sub.cancel);
+      arbiter.submit(choiceDoc());
+      await pump();
+      expect(arbiter.currentDecisionNonce, isNull);
+
+      final tap = InputEvent(
+        kind: GestureKind.singleTap,
+        surface: InputSurface.glassTemple,
+        occurredAt: clock,
+      );
+      arbiter.onGesture(tap);
+      await pump();
+
+      expect(decisions, hasLength(1));
+      expect(decisions.single.nonce, isNull);
+    });
+
     test('expired queue entries are pruned', () {
       arbiter.submit(textDoc(documentId: 'standard', priority: HudPriority.p2Standard));
       arbiter.submit(
