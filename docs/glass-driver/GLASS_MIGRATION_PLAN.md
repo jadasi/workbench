@@ -4,6 +4,36 @@ Incremental path from the Phase A interface layer to a driver-routed app,
 ordered so every step is independently verifiable on hardware and
 `wearable_controller.dart` edits stay minimal for upstream rebases.
 
+## Status (Phase B, 2026-12-19)
+
+Phase A Step 0 is done; the Phase B vertical slice
+(`docs/glass-driver/PHASE_B_PLAN.md`) is complete on `phase-a/glass-driver`
+except the items below:
+
+- B0 probes and image pacing: done (0/40 ms production pacing with LZ4,
+  smoke-validated on device build 208).
+- B1 G2 adapter: `G2GlassDriver` + `G2HudPageSink` (contract tests, no BLE
+  required for the driver layer).
+- B2 HUD wire: pinned codec (`hud_wire.dart`), revision registry, `ui.update`
+  patch application, decision TTL folding.
+- B3 slice-mode gate: `GlassSliceRuntime` + minimal controller diff; legacy
+  writers suspended while slice mode owns the channel; ambient status fallback
+  document.
+- B4 hardware-free E2E: `HudSession` + in-process scenario suite +
+  env-gated mock-server HUD rehearsal.
+- B5 documentation: `PHASE_B_WIRE_FORMAT.md`, the additive
+  `VOICE_WEBSOCKET.md` section, and this status.
+
+Still open before Phase B is fully closed:
+
+- Bridge wiring: `HudSession` is not yet attached to
+  `voice_websocket_client.dart`; the session is exercised in-process and by
+  the mock server only.
+- Physical HUD validation on the Pixel/G2 pair (decision taps, TTL fallback,
+  slice-mode cycle) once a build with the wiring lands.
+- Golden review waits on calibrated tokens (owner-gated); B6 Hermes tools are
+  external work — the Hermes bridge plugin is not in this repository.
+
 ## Step 0 — Interface layer (done on `phase-a/glass-driver`)
 
 `lib/src/glass/` ships the contract, compiler, arbiter, mock driver, and

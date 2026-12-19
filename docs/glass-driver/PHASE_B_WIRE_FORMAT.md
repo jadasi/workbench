@@ -1,0 +1,288 @@
+# Phase B HUD wire format
+
+Reference for the agent-driven HUD wire layer. Source of truth: the pinned
+codec in `lib/src/glass/hud_wire.dart` and the schema section of
+`docs/glass-driver/G2_HUD_DESIGN_SYSTEM.md` §3. If this document and the
+codec disagree, the codec wins — fix this document.
+
+All examples use synthetic values only. Nothing on this wire may carry a
+person's name, account, location, transcript text beyond the routed
+transcript contract, secrets, or device identifiers (repo privacy gate).
+
+## Transport
+
+HUD envelopes ride the existing voice WebSocket bridge (`docs/VOICE_WEBSOCKET.md`).
+
+- Additive: inbound envelope types the HUD layer does not know keep the
+  bridge's existing swallow behavior; they are never errors.
+- Per endpoint: each configured agent endpoint owns its own socket, FIFO,
+  and state. There is no global HUD queue, ready gate, or cross-endpoint
+  ordering (repo voice-bridge contract).
+- Outbound feedback (`ui.rendered`, `ui.preview.result`,
+  `decision.response`) reuses the bridge's bounded FIFO and
+  acknowledgement discipline; a missing or negative acknowledgement never
+  claims delivery.
+- Routing is by the complete configured agent name only; no broadcast, no
+  failover.
+
+## Inbound envelopes
+
+### `ui.render`
+
+Full tree plus initial data. Replaces any document with the same
+`documentId`.
+
+```json
+{
+  "type": "ui.render",
+  "documentId": "status-card",
+  "revision": 1,
+  "doc": {
+    "documentId": "status-card",
+    "revision": 1,
+    "title": "Status",
+    "priority": "p2",
+    "ttl": 60,
+    "nonce": "render-1",
+    "blocks": [
+      {"id": "head", "type": "header", "props": {"title": "Status"}},
+      {"id": "stat", "type": "stat", "props": {"value": "41", "unit": "%", "label": "CPU"}},
+      {"id": "note", "type": "text", "props": {"text": "all systems nominal"}}
+    ]
+  }
+}
+```
+
+The envelope `documentId`/`revision` must match the document's own
+(`documentIdMismatch` / `revisionMismatch` otherwise).
+
+### `ui.update`
+
+In-place data patches over the current document; never rebuilds the page.
+Text and data-model patches map to the driver's `updateText`; a patch whose
+geometry does not fit is a warning, not a page rebuild.
+
+```json
+{
+  "type": "ui.update",
+  "documentId": "status-card",
+  "revision": 2,
+  "patches": [
+    {"id": "stat", "text": "CPU 63%"},
+    {"bind": "metrics.queueDepth", "value": 4}
+  ]
+}
+```
+
+Patch forms (an entry that is neither form is a machine-readable
+rejection, never a silent no-op):
+
+- `{"id": <componentId>, "text": <string>}` — replaces the text of a text
+  component. Patching a non-text component yields an
+  `unsupportedPatchTarget` warning and the patch is skipped.
+- `{"bind": <path>, "value": <string|number|boolean|null>}` — patches the
+  data model at a dot-separated path (optional `$.` prefix); every text
+  component bound to the path re-resolves to its formatted new value
+  (null formats as empty text).
+
+Good patches apply even when other patches warn.
+
+### `ui.clear`
+
+```json
+{"type": "ui.clear", "documentId": "status-card"}
+```
+
+Releases the surface when the id is the current document; a non-current id
+is a no-op warning. A cleared document starts a fresh revision sequence, so
+a later render of the same id at revision 1 is accepted again.
+
+### `ui.preview`
+
+```json
+{"type": "ui.preview", "doc": {"documentId": "preview-doc", "blocks": [...]}}
+```
+
+The phone renders through the pure-Dart preview renderer and answers with
+`ui.preview.result`; it never touches the glasses. No envelope id or
+revision: a preview is not a surface.
+
+### `decision.request`
+
+A decision document in the same versioned envelope as `ui.render` — one
+schema, no second wire form (design system §6). The `choice`/`confirm`
+blocks carry `decisionId`, optional `ttl` (folded into the layout deadline;
+timeout cancels the decision with no response), optional `nonce`, and
+`agent` vocabulary hints.
+
+```json
+{
+  "type": "decision.request",
+  "documentId": "decision-doc",
+  "revision": 1,
+  "doc": {
+    "documentId": "decision-doc",
+    "revision": 1,
+    "ttl": 30,
+    "blocks": [
+      {
+        "id": "ask",
+        "type": "choice",
+        "props": {
+          "prompt": "Proceed?",
+          "options": [
+            {"optionId": "go", "label": "Go"},
+            {"optionId": "halt", "label": "Halt"}
+          ],
+          "decisionId": "decision-1",
+          "nonce": "nonce-1"
+        }
+      }
+    ]
+  }
+}
+```
+
+## Document schema
+
+`doc` fields (pinned; unknown keys are `unknownProp` rejections):
+
+| Field | Type | Notes |
+|---|---|---|
+| `documentId` | string | Stable logical identity; required |
+| `blocks` | component[] | Required, non-empty after validation |
+| `priority` | `p0`\|`p1`\|`p2`\|`p3` | Default `p2` |
+| `ttl` | int ≥ 0 | Seconds; expiry dismisses to fallback |
+| `nonce` | string | Replay guard with `documentId` |
+| `title` | string | Anchored as the footer row |
+| `revision` | int ≥ 0 | Must equal envelope `revision` |
+| `dataModel` | object | Bound values resolve against it |
+
+## Components
+
+Every component is `{id, type, props, bind?}`. `props` keys are pinned per
+type; unknown props are rejections. `bind` (a dot-separated data-model path)
+is supported on `text` components only — binding any other type is
+`invalidBind`.
+
+| Type | Pinned props |
+|---|---|
+| `text` | `text`, `style`, `emphasis` |
+| `keyValue` | `entries` (`{label, value}` objects) |
+| `status` | `label`, `state` |
+| `progress` | `fraction`, `label` |
+| `list` | `items` (`{itemId, text}`), `selectedItemId` |
+| `choice` | `prompt`, `options` (`{optionId, label}`), `selectedOptionId`, `decisionId`, `ttl`, `nonce`, `agent` |
+| `confirm` | `prompt`, `confirmLabel`, `cancelLabel`, `selectedOptionId`, `decisionId`, `risk`, `ttl`, `nonce`, `stakes`, `agent` |
+| `icon` | `iconId` |
+| `divider` | — |
+| `header` | `title`, `statusIconIds`, `agent` |
+| `badge` | `count`, `label` |
+| `footer` | `hints` (`{gesture, label}`), `source`, `freshness` |
+| `stat` | `value`, `unit`, `label`, `delta`, `trend` |
+| `spark` | `series`, `label`, `range` |
+| `line` | `series`, `xLabel`, `yLabel` |
+| `bar` | `bars`, `orientation` |
+| `stack` | `children` |
+| `row` | `split`, `children` |
+| `tiles` | `children` |
+| `card` | `children`, `title` |
+
+Enums: `status.state` is `neutral|active|success|warning|critical`;
+`text.style` is `title|body|caption|mono`; `confirm.risk` is `low|high`
+(high risk requires hold-to-focus before a tap can answer).
+
+## Revision semantics
+
+- Every `documentId` carries a monotonically increasing `revision` on both
+  `ui.render` and `ui.update`.
+- The phone-side registry (bounded to 64 tracked ids) drops stale or
+  duplicate revisions with `ui.rendered {status: rejected}` carrying the
+  `STALE_REVISION` lint code; an older revision never renders over a newer
+  one.
+- `ui.clear` forgets the id, restarting its revision sequence.
+
+## Outbound feedback
+
+### `ui.rendered`
+
+```json
+{
+  "type": "ui.rendered",
+  "documentId": "status-card",
+  "status": "rendered",
+  "warnings": [],
+  "lint": []
+}
+```
+
+`status` is `rendered` (composed as intended), `degraded` (rendered after
+deterministic degradation or lint errors — the agent should fix the
+composition), or `rejected` (nothing rendered; `warnings[]` carries the
+machine-readable reason). `lint[]` entries are
+`{code, severity, message, elementId?}`.
+
+### `ui.preview.result`
+
+```json
+{
+  "type": "ui.preview.result",
+  "png": "<preview-path>",
+  "lint": [],
+  "budget": null
+}
+```
+
+`png` is the path to the rendered preview image; the glasses are never
+touched.
+
+### `decision.response`
+
+```json
+{
+  "type": "decision.response",
+  "decisionId": "decision-1",
+  "nonce": "nonce-1",
+  "choiceId": "halt",
+  "confirmed": false
+}
+```
+
+Emitted when the user resolves the decision on the glass. `nonce` echoes
+the decision block's nonce for correlation (empty string when the block
+carries none). Expired or replaced decisions never emit a response.
+
+## Error codes
+
+`ui.rendered {status: rejected}` warnings name one of:
+
+| Code | Meaning |
+|---|---|
+| `malformed` | Missing required field or wrong JSON type |
+| `unknownBlockType` | Component `type` is not a pinned block name |
+| `unknownProp` | Field not in the pinned schema (component, props, patch) |
+| `invalidBind` | Bad bind path grammar, or bind on a non-text component |
+| `invalidDocument` | Structure parsed but document validation rejected it |
+| `documentIdMismatch` | Envelope `documentId` differs from the document's |
+| `revisionMismatch` | Envelope `revision` differs from the document's |
+
+## Lint codes
+
+`ui.rendered` and `ui.preview.result` carry lint findings with these wire
+codes (severity `warning` unless noted):
+
+`MULTIPLE_FOCUS`, `LIT_BUDGET`, `TRUNCATED`, `GLYPH_DROPPED`,
+`CONTAINER_BUDGET`, `FIGURE_DENSITY`, `RAW_STYLE`, `DECISION_EMBEDDED`,
+`NO_FOOTER_ACTION`, `IMAGE_UPDATE_RATE`, `STALE_REVISION`.
+
+## Validation harness
+
+- In-process E2E: `test/glass/hud_session_e2e_test.dart` runs the full
+  wire path over the shared scenario builders in
+  `tool/hud_e2e_scenarios.dart` (render + tick without page rebuild,
+  stale-revision rejection, decision nonce echo, TTL expiry, clear,
+  preview, paging).
+- Real-socket rehearsal: `tool/mock_voice_websocket_server.dart` with
+  `MOCK_HUD_SCENARIO=card|tick|decision|stale|list` pushes the scripted
+  scenario and logs captured `decision.response` lines
+  (`MOCK_HUD_STEP_MS` spaces the pushes; default off).

@@ -538,3 +538,43 @@ The fixture never prints the secret, agent message, request ID, or server
 session ID. Use a synthetic secret and agent name for validation. The fixture
 uses unencrypted `ws://`; never expose its all-interface bind beyond a trusted
 local network.
+
+## HUD wire envelopes (Phase B)
+
+The same bridge carries the agent-driven HUD wire (additive; full reference in
+`docs/glass-driver/PHASE_B_WIRE_FORMAT.md`). Inbound `ui.render`, `ui.update`,
+`ui.clear`, `ui.preview`, and `decision.request` envelopes are parsed by the
+phone-side HUD session; every other inbound type keeps the existing swallow
+behavior, so agents and HUD envelopes can share one endpoint without
+interference.
+
+- Per endpoint: HUD envelopes obey the same endpoint-isolation, routing, and
+  FIFO rules as agent messages. There is no global HUD queue or ready gate.
+- Feedback: the phone answers with `ui.rendered` (rendered/degraded/rejected
+  with lint codes), `ui.preview.result` (phone-only render, never the
+  glasses), and `decision.response` (decisionId + block nonce + choiceId +
+  confirmed). Outbound feedback reuses the bounded FIFO and acknowledgement
+  discipline; a missing acknowledgement never claims delivery.
+- Revisions: every `documentId` carries a monotonic revision; stale or
+  duplicate revisions are rejected with the `STALE_REVISION` lint code and
+  never render over a newer revision.
+- Slice mode: while slice mode is on, the HUD runtime owns the glasses
+  channel and the legacy full-page writers are suspended; slice mode off
+  returns to legacy behavior immediately. The phone-side Messages UI and the
+  audio pipeline are never touched by HUD envelopes.
+- Privacy: HUD envelopes carry no secrets. Preview images are synthetic
+  renders; `decision.response` carries only ids and the block nonce.
+
+The local mock server supports a scripted HUD rehearsal, off by default:
+
+```sh
+MOCK_HUD_SCENARIO=tick MOCK_HUD_STEP_MS=500 \
+  dart run tool/mock_voice_websocket_server.dart
+```
+
+Scenarios (`card`, `tick`, `decision`, `stale`, `list`) push the scripted
+`ui.*`/`decision.request` sequence after `connection.ready`; the mock logs
+`hud_push_sent` lines and captured `decision.response` ids only — never
+transcripts, secrets, or payload bodies. The shared scenario builders live in
+`tool/hud_e2e_scenarios.dart`, the same bytes the in-process E2E suite
+asserts.
