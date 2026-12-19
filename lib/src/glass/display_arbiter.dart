@@ -823,6 +823,17 @@ final class DisplayArbiter {
       holderId: leaseHolderId,
       duration: leaseDuration,
     );
+    if (_disposed || !_started) {
+      // Stopped or disposed while the acquire was in flight: release the
+      // late lease so a dead arbiter never keeps the channel held.
+      final late = result.lease;
+      if (late != null &&
+          (result.status == GlassLeaseStatus.granted ||
+              result.status == GlassLeaseStatus.renewed)) {
+        unawaited(driver.releaseLease(late.leaseId, late.holderId));
+      }
+      return;
+    }
     if (result.status == GlassLeaseStatus.granted ||
         result.status == GlassLeaseStatus.renewed) {
       _lease = result.lease;

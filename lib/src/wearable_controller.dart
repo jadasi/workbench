@@ -30,8 +30,11 @@ import 'background/background_service.dart';
 import 'ble/ble_models.dart';
 import 'ble/event_log_filter.dart';
 import 'ble/g2_connection.dart';
+import 'ble/g2_hud_page_sink.dart';
 import 'ble/glasses_status_queue.dart';
 import 'ble/r1_connection.dart';
+import 'glass/g2_driver.dart';
+import 'glass/slice_runtime.dart';
 import 'protocol/g2_protocol.dart';
 import 'util/hex.dart';
 import 'startup/startup_state.dart';
@@ -653,6 +656,12 @@ base class WearableController extends ChangeNotifier
 
   late final G2Connection g2;
   late final GlassesStatusQueue _glassesStatusQueue;
+  // B3 slice mode: while on, the glass runtime owns the channel and the
+  // legacy full-page writers stay suspended. Per-session default off;
+  // persistence only on explicit opt-in (none exists yet, so nothing is
+  // persisted).
+  bool _sliceModeEnabled = false;
+  GlassSliceRuntime? _sliceRuntime;
   late final R1Connection r1;
   StreamSubscription<BleStatus>? _statusSubscription;
   StreamSubscription<DiscoveredDevice>? _scanSubscription;
@@ -2002,6 +2011,11 @@ base class WearableController extends ChangeNotifier
     }
     _safeNotify();
     _glassesStatusQueue.connectionChanged();
+    if (_sliceModeEnabled) {
+      // Connection and battery changes refresh the ambient fallback
+      // document while slice mode owns the channel.
+      _sliceRuntime?.refreshAmbient();
+    }
     _queueMemoDisplaySync();
     final active = _hasWearableSession;
     if (_runtimeSessionActive != active) {
@@ -2146,7 +2160,53 @@ base class WearableController extends ChangeNotifier
     _conversationAnalysis.acceptFinalizedSegment(segmentId, wavPath);
   }
 
+  /// Toggles B3 slice mode. On: the glass runtime owns the glasses channel
+  /// (legacy page writes suspended, gestures forwarded to the arbiter,
+  /// ambient status document holding the lease). Off: legacy behavior
+  /// resumes immediately. Per-session flag; no persistence without explicit
+  /// opt-in.
+  void setSliceModeEnabled(bool enabled) {
+    if (_disposed || _sliceModeEnabled == enabled) {
+      return;
+    }
+    _sliceModeEnabled = enabled;
+    addLog(
+      'Glass HUD',
+      '[WorkBench][SliceMode] state=${enabled ? 'enabled' : 'disabled'}',
+    );
+    if (enabled) {
+      _glassesStatusQueue.setPaused(true, owner: 'slice');
+      // A deactivated runtime disposed its driver, so every activation
+      // builds a fresh driver + runtime pair.
+      final driver = G2GlassDriver(sink: G2HudPageSink(connection: g2));
+      final runtime = GlassSliceRuntime(
+        driver: driver,
+        handleGesture: driver.handleGesture,
+        ambientStatus: () => (
+          connected: g2.isConnected,
+          batteryLevel: g2.batteryLevel,
+          charging: g2.batteryCharging,
+        ),
+        log: (message) => addLog('Glass HUD', message),
+      );
+      _sliceRuntime = runtime;
+      unawaited(runtime.activate());
+    } else {
+      unawaited(_sliceRuntime?.deactivate());
+      _glassesStatusQueue.setPaused(false, owner: 'slice');
+    }
+  }
+
   bool _handleG2Gesture(G2GestureEvent event) {
+    // B3 slice mode: while the runtime owns the channel, every gesture
+    // goes to the arbiter; the legacy history/memo branches stay
+    // suspended rather than racing the HUD surface.
+    if (_sliceModeEnabled) {
+      final runtime = _sliceRuntime;
+      if (runtime != null && runtime.active) {
+        return runtime.feedGesture(event);
+      }
+    }
     if (_agentHistoryOpening || _agentHistoryClosing) {
       return true;
     }
@@ -3020,6 +3080,15 @@ base class WearableController extends ChangeNotifier
   }
 
   Future<void> sendTestDetailThumb() async {
+    if (_sliceModeEnabled) {
+      // B3: the glass runtime owns the channel; legacy writes are
+      // suspended, not raced.
+      addLog(
+        'Glass HUD',
+        '[WorkBench][SliceMode] state=write_suppressed op=test_detail_thumb',
+      );
+      return;
+    }
     if (_agentHistory.isOpen) {
       await _closeAgentHistory(clearDisplay: false);
     }
@@ -3028,6 +3097,15 @@ base class WearableController extends ChangeNotifier
   }
 
   Future<void> _showAgentHistory({bool allowPageReplacement = true}) async {
+    if (_sliceModeEnabled) {
+      // B3: selector/detail full-page writes are suspended while the glass
+      // runtime owns the channel.
+      addLog(
+        'Glass HUD',
+        '[WorkBench][SliceMode] state=write_suppressed op=agent_history_page',
+      );
+      return;
+    }
     if (_disposed || !_agentHistory.isOpen || !g2.isConnected) {
       return;
     }
@@ -3821,6 +3899,7 @@ base class WearableController extends ChangeNotifier
     _sharedAudioExportStore.removeListener(_sharedStorageChanged);
     _voiceWebSocket.removeListener(_voiceWebSocketChanged);
     _glassesStatusQueue.dispose();
+    unawaited(_sliceRuntime?.dispose());
     _sharedAudioExportStore.dispose();
     _scanTimer?.cancel();
     _notifyTimer?.cancel();
