@@ -78,25 +78,43 @@ List<Map<String, Object?>> buildHudToolSchemas() {
   return [
     tool(
       'hud_render',
-      'Render a full HUD document (flat components; children are id '
-          'references). choice and confirm are not allowed here; use '
-          'hud_decide. Live-value patches (ui.update) are a separate later '
-          'tool.',
+      'Show information on the wearer\'s glasses: a 576x288 monochrome '
+          'glance display. Send data and a component type; the phone '
+          'renders it. Components are flat: list each once in components, '
+          'put top-level ids in root, and give containers children ids. '
+          'Pick with this ladder and stop at the first match: approve or '
+          'choose -> use hud_decide, never this tool; one number -> data '
+          'with value; a trend -> data with series; ranking -> data with '
+          'ranking; parts of a whole -> data with parts (no pie charts); '
+          'label/value pairs -> keyValue; rows of 3-4 short fields -> '
+          'table; plan progress -> checklist; state -> status; otherwise '
+          'text. Rules: one glance (about eight short lines), at most one '
+          'focus element, each status once, no decorative containers, no '
+          'chart for a single value. Change live values with ui.update '
+          'patches on bound text, not by resending; every render needs a '
+          'larger revision. Read the ui.rendered reply and apply each lint '
+          'fix.',
       render,
       full: true,
     ),
     tool(
       'hud_decide',
-      'Ask the wearer for a decision. Like hud_render but components may '
-          'include choice and confirm, the only components that collect a '
-          'decision.',
+      'Ask the wearer to approve (confirm) or pick one option (choice). '
+          'This is the only way to collect a decision. Set decisionId, a '
+          'fresh nonce, and a ttl; the answer returns as decision.response. '
+          'No answer after the ttl means not answered. Use risk high for '
+          'anything destructive or costly. A vote is a choice. Up to 4 '
+          'options show inline, 5-8 page; split larger decisions. Never '
+          'style or embed a decision inside a layout.',
       all,
       full: true,
     ),
     tool(
       'hud_preview',
-      'Preview a document without displaying it and return lint results. '
-          'Accepts the same flat components, including choice and confirm.',
+      'Render a document to a PNG and lint findings without touching the '
+          'glasses. Accepts the same flat components, including choice and '
+          'confirm. Use it for custom layouts, at most once per screen; '
+          'lint alone catches most problems.',
       all,
       full: false,
     ),

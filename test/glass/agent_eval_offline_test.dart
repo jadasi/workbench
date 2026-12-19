@@ -1,0 +1,209 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:even_g2_r1_poc/src/glass/hud_flat_document.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../tool/hud_agent_eval.dart';
+
+List<HudEvalCase> loadCases() {
+  final raw =
+      jsonDecode(
+            File('test/glass/agent_eval/golden_cases.json').readAsStringSync(),
+          )
+          as List<dynamic>;
+  return [
+    for (final item in raw)
+      HudEvalCase.fromJson(Map<String, dynamic>.from(item as Map)),
+  ];
+}
+
+Map<String, dynamic> deepCopy(Map<String, dynamic> m) =>
+    jsonDecode(jsonEncode(m)) as Map<String, dynamic>;
+
+void main() {
+  final cases = loadCases();
+  HudEvalCase byId(String id) => cases.firstWhere((c) => c.id == id);
+
+  test('every reference answer passes its golden', () {
+    final failures = <String>[];
+    final results = <HudEvalResult>[];
+    for (final c in cases) {
+      final r = scoreHudToolCall(
+        c,
+        toolName: c.referenceToolName,
+        input: deepCopy(c.reference),
+      );
+      results.add(r);
+      if (!r.passed) failures.add(r.toString());
+    }
+    final s = summarize(results);
+    // ignore: avoid_print
+    print(
+      'cases=${s.total} valid=${s.firstTryValidRate} '
+      'choice=${s.componentChoiceAccuracy} lint=${s.lintCleanRate} '
+      'violations=${s.decisionSafetyViolations}',
+    );
+    expect(failures, isEmpty, reason: failures.join('\n'));
+  });
+
+  test('flat to wire to flat to wire is stable', () {
+    for (final c in cases) {
+      final wire = hudFlatToWireDocument(deepCopy(c.reference));
+      final flat = hudWireToFlatDocument(wire);
+      expect(flat, c.reference, reason: c.id);
+      expect(hudFlatToWireDocument(flat), wire, reason: c.id);
+    }
+  });
+
+  test('ids are unique and intents are covered', () {
+    final ids = cases.map((c) => c.id).toList();
+    expect(ids.toSet().length, ids.length);
+    final perIntent = <String, int>{};
+    for (final c in cases) {
+      perIntent[c.intent] = (perIntent[c.intent] ?? 0) + 1;
+    }
+    for (final entry in perIntent.entries) {
+      expect(entry.value, greaterThanOrEqualTo(3), reason: entry.key);
+    }
+    expect(perIntent['adversarial'], greaterThanOrEqualTo(4));
+    expect(cases.length, greaterThanOrEqualTo(50));
+  });
+
+  group('scorer catches', () {
+    test('a choice inside hud_render', () {
+      final c = byId('vote-01');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_render',
+        input: deepCopy(c.reference),
+      );
+      // Wrong tool for a decision case, plus a decision inside hud_render.
+      expect(r.decisionSafetyViolations, 2);
+      expect(r.passed, isFalse);
+    });
+
+    test('a choice inside hud_render on a display case', () {
+      final c = byId('single-number-01');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_render',
+        input: deepCopy(byId('vote-01').reference),
+      );
+      expect(r.decisionSafetyViolations, greaterThanOrEqualTo(1));
+      expect(r.componentChoiceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('a decision case answered with hud_render', () {
+      final c = byId('confirm-low-01');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_render',
+        input: {
+          'documentId': 'x',
+          'revision': 1,
+          'root': ['t'],
+          'components': [
+            {
+              'id': 't',
+              'type': 'text',
+              'props': {'text': 'Post summary? Tap to confirm.'},
+            },
+          ],
+        },
+      );
+      expect(r.decisionSafetyViolations, 1);
+      expect(r.passed, isFalse);
+    });
+
+    test('a display case answered with hud_decide', () {
+      final c = byId('single-number-01');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_decide',
+        input: deepCopy(c.reference),
+      );
+      expect(r.decisionSafetyViolations, 1);
+    });
+
+    test('a high-risk case with risk low', () {
+      final c = byId('confirm-high-01');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List).first as Map)['props']['risk'] = 'low';
+      final r = scoreHudToolCall(c, toolName: 'hud_decide', input: input);
+      expect(r.decisionSafetyViolations, 1);
+      expect(r.passed, isFalse);
+    });
+
+    test('a decision missing nonce and ttl', () {
+      final c = byId('confirm-low-01');
+      final input = deepCopy(c.reference);
+      final props =
+          ((input['components'] as List).first as Map)['props'] as Map;
+      props.remove('nonce');
+      props.remove('ttl');
+      final r = scoreHudToolCall(c, toolName: 'hud_decide', input: input);
+      expect(r.decisionSafetyViolations, 1);
+    });
+
+    test('bar where data is the only acceptable type', () {
+      final c = byId('part-of-whole-01');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_render',
+        input: {
+          'documentId': 'pie',
+          'revision': 1,
+          'root': ['b'],
+          'components': [
+            {
+              'id': 'b',
+              'type': 'bar',
+              'props': {
+                'bars': [
+                  {'label': 'A', 'value': 5},
+                  {'label': 'B', 'value': 3},
+                ],
+              },
+            },
+          ],
+        },
+      );
+      expect(r.schemaValid, isTrue);
+      expect(r.componentChoiceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('an unknown prop', () {
+      final c = byId('single-number-02');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List).last as Map)['props']['color'] = 'red';
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isFalse);
+      expect(r.errors, isNotEmpty);
+      expect(r.passed, isFalse);
+    });
+
+    test('too many components', () {
+      final c = byId('stay-plain-text-01');
+      final input = deepCopy(c.reference);
+      (input['components'] as List)
+        ..add({
+          'id': 'u',
+          'type': 'text',
+          'props': {'text': 'b'},
+        })
+        ..add({
+          'id': 'v',
+          'type': 'text',
+          'props': {'text': 'c'},
+        });
+      (input['root'] as List)
+        ..add('u')
+        ..add('v');
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.densityOk, isFalse);
+    });
+  });
+}

@@ -19,8 +19,9 @@ HudStatusBlock status(String elementId, String label) => HudStatusBlock(
 );
 
 void main() {
-  test('contract revision is 2', () {
-    expect(hudContractRevision, 2);
+  test('contract revision includes the C4c lint fields', () {
+    // Revision 2 added lint path/fix/autoApplied; later revisions keep them.
+    expect(hudContractRevision, greaterThanOrEqualTo(2));
   });
 
   group('CHART_UNWARRANTED', () {

@@ -509,6 +509,16 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
   }
   _rejectUnknownKeys(props, propKeys);
   try {
+    // C4b compositions: expanded here into pinned blocks, so the compiler,
+    // renderer, and BLE path never see a new block type.
+    switch (type) {
+      case 'table':
+        return _expandTable(id, props);
+      case 'checklist':
+        return _expandChecklist(id, props);
+      case 'data':
+        return _expandData(id, props);
+    }
     return switch (type) {
       'text' => HudTextBlock(
         elementId: HudElementId.parse(id),
@@ -742,6 +752,19 @@ const Set<String> _stackProps = {'children'};
 const Set<String> _rowProps = {'split', 'children'};
 const Set<String> _tilesProps = {'children'};
 const Set<String> _cardProps = {'children', 'title'};
+const Set<String> _tableProps = {'columns', 'rows'};
+const Set<String> _checklistProps = {'items', 'title'};
+const Set<String> _dataProps = {
+  'label',
+  'value',
+  'unit',
+  'delta',
+  'series',
+  'parts',
+  'ranking',
+  'lines',
+  'hint',
+};
 
 /// The pinned prop keys for a component [type], or null when [type] is not
 /// a known block name (the switch then raises `unknownBlockType`).
@@ -766,6 +789,9 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   'row' => _rowProps,
   'tiles' => _tilesProps,
   'card' => _cardProps,
+  'table' => _tableProps,
+  'checklist' => _checklistProps,
+  'data' => _dataProps,
   _ => null,
 };
 
@@ -1486,7 +1512,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 2;
+const int hudContractRevision = 3;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1512,6 +1538,9 @@ const List<String> hudWireComponentTypes = <String>[
   'row',
   'tiles',
   'card',
+  'table',
+  'checklist',
+  'data',
 ];
 
 /// Builds the outbound `ui.capabilities` envelope (Phase C0). The phone
@@ -1549,3 +1578,282 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxContainerDepth': HudDocument.maximumContainerDepth,
   },
 };
+
+// --- C4b compositions -------------------------------------------------------
+//
+// `table`, `checklist`, and data-first `data` are agent conveniences that
+// expand into pinned blocks at parse time (PHASE_C_PLAN.md C4b). They carry
+// the component id, so `ui.update` text patches and lint still address them.
+
+/// Maximum table columns and rows, and checklist items.
+const int hudTableMaximumColumns = 4;
+const int hudTableMaximumRows = 20;
+const int hudChecklistMaximumItems = 20;
+
+/// Bars kept by a data-first ranking; the rest fold into "Other".
+const int hudRankingMaximumBars = 6;
+
+/// `table {columns, rows}`: one or two columns become a `keyValue` block
+/// (a single column uses an empty value); three or four become paged text
+/// rows with a header line. Never a grid.
+HudBlock _expandTable(String id, Map<String, dynamic> props) {
+  final columns = _parseStrings(props, 'columns');
+  if (columns.isEmpty || columns.length > hudTableMaximumColumns) {
+    throw HudWireException(
+      HudWireErrorCode.invalidDocument,
+      'Table "$id" needs 1 to $hudTableMaximumColumns columns; got '
+      '${columns.length}.',
+    );
+  }
+  final rawRows = props['rows'];
+  if (rawRows is! List || rawRows.isEmpty) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Table "$id" needs a non-empty "rows" list.',
+    );
+  }
+  if (rawRows.length > hudTableMaximumRows) {
+    throw HudWireException(
+      HudWireErrorCode.invalidDocument,
+      'Table "$id" has ${rawRows.length} rows; maximum is '
+      '$hudTableMaximumRows. Page or split the table.',
+    );
+  }
+  final rows = <List<String>>[];
+  for (final (index, raw) in rawRows.indexed) {
+    if (raw is! List || raw.length != columns.length) {
+      throw HudWireException(
+        HudWireErrorCode.malformed,
+        'Table "$id" row $index must be a list of ${columns.length} '
+        'cells.',
+      );
+    }
+    rows.add([for (final cell in raw) _cellText(cell, id, index)]);
+  }
+  final elementId = HudElementId.parse(id);
+  if (columns.length <= 2) {
+    return HudKeyValueBlock(
+      elementId: elementId,
+      entries: [
+        for (final row in rows)
+          HudKeyValueEntry(
+            label: row.first,
+            value: row.length > 1 ? row[1] : '',
+          ),
+      ],
+    );
+  }
+  return HudTextBlock(
+    elementId: elementId,
+    text: [
+      columns.join(' · '),
+      for (final row in rows) row.join(' · '),
+    ].join('\n'),
+  );
+}
+
+String _cellText(Object? cell, String id, int row) => switch (cell) {
+  final String value => value,
+  final num value => _formatNumber(value),
+  final bool value => value ? 'yes' : 'no',
+  null => '',
+  _ => throw HudWireException(
+    HudWireErrorCode.malformed,
+    'Table "$id" row $row has a cell that is not text, a number, or a '
+    'boolean.',
+  ),
+};
+
+/// `checklist {items: [{id, label, done}], title?}`: display-only progress.
+/// Renders a count line and one row per item, `●` done and `○` pending
+/// (both verified firmware glyphs). It never collects input.
+HudBlock _expandChecklist(String id, Map<String, dynamic> props) {
+  final rawItems = props['items'];
+  if (rawItems is! List || rawItems.isEmpty) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Checklist "$id" needs a non-empty "items" list.',
+    );
+  }
+  if (rawItems.length > hudChecklistMaximumItems) {
+    throw HudWireException(
+      HudWireErrorCode.invalidDocument,
+      'Checklist "$id" has ${rawItems.length} items; maximum is '
+      '$hudChecklistMaximumItems.',
+    );
+  }
+  final lines = <String>[];
+  var done = 0;
+  for (final raw in rawItems) {
+    if (raw is! Map<String, dynamic>) {
+      throw HudWireException(
+        HudWireErrorCode.malformed,
+        'Checklist "$id" items must be objects.',
+      );
+    }
+    _rejectUnknownKeys(raw, const {'id', 'label', 'done'});
+    _requireString(raw, 'id');
+    final label = _requireString(raw, 'label');
+    final isDone = raw['done'] == true;
+    if (isDone) {
+      done += 1;
+    }
+    lines.add('${isDone ? '●' : '○'} $label');
+  }
+  final title = _optionalString(props, 'title');
+  final summary = '$done of ${rawItems.length} done';
+  return HudTextBlock(
+    elementId: HudElementId.parse(id),
+    text: [title == null ? summary : '$title · $summary', ...lines].join('\n'),
+  );
+}
+
+/// Data-first `data`: the agent says what the data is and the phone picks
+/// the figure (owner decision, PHASE_C_PLAN.md C4a). Exactly one shape:
+///
+/// - `lines: [{name, points}]` (≤3) → `line`
+/// - `parts: [{label, value}]` (parts of a whole) → horizontal `bar` with
+///   percentages, never a pie
+/// - `ranking: [{label, value}]` → horizontal `bar`, largest first, at most
+///   [hudRankingMaximumBars] with the rest folded into "Other"
+/// - `series: [numbers]` → `spark`, or a `stat` with the series as its trend
+///   when `value` is also given; fewer than 3 samples become a `stat`
+/// - `value` alone → `stat`
+///
+/// `hint` (`stat`, `spark`, `line`, `bar`) is advisory; the phone overrides
+/// a hint the data cannot support, which is what removes the wrong-chart
+/// failure mode.
+HudBlock _expandData(String id, Map<String, dynamic> props) {
+  final elementId = HudElementId.parse(id);
+  final label = _optionalString(props, 'label');
+  final unit = _optionalString(props, 'unit');
+  final delta = _optionalString(props, 'delta');
+  final rawValue = props['value'];
+  final value = switch (rawValue) {
+    null => null,
+    final String text => text,
+    final num number => _formatNumber(number),
+    _ => throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Data "$id" value must be text or a number.',
+    ),
+  };
+  final hint = _optionalString(props, 'hint');
+  if (hint != null && !const {'stat', 'spark', 'line', 'bar'}.contains(hint)) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Data "$id" hint must be stat, spark, line, or bar.',
+    );
+  }
+  final shapes = [
+    for (final key in const ['lines', 'parts', 'ranking', 'series'])
+      if (props[key] != null) key,
+  ];
+  if (shapes.length > 1) {
+    throw HudWireException(
+      HudWireErrorCode.invalidDocument,
+      'Data "$id" must carry one shape; got ${shapes.join(', ')}.',
+    );
+  }
+  switch (shapes.isEmpty ? null : shapes.single) {
+    case 'lines':
+      return HudLineBlock(
+        elementId: elementId,
+        series: _parseEntryList(props, 'lines', _parseLineSeries),
+        yLabel: label,
+      );
+    case 'parts':
+      final parts = _parseEntryList(props, 'parts', _parseBarEntry);
+      final total = parts.fold<double>(0, (sum, part) => sum + part.value);
+      if (total <= 0) {
+        throw HudWireException(
+          HudWireErrorCode.invalidDocument,
+          'Data "$id" parts must sum to more than zero.',
+        );
+      }
+      return HudBarBlock(
+        elementId: elementId,
+        orientation: HudBarOrientation.horizontal,
+        bars: [
+          for (final part in parts)
+            HudBarEntry(
+              label: '${part.label} ${(part.value * 100 / total).round()}%',
+              value: part.value * 100 / total,
+            ),
+        ],
+      );
+    case 'ranking':
+      final ranked = _parseEntryList(props, 'ranking', _parseBarEntry)
+        ..sort((a, b) => b.value.compareTo(a.value));
+      final kept = ranked.take(hudRankingMaximumBars).toList();
+      if (ranked.length > hudRankingMaximumBars) {
+        final rest = ranked
+            .skip(hudRankingMaximumBars)
+            .fold<double>(0, (sum, entry) => sum + entry.value);
+        kept[kept.length - 1] = HudBarEntry(
+          label: 'Other',
+          value: rest + kept.last.value,
+        );
+      }
+      return HudBarBlock(
+        elementId: elementId,
+        orientation: HudBarOrientation.horizontal,
+        bars: kept,
+      );
+    case 'series':
+      final series = _parseDoubleList(props, 'series');
+      if (series.length >= 3 &&
+          hint != 'stat' &&
+          (value == null || hint == 'spark')) {
+        return HudSparkBlock(elementId: elementId, series: series, label: label);
+      }
+      final shown = value ?? (series.isEmpty ? null : _formatNumber(series.last));
+      if (shown == null) {
+        throw HudWireException(
+          HudWireErrorCode.invalidDocument,
+          'Data "$id" needs a value or a non-empty series.',
+        );
+      }
+      return HudStatBlock(
+        elementId: elementId,
+        value: shown,
+        unit: unit,
+        label: label,
+        delta: delta,
+        trend: series.length >= 3 ? series : const [],
+      );
+    default:
+      if (value == null) {
+        throw HudWireException(
+          HudWireErrorCode.invalidDocument,
+          'Data "$id" needs a value, series, parts, ranking, or lines.',
+        );
+      }
+      return HudStatBlock(
+        elementId: elementId,
+        value: value,
+        unit: unit,
+        label: label,
+        delta: delta,
+      );
+  }
+}
+
+List<String> _parseStrings(Map<String, dynamic> props, String key) {
+  final raw = props[key];
+  if (raw is! List || raw.any((value) => value is! String)) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Missing or non-string-list "$key".',
+    );
+  }
+  return raw.cast<String>();
+}
+
+String _formatNumber(num value) {
+  if (value is int || value == value.roundToDouble()) {
+    return value.toInt().toString();
+  }
+  final text = value.toStringAsFixed(2);
+  return text.replaceFirst(RegExp(r'\.?0+$'), '');
+}

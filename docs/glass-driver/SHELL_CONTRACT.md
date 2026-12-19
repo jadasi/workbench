@@ -1,0 +1,182 @@
+# Shell and seed contract
+
+STATUS: v0 DRAFT for owner review (2026-12-19). Phase C5 deliverable. No code
+lands from this document in Phase C; Phase D builds the shell on it.
+Governing direction: `INTERFACE_CHARTER.md`.
+
+The shell is not a designed app. It is the small fixed frame that
+agent-made surfaces live in: what shows with no agent, how several agents
+share one display, where their surfaces persist, and what they may change.
+Everything here is a contract that agents program against. Screens come
+from agents.
+
+## 1. The no-agent seed
+
+What the wearer sees when no agent is connected, every endpoint is down, or
+slice mode has just turned on. The seed is the only screen the phone
+composes by itself.
+
+| Element | Content | Why it is fixed |
+|---|---|---|
+| Time | Local time, minutes | The minimum reason to glance |
+| Link | Glasses, ring, and phone link state, with text labels | The wearer must trust what is connected |
+| Capture | Whether the microphones are streaming, with a text label | Privacy: the wearer must always know |
+| Agents | `n connected` and `n queued` decisions, no names unless one is connected | Shows whether anything can respond |
+| Reach | One footer hint: how to reach the agent (the voice wake phrase) | Discoverability with no agent present |
+
+Rules:
+
+- The seed is the arbiter's fallback document (today: the B3 ambient status
+  document, extended with these fields in D).
+- It never shows transcript text, message text, or notifications.
+- An agent may replace it only with a surface it owns (section 2); when that
+  surface ends, the seed returns.
+- With every endpoint down, any pending decision is shown as expired, not
+  silently left on glass.
+
+## 2. Shared display space
+
+One display, many independent endpoints. Isolation rules from the voice
+bridge apply: no global gate, queue, or ordered tail across endpoints.
+
+### Spaces
+
+| Space | Holds | Owner | Lifetime |
+|---|---|---|---|
+| `interrupt` | Decisions and urgent alerts (`p0`/`p1`) | The requesting endpoint | Until answered, dismissed, or TTL |
+| `focus` | The surface the wearer is working in | One endpoint at a time | Until replaced, cleared, or idle timeout |
+| `glance` | A one-line strip of small items (next event, a timer, a count) | One slot per endpoint, max 3 slots | Until cleared or TTL |
+| `seed` | The section 1 seed | The phone | Always underneath |
+
+### Arbitration
+
+1. `interrupt` beats `focus`, and `focus` beats `glance`. The existing
+   arbiter priorities `p0` to `p3` map onto this order.
+2. Within a space, the newest request from the endpoint the wearer last
+   interacted with wins. Others queue, each in its own endpoint's queue.
+3. A wearer action always beats an agent request. A swipe-away dismisses
+   for that endpoint, and the same `documentId` cannot reclaim `focus` for a
+   cool-down period (proposed: 60 s) unless it is a decision.
+4. An endpoint never sees, replaces, or clears another endpoint's surface.
+   Ownership is the scoped id already enforced by `HudBridgeRouter`.
+5. Disconnecting an endpoint keeps its surfaces until their TTL. Removing or
+   editing its configuration clears them immediately. Both are already C0
+   behavior.
+
+### Wearer preferences beat agents
+
+The wearer can set per endpoint: allowed spaces (for example, glance only),
+quiet hours (interrupts only), and a mute. Preferences live on the phone,
+are never sent to agents except as their effect (`ui.rendered` reports
+`deferred` or `muted`), and survive restarts.
+
+## 3. Agent-authored templates and surfaces
+
+What an agent makes once and reuses.
+
+- **Template**: a named, parameterized composition. Shape: `{name, version,
+  params (a JSON Schema subset), body (flat components with
+  ${param} slots)}`. It must pass lint to be saved. It is rendered with
+  `{type: "template", name, data}`, the slot already reserved in the
+  design system.
+- **Ownership**: each template belongs to one endpoint and is addressed as
+  `<endpoint>/<name>@<version>`. Another endpoint cannot read or use it
+  unless the wearer promotes it (section 5).
+- **Persistence**: app-private storage, following the correction-prompt
+  pattern. A validated copy is mirrored to the selected shared folder as
+  `workbench-hud-templates.json`. That copy has no secrets and no user
+  content, only templates. On recovery, a shared template is validated again
+  before use, and an invalid edit never replaces the last validated copy.
+- **Validation before every use**: lint runs at save and again at render.
+  A template that no longer lints after a contract revision change is
+  disabled, and its owner gets a `ui.rendered` rejection naming the template.
+- **No restore routing**: a saved template is inert until a live session
+  renders it. Nothing renders on its own after a restart except the seed.
+- **Limits**: proposed 32 templates per endpoint, 8 KB each.
+
+## 4. What agents may change
+
+### Open (agent-owned)
+
+- Content and composition of `focus`, `interrupt` (decisions only through
+  `decision.request`), and their own `glance` slots.
+- Their templates, and data bindings and live updates.
+- Gesture intents within the fixed grammar: which footer hints a surface
+  offers (`tap` for open, `swipe` for page, and so on), mapped to the
+  document's own actions.
+- Notification policy for their own messages: which become glance items,
+  which interrupt (subject to wearer preferences).
+
+### Fixed floor (phone-owned)
+
+- The gesture grammar itself: what tap, double-tap, swipe, and hold mean at
+  the system level. That covers dismiss, back to the seed, and
+  hold-to-focus for high-risk decisions.
+- Decision rendering, nonce, TTL, and acknowledgement.
+- The seed's content, and connection and capture status.
+- Tokens, glyph allowlist, lint, budgets, and image pacing.
+- Space ordering and wearer preferences.
+
+### Discovery
+
+Everything open is discoverable through `ui.capabilities`: contract
+revision, components, limits, spaces and their current owner (yours or
+"other"), the wearer's preference effect for this endpoint, and the
+templates this endpoint owns. Phase D extends the C0 message additively.
+
+## 5. Catalog growth
+
+The catalog grows from use, not guesswork.
+
+1. Telemetry, local only: counts of component types, templates, lint codes,
+   and `CHART_UNWARRANTED`/degradation events per contract revision. It
+   records no content, documents, or ids beyond template names.
+2. A template used often across sessions is a promotion candidate. The phone
+   lists candidates in a Tools-page section. The wearer can export a
+   candidate (body and params, no data) for owner review.
+3. The owner promotes a reviewed template into the curated catalog: a new
+   built-in template, or a new component if it needs renderer support. Each
+   promotion bumps the contract revision.
+4. Lint gates promotion, and goldens cover every promoted template.
+
+## 6. Legacy retirement
+
+Each inherited interaction is either re-expressed as a generic seed
+capability or retired. Until D removes a branch, it stays as the
+slice-mode-off fallback and is not extended.
+
+| Legacy behavior | Decision | Replacement |
+|---|---|---|
+| Hub soft-kiosk pulse page | Retire | The seed (section 1) shows capture state as text; a voice-level indicator, if wanted, becomes a `glance` item |
+| R1 gesture display beside the pulse | Retire | Not part of the interface; diagnostics stay in the phone log |
+| Agent-history selector and detail | Re-express | An agent-composed `focus` surface over the history index, offered as a built-in template; selection uses `list`/`choice` |
+| Memo paging | Retire | Compiler paging already covers long text |
+| Queued-transcript tap actions | Re-express | Real decisions become `decision.request`; the rest retire |
+| Double-tap "agent update" | Re-express | A fixed-floor gesture: double-tap asks the `focus` owner for an update (a `ui.event` message to that endpoint only) |
+| Legacy direct `G2Connection` writers | Retire | Every write goes through the driver and arbiter |
+
+Fallback needs until removal: slice mode off must keep today's behavior
+byte-for-byte, so the Kokoro audio validation and C1 comparisons stay
+meaningful.
+
+## 7. New wire surface Phase D needs
+
+All additive, behind a contract revision bump:
+
+- `ui.event {documentId, kind, elementId?}` (outbound): wearer actions that
+  are not decisions, such as open, page, dismiss, and the double-tap update
+  request. They go to the owning endpoint only.
+- `ui.rendered.status` gains `deferred` and `muted`.
+- `{type: "template", ...}` render form, plus `ui.template.save` and
+  `ui.template.delete` with `ui.template.result`.
+- `ui.capabilities` gains spaces, preference effects, and owned templates.
+
+## Open questions for the owner
+
+1. Is three glance slots right, or should glance be one rotating line?
+2. The focus cool-down after a wearer dismisses: is 60 s right?
+3. Should templates be shareable between endpoints by default for the same
+   wearer, or only after explicit promotion (draft: explicit)?
+4. Does the seed show the time, given the glasses' native UI may already?
+5. Is the double-tap update request worth keeping as a fixed-floor gesture,
+   or should double-tap be fully agent-defined?

@@ -6,6 +6,22 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
   decisions, adds C5 (shell and seed contract), and moves capability
   discovery into C0.
 
+## Progress (2026-12-19)
+
+| Slice | State | Where |
+|---|---|---|
+| C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
+| C1 hardware validation | **Waiting on owner** (Pixel/G2 on the wearer) | — |
+| C2 image path | Not started; rendering waits on C1 | — |
+| C3 token finalization | Owner-gated on C1 | — |
+| C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
+| C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
+| C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |
+| C4d eval | Offline layer done (50 cases, all references pass). Model layer written, **not run: needs owner approval and credentials** | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
+| C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
+
+Contract revision is 3.
+
 ## Direction
 
 Phase C serves the interface charter (`INTERFACE_CHARTER.md`): Work Bench is
@@ -255,7 +271,8 @@ Text-first, so C4 adds no image-path exposure:
   `PHASE_B_WIRE_FORMAT.md` in the same slice.
 - New codes only where existing ones do not cover the case:
   - `CHART_UNWARRANTED`: a figure with fewer than 3 points or a single value.
-    It auto-converts to `stat` (data-first is approved).
+    Explicit figure types get the warning; the data-first `data` component
+    picks a `stat` on its own, so it never triggers the warning.
   - `DUPLICATE_STATUS`: the same state shown twice on one screen.
   - `TABLE_DEGRADED`: only if `table` lands.
 - Existing codes already cover the rest of the research list (`unknownProp`,

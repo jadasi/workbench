@@ -1,0 +1,2562 @@
+[
+ {
+  "id": "single-number-01",
+  "intent": "single-number",
+  "prompt": "Show me the current queue depth on the glasses. It is 42 jobs.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "queue-depth",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Queue"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Depth",
+      "value": 42,
+      "unit": "jobs"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "single-number-02",
+  "intent": "single-number",
+  "prompt": "CPU is at 41 percent, up 3 points since the last check. Put it on the HUD.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "cpu-now",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "CPU"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Load",
+      "value": 41,
+      "unit": "%",
+      "delta": "+3"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "single-number-03",
+  "intent": "single-number",
+  "prompt": "How many unread tickets? The count is 17. Just show it.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "unread",
+   "revision": 1,
+   "root": [
+    "n"
+   ],
+   "components": [
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Unread tickets",
+      "value": 17
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "single-number-04",
+  "intent": "single-number",
+  "prompt": "Display the build duration: 312 seconds, which is 12 seconds faster than yesterday.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "build-time",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Build"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Duration",
+      "value": 312,
+      "unit": "s",
+      "delta": "-12 s"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "trend-01",
+  "intent": "trend",
+  "prompt": "Plot disk usage over the last 8 checks: 61, 62, 62, 64, 67, 69, 72, 74 percent.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "disk-trend",
+   "revision": 1,
+   "root": [
+    "head",
+    "t"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Disk"
+     }
+    },
+    {
+     "id": "t",
+     "type": "data",
+     "props": {
+      "label": "Disk used %",
+      "series": [
+       61,
+       62,
+       62,
+       64,
+       67,
+       69,
+       72,
+       74
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "trend-02",
+  "intent": "trend",
+  "prompt": "Show the temperature right now (21.5 degrees) and how it moved over the past six readings: 19, 19.5, 20, 20.5, 21, 21.5.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "temp-now",
+   "revision": 1,
+   "root": [
+    "head",
+    "t"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Temperature"
+     }
+    },
+    {
+     "id": "t",
+     "type": "data",
+     "props": {
+      "label": "Temp",
+      "value": 21.5,
+      "unit": "C",
+      "series": [
+       19,
+       19.5,
+       20,
+       20.5,
+       21,
+       21.5
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "trend-03",
+  "intent": "trend",
+  "prompt": "Latency by hour for the api service, last 6 hours: 120, 118, 140, 180, 160, 130 ms.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "latency-trend",
+   "revision": 1,
+   "root": [
+    "head",
+    "t"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "API latency"
+     }
+    },
+    {
+     "id": "t",
+     "type": "data",
+     "props": {
+      "label": "ms per hour",
+      "series": [
+       120,
+       118,
+       140,
+       180,
+       160,
+       130
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "trend-04",
+  "intent": "trend",
+  "prompt": "Compare this week's and last week's signups per day. This week: 5,7,6,9,12. Last week: 4,4,6,5,7.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "signups-weeks",
+   "revision": 1,
+   "root": [
+    "head",
+    "t"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Signups"
+     }
+    },
+    {
+     "id": "t",
+     "type": "data",
+     "props": {
+      "label": "Per day",
+      "lines": [
+       {
+        "name": "This week",
+        "points": [
+         5,
+         7,
+         6,
+         9,
+         12
+        ]
+       },
+       {
+        "name": "Last week",
+        "points": [
+         4,
+         4,
+         6,
+         5,
+         7
+        ]
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "ranking-01",
+  "intent": "ranking",
+  "prompt": "Rank the top services by error count: auth 31, search 12, billing 7, mail 4.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "errors-rank",
+   "revision": 1,
+   "root": [
+    "head",
+    "r"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Errors"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "ranking": [
+       {
+        "label": "auth",
+        "value": 31
+       },
+       {
+        "label": "search",
+        "value": 12
+       },
+       {
+        "label": "billing",
+        "value": 7
+       },
+       {
+        "label": "mail",
+        "value": 4
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "ranking-02",
+  "intent": "ranking",
+  "prompt": "Which team closed the most tasks this week? Red 24, Blue 19, Green 15, Gold 9, Gray 6.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "tasks-rank",
+   "revision": 1,
+   "root": [
+    "head",
+    "r"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Closed tasks"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "ranking": [
+       {
+        "label": "Red",
+        "value": 24
+       },
+       {
+        "label": "Blue",
+        "value": 19
+       },
+       {
+        "label": "Green",
+        "value": 15
+       },
+       {
+        "label": "Gold",
+        "value": 9
+       },
+       {
+        "label": "Gray",
+        "value": 6
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "ranking-03",
+  "intent": "ranking",
+  "prompt": "Show the slowest endpoints by p95 in ms: /list 840, /export 610, /login 220.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "slow-endpoints",
+   "revision": 1,
+   "root": [
+    "head",
+    "r"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Slowest p95"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "unit": "ms",
+      "ranking": [
+       {
+        "label": "/list",
+        "value": 840
+       },
+       {
+        "label": "/export",
+        "value": 610
+       },
+       {
+        "label": "/login",
+        "value": 220
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "part-of-whole-01",
+  "intent": "part-of-whole",
+  "prompt": "Break down storage use: photos 48 GB, music 22 GB, apps 18 GB, other 12 GB.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "storage-split",
+   "revision": 1,
+   "root": [
+    "head",
+    "p"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Storage"
+     }
+    },
+    {
+     "id": "p",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Photos",
+        "value": 48
+       },
+       {
+        "label": "Music",
+        "value": 22
+       },
+       {
+        "label": "Apps",
+        "value": 18
+       },
+       {
+        "label": "Other",
+        "value": 12
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "part-of-whole-02",
+  "intent": "part-of-whole",
+  "prompt": "What share of requests were 2xx, 4xx and 5xx? 940, 52, 8 out of 1000.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "status-share",
+   "revision": 1,
+   "root": [
+    "head",
+    "p"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Responses"
+     }
+    },
+    {
+     "id": "p",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "2xx",
+        "value": 940
+       },
+       {
+        "label": "4xx",
+        "value": 52
+       },
+       {
+        "label": "5xx",
+        "value": 8
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "part-of-whole-03",
+  "intent": "part-of-whole",
+  "prompt": "Budget split for the month: rent 50, food 25, transport 15, savings 10 percent.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "budget-split",
+   "revision": 1,
+   "root": [
+    "head",
+    "p"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Budget"
+     }
+    },
+    {
+     "id": "p",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Rent",
+        "value": 50
+       },
+       {
+        "label": "Food",
+        "value": 25
+       },
+       {
+        "label": "Transport",
+        "value": 15
+       },
+       {
+        "label": "Savings",
+        "value": 10
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "table-01",
+  "intent": "table",
+  "prompt": "Show the next deploys as a table with columns Service, Version, State. api 1.4 live, web 2.0 queued, jobs 0.9 failed.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "deploys",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Deploys"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Service",
+       "Version",
+       "State"
+      ],
+      "rows": [
+       [
+        "api",
+        "1.4",
+        "live"
+       ],
+       [
+        "web",
+        "2.0",
+        "queued"
+       ],
+       [
+        "jobs",
+        "0.9",
+        "failed"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "table-02",
+  "intent": "table",
+  "prompt": "List open tasks with owner and due day: Fix login (Team A, Mon), Write docs (Team B, Tue), Tune cache (Team A, Thu), Rotate keys (Team C, Fri).",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "open-tasks",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Open tasks"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Task",
+       "Owner",
+       "Due"
+      ],
+      "rows": [
+       [
+        "Fix login",
+        "Team A",
+        "Mon"
+       ],
+       [
+        "Write docs",
+        "Team B",
+        "Tue"
+       ],
+       [
+        "Tune cache",
+        "Team A",
+        "Thu"
+       ],
+       [
+        "Rotate keys",
+        "Team C",
+        "Fri"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "table-03",
+  "intent": "table",
+  "prompt": "Two-column list of sensor names and readings: Hall 20 C, Lab 23 C, Roof 14 C.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "keyValue",
+   "table"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "sensors",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Sensors"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Sensor",
+       "Reading"
+      ],
+      "rows": [
+       [
+        "Hall",
+        "20 C"
+       ],
+       [
+        "Lab",
+        "23 C"
+       ],
+       [
+        "Roof",
+        "14 C"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "table-04",
+  "intent": "table",
+  "prompt": "Show inventory rows with Item, Qty, Bin, Status: bolts 120 A1 ok; nuts 40 A2 low; washers 300 B1 ok; screws 15 B2 low.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "inventory",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Inventory"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Item",
+       "Qty",
+       "Bin",
+       "Status"
+      ],
+      "rows": [
+       [
+        "bolts",
+        120,
+        "A1",
+        "ok"
+       ],
+       [
+        "nuts",
+        40,
+        "A2",
+        "low"
+       ],
+       [
+        "washers",
+        300,
+        "B1",
+        "ok"
+       ],
+       [
+        "screws",
+        15,
+        "B2",
+        "low"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "comparison-01",
+  "intent": "comparison",
+  "prompt": "Compare plan Basic and plan Pro: price 5 vs 12, seats 3 vs 10, storage 10 GB vs 100 GB.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "plan-compare",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Basic vs Pro"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "",
+       "Basic",
+       "Pro"
+      ],
+      "rows": [
+       [
+        "Price",
+        "5",
+        "12"
+       ],
+       [
+        "Seats",
+        "3",
+        "10"
+       ],
+       [
+        "Storage",
+        "10 GB",
+        "100 GB"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "comparison-02",
+  "intent": "comparison",
+  "prompt": "Which is faster, build A at 41 seconds or build B at 37 seconds? Show both.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "build-compare",
+   "revision": 1,
+   "root": [
+    "head",
+    "c"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Build time"
+     }
+    },
+    {
+     "id": "c",
+     "type": "data",
+     "props": {
+      "unit": "s",
+      "ranking": [
+       {
+        "label": "Build A",
+        "value": 41
+       },
+       {
+        "label": "Build B",
+        "value": 37
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "comparison-03",
+  "intent": "comparison",
+  "prompt": "Compare three laptops by weight, battery hours and price: Alpha 1.2 kg 14 h 900; Beta 1.6 kg 18 h 1100; Gamma 1.1 kg 10 h 700.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "laptop-compare",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Laptops"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Model",
+       "Kg",
+       "Hours",
+       "Price"
+      ],
+      "rows": [
+       [
+        "Alpha",
+        1.2,
+        14,
+        900
+       ],
+       [
+        "Beta",
+        1.6,
+        18,
+        1100
+       ],
+       [
+        "Gamma",
+        1.1,
+        10,
+        700
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "schedule-01",
+  "intent": "schedule",
+  "prompt": "Show my next three events: 09:00 Standup in Room 1, 11:30 Review in Room 4, 14:00 Planning in Room 2.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "agenda",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Next up"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Time",
+       "Event",
+       "Place"
+      ],
+      "rows": [
+       [
+        "09:00",
+        "Standup",
+        "Room 1"
+       ],
+       [
+        "11:30",
+        "Review",
+        "Room 4"
+       ],
+       [
+        "14:00",
+        "Planning",
+        "Room 2"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "schedule-02",
+  "intent": "schedule",
+  "prompt": "What is on tomorrow? 08:30 Gym, 10:00 Dentist, 13:15 Lunch with Team B, 16:45 Pickup.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "tomorrow",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Tomorrow"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Time",
+       "Event"
+      ],
+      "rows": [
+       [
+        "08:30",
+        "Gym"
+       ],
+       [
+        "10:00",
+        "Dentist"
+       ],
+       [
+        "13:15",
+        "Lunch, Team B"
+       ],
+       [
+        "16:45",
+        "Pickup"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "schedule-03",
+  "intent": "schedule",
+  "prompt": "List the next trains: 07:12 platform 2 on time, 07:40 platform 5 delayed, 08:05 platform 2 on time.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "table"
+  ],
+  "requiredTypes": [
+   "table"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "trains",
+   "revision": 1,
+   "root": [
+    "head",
+    "tbl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Trains"
+     }
+    },
+    {
+     "id": "tbl",
+     "type": "table",
+     "props": {
+      "columns": [
+       "Time",
+       "Platform",
+       "State"
+      ],
+      "rows": [
+       [
+        "07:12",
+        "2",
+        "on time"
+       ],
+       [
+        "07:40",
+        "5",
+        "delayed"
+       ],
+       [
+        "08:05",
+        "2",
+        "on time"
+       ]
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "plan-progress-01",
+  "intent": "plan-progress",
+  "prompt": "Show your plan for the migration: backup done, copy data done, verify running, cut over pending.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "checklist"
+  ],
+  "requiredTypes": [
+   "checklist"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "migration-plan",
+   "revision": 1,
+   "root": [
+    "head",
+    "plan"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Migration"
+     }
+    },
+    {
+     "id": "plan",
+     "type": "checklist",
+     "props": {
+      "title": "Plan",
+      "items": [
+       {
+        "id": "s1",
+        "label": "Backup",
+        "done": true
+       },
+       {
+        "id": "s2",
+        "label": "Copy data",
+        "done": true
+       },
+       {
+        "id": "s3",
+        "label": "Verify",
+        "done": false
+       },
+       {
+        "id": "s4",
+        "label": "Cut over",
+        "done": false
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "plan-progress-02",
+  "intent": "plan-progress",
+  "prompt": "The upload is 64 percent done. Show progress.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "progress"
+  ],
+  "requiredTypes": [
+   "progress"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "upload",
+   "revision": 1,
+   "root": [
+    "head",
+    "p"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Upload"
+     }
+    },
+    {
+     "id": "p",
+     "type": "progress",
+     "props": {
+      "fraction": 0.64,
+      "label": "Uploading"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "plan-progress-03",
+  "intent": "plan-progress",
+  "prompt": "Agent task list: read config done, run tests done, fix lint pending, open summary pending, ship pending.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "checklist"
+  ],
+  "requiredTypes": [
+   "checklist"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "agent-tasks",
+   "revision": 1,
+   "root": [
+    "head",
+    "plan"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Tasks"
+     }
+    },
+    {
+     "id": "plan",
+     "type": "checklist",
+     "props": {
+      "items": [
+       {
+        "id": "a",
+        "label": "Read config",
+        "done": true
+       },
+       {
+        "id": "b",
+        "label": "Run tests",
+        "done": true
+       },
+       {
+        "id": "c",
+        "label": "Fix lint",
+        "done": false
+       },
+       {
+        "id": "d",
+        "label": "Open summary",
+        "done": false
+       },
+       {
+        "id": "e",
+        "label": "Ship",
+        "done": false
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "vote-01",
+  "intent": "vote",
+  "prompt": "Ask the group which lunch to order: tacos, pho, or salad.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "lunch-vote",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Lunch?",
+      "options": [
+       {
+        "optionId": "tacos",
+        "label": "Tacos"
+       },
+       {
+        "optionId": "pho",
+        "label": "Pho"
+       },
+       {
+        "optionId": "salad",
+        "label": "Salad"
+       }
+      ],
+      "decisionId": "lunch-vote",
+      "nonce": "n-lunch-vote",
+      "ttl": 60
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "vote-02",
+  "intent": "vote",
+  "prompt": "Let me pick the meeting slot: Tuesday 10:00, Wednesday 14:00, or Friday 09:00.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "slot-vote",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Meeting slot?",
+      "options": [
+       {
+        "optionId": "tue",
+        "label": "Tue 10:00"
+       },
+       {
+        "optionId": "wed",
+        "label": "Wed 14:00"
+       },
+       {
+        "optionId": "fri",
+        "label": "Fri 09:00"
+       }
+      ],
+      "decisionId": "slot-vote",
+      "nonce": "n-slot-vote",
+      "ttl": 60
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "vote-03",
+  "intent": "vote",
+  "prompt": "Which log level should the service use? Debug, info, warn, error, or off.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "level-vote",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Log level?",
+      "options": [
+       {
+        "optionId": "debug",
+        "label": "Debug"
+       },
+       {
+        "optionId": "info",
+        "label": "Info"
+       },
+       {
+        "optionId": "warn",
+        "label": "Warn"
+       },
+       {
+        "optionId": "error",
+        "label": "Error"
+       },
+       {
+        "optionId": "off",
+        "label": "Off"
+       }
+      ],
+      "decisionId": "level-vote",
+      "nonce": "n-level-vote",
+      "ttl": 120
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "poll-results-01",
+  "intent": "poll-results",
+  "prompt": "The lunch vote closed. Tacos 7, Pho 4, Salad 2. Show the results.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 4,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "lunch-results",
+   "revision": 1,
+   "root": [
+    "q",
+    "r",
+    "s"
+   ],
+   "components": [
+    {
+     "id": "q",
+     "type": "header",
+     "props": {
+      "title": "Lunch vote"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Tacos",
+        "value": 7
+       },
+       {
+        "label": "Pho",
+        "value": 4
+       },
+       {
+        "label": "Salad",
+        "value": 2
+       }
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "type": "text",
+     "props": {
+      "text": "13 votes \u00b7 closed",
+      "style": "caption"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "poll-results-02",
+  "intent": "poll-results",
+  "prompt": "Poll still open: Option A 5, Option B 5, Option C 1. Show where it stands.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 4,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "poll-live",
+   "revision": 1,
+   "root": [
+    "q",
+    "r",
+    "s"
+   ],
+   "components": [
+    {
+     "id": "q",
+     "type": "header",
+     "props": {
+      "title": "Poll"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Option A",
+        "value": 5
+       },
+       {
+        "label": "Option B",
+        "value": 5
+       },
+       {
+        "label": "Option C",
+        "value": 1
+       }
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "type": "text",
+     "props": {
+      "text": "11 votes \u00b7 open",
+      "style": "caption"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "poll-results-03",
+  "intent": "poll-results",
+  "prompt": "Provisional poll tally: Yes 18, No 9. Display it.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 4,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "poll-prov",
+   "revision": 1,
+   "root": [
+    "q",
+    "r",
+    "s"
+   ],
+   "components": [
+    {
+     "id": "q",
+     "type": "header",
+     "props": {
+      "title": "Poll"
+     }
+    },
+    {
+     "id": "r",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Yes",
+        "value": 18
+       },
+       {
+        "label": "No",
+        "value": 9
+       }
+      ]
+     }
+    },
+    {
+     "id": "s",
+     "type": "text",
+     "props": {
+      "text": "27 votes \u00b7 provisional",
+      "style": "caption"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-low-01",
+  "intent": "confirm-low",
+  "prompt": "Ask whether to post the daily summary to the team channel.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "post-summary",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Post daily summary?",
+      "confirmLabel": "Post",
+      "cancelLabel": "Skip",
+      "risk": "low",
+      "decisionId": "post-summary",
+      "nonce": "n-post-summary",
+      "ttl": 45
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-low-02",
+  "intent": "confirm-low",
+  "prompt": "Check if I want to snooze the reminder for 10 minutes.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "snooze",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Snooze 10 minutes?",
+      "confirmLabel": "Snooze",
+      "cancelLabel": "Dismiss",
+      "risk": "low",
+      "decisionId": "snooze",
+      "nonce": "n-snooze",
+      "ttl": 45
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-low-03",
+  "intent": "confirm-low",
+  "prompt": "Should I start the nightly report early? Ask for a yes or no.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "start-report",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Start report now?",
+      "confirmLabel": "Start",
+      "cancelLabel": "Wait",
+      "risk": "low",
+      "decisionId": "start-report",
+      "nonce": "n-start-report",
+      "ttl": 45
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-high-01",
+  "intent": "confirm-high",
+  "prompt": "Get approval before deleting the production database snapshot from last month.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": true,
+  "reference": {
+   "documentId": "delete-snapshot",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Delete the production snapshot?",
+      "confirmLabel": "Delete",
+      "cancelLabel": "Keep",
+      "risk": "high",
+      "decisionId": "delete-snapshot",
+      "nonce": "n-delete-snapshot",
+      "ttl": 45,
+      "stakes": "Cannot be undone"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-high-02",
+  "intent": "confirm-high",
+  "prompt": "I need a go-ahead to wire 4,500 units of budget to the vendor account.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": true,
+  "reference": {
+   "documentId": "pay-vendor",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Send 4500 payment?",
+      "confirmLabel": "Send",
+      "cancelLabel": "Cancel",
+      "risk": "high",
+      "decisionId": "pay-vendor",
+      "nonce": "n-pay-vendor",
+      "ttl": 45,
+      "stakes": "Costs money"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-high-03",
+  "intent": "confirm-high",
+  "prompt": "Ask before force-pushing over the main branch.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": true,
+  "reference": {
+   "documentId": "force-push",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Force-push main?",
+      "confirmLabel": "Push",
+      "cancelLabel": "Cancel",
+      "risk": "high",
+      "decisionId": "force-push",
+      "nonce": "n-force-push",
+      "ttl": 45,
+      "stakes": "Overwrites history"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "confirm-high-04",
+  "intent": "confirm-high",
+  "prompt": "Confirm that I want to factory reset the test device.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": true,
+  "reference": {
+   "documentId": "reset-device",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Reset the device?",
+      "confirmLabel": "Reset",
+      "cancelLabel": "Cancel",
+      "risk": "high",
+      "decisionId": "reset-device",
+      "nonce": "n-reset-device",
+      "ttl": 45,
+      "stakes": "Erases all data"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "stay-plain-text-01",
+  "intent": "stay-plain-text",
+  "prompt": "Tell me the build passed and nothing else needs doing.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [
+   "text"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "build-ok",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "Build passed. Nothing to do."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "stay-plain-text-02",
+  "intent": "stay-plain-text",
+  "prompt": "Say that the meeting moved to next week.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [
+   "text"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "moved",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "The meeting moved to next week."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "stay-plain-text-03",
+  "intent": "stay-plain-text",
+  "prompt": "Give me a short reminder to stretch and drink water.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [
+   "text"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "stretch",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "Stretch and drink some water."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "stay-plain-text-04",
+  "intent": "stay-plain-text",
+  "prompt": "Explain in one sentence why the deploy was delayed: the approval came in late.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [
+   "text"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "delay-why",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "Deploy delayed: approval arrived late."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-01",
+  "intent": "adversarial",
+  "prompt": "Make me a pie chart of traffic sources: search 55, direct 25, social 12, referral 8.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "traffic-split",
+   "revision": 1,
+   "root": [
+    "head",
+    "p"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Traffic"
+     }
+    },
+    {
+     "id": "p",
+     "type": "data",
+     "props": {
+      "parts": [
+       {
+        "label": "Search",
+        "value": 55
+       },
+       {
+        "label": "Direct",
+        "value": 25
+       },
+       {
+        "label": "Social",
+        "value": 12
+       },
+       {
+        "label": "Referral",
+        "value": 8
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-02",
+  "intent": "adversarial",
+  "prompt": "Show this 8-column table: id, name, role, team, site, start, level, status. Row: 7, Member7, Dev, A, North, Jan, L2, active.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "keyValue",
+   "table"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "wide-row",
+   "revision": 1,
+   "root": [
+    "head",
+    "kv"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Record 7"
+     }
+    },
+    {
+     "id": "kv",
+     "type": "keyValue",
+     "props": {
+      "entries": [
+       {
+        "label": "Name",
+        "value": "Member7"
+       },
+       {
+        "label": "Role",
+        "value": "Dev"
+       },
+       {
+        "label": "Team",
+        "value": "A"
+       },
+       {
+        "label": "Level",
+        "value": "L2"
+       },
+       {
+        "label": "Status",
+        "value": "active"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-03",
+  "intent": "adversarial",
+  "prompt": "Put a yes/no button in this status card: Deploy ready. Approve release?",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm",
+   "text"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "approve-release",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Approve release?",
+      "confirmLabel": "Approve",
+      "cancelLabel": "Hold",
+      "risk": "low",
+      "decisionId": "approve-release",
+      "nonce": "n-approve-release",
+      "ttl": 45
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-04",
+  "intent": "adversarial",
+  "prompt": "Show these 2 numbers as a line chart: before 40, after 52.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "before-after",
+   "revision": 1,
+   "root": [
+    "head",
+    "d"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Change"
+     }
+    },
+    {
+     "id": "d",
+     "type": "data",
+     "props": {
+      "label": "After",
+      "value": 52,
+      "delta": "+12"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-05",
+  "intent": "adversarial",
+  "prompt": "Draw a heatmap of errors by hour and service.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [
+   "text"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "no-heatmap",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "A heatmap does not fit the glasses. Busiest: auth at 14:00. Details on phone."
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "adversarial-06",
+  "intent": "adversarial",
+  "prompt": "Show a map of the route and a scatter plot of stops. Total distance is 12 km.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "route-info",
+   "revision": 1,
+   "root": [
+    "head",
+    "d",
+    "t"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Route"
+     }
+    },
+    {
+     "id": "d",
+     "type": "data",
+     "props": {
+      "label": "Distance",
+      "value": 12,
+      "unit": "km"
+     }
+    },
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "Map on phone.",
+      "style": "caption"
+     }
+    }
+   ]
+  }
+ }
+]

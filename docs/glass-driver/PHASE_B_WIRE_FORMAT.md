@@ -193,10 +193,52 @@ is supported on `text` components only — binding any other type is
 | `row` | `split`, `children` |
 | `tiles` | `children` |
 | `card` | `children`, `title` |
+| `table` | `columns`, `rows` |
+| `checklist` | `items` (`{id, label, done}`), `title` |
+| `data` | `label`, `value`, `unit`, `delta`, `series`, `parts`, `ranking`, `lines`, `hint` |
 
 Enums: `status.state` is `neutral|active|success|warning|critical`;
 `text.style` is `title|body|caption|mono`; `confirm.risk` is `low|high`
 (high risk requires hold-to-focus before a tap can answer).
+
+### Compositions (C4b)
+
+Contract revision 3 adds `table`, `checklist`, and `data`. They are agent
+conveniences. The parser expands each one into an existing pinned block and
+keeps the component id. They never reach the compiler as new block types.
+
+- `table {columns, rows}`: 1 to 4 columns and 1 to 20 rows. Each row must
+  have one cell per column. Cells are text, numbers, or booleans (`yes` or
+  `no`; whole numbers print without `.0`). One column becomes a `keyValue`
+  with empty values. Two columns become a `keyValue` of label and value.
+  Three or four columns become one text block: a header line joined with
+  ` · `, then one line per row. Never a grid. More columns or rows is
+  `invalidDocument`; a wrong cell count is `malformed`.
+- `checklist {items, title}`: 1 to 20 items, each `{id, label, done}` with no
+  other keys. It becomes one text block. The first line is `N of M done`, or
+  `<title> · N of M done`. Each item is one line, `●` when done and `○` when
+  pending. A checklist is display only and never collects input.
+- `data`: carries exactly one shape, or a bare `value`. `hint` (`stat`,
+  `spark`, `line`, `bar`) is advisory and the phone may override it.
+  - `value` alone becomes a `stat` with `unit`, `label`, and `delta`.
+  - `series` of 3 or more numbers becomes a `spark`. With `value` it becomes
+    a `stat` with the series as its trend, unless `hint` is `spark`. With
+    `hint` `stat` and no `value`, it is a `stat` of the last sample with the
+    series as trend.
+  - `series` of fewer than 3 becomes a `stat` of the last sample (or `value`)
+    with no trend.
+  - `parts` (`{label, value}`) becomes a horizontal `bar`. Each label ends
+    with its rounded percentage and the values sum to about 100. Parts that
+    sum to 0 are rejected. Pie charts are not a type.
+  - `ranking` (`{label, value}`) becomes a horizontal `bar`, largest first,
+    at most 6 bars. Extra entries fold into a last bar labelled `Other`.
+  - `lines` (`{name, points}`) becomes a `line`.
+  - Two shapes at once, no shape and no value, or an unknown `hint` is
+    rejected.
+
+A text patch (`ui.update`) by component id applies only where the
+composition expanded to a text block: a table of 3 or 4 columns, or a
+checklist.
 
 ## Revision semantics
 

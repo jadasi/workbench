@@ -1,0 +1,202 @@
+# Agent HUD guide
+
+STATUS: contract revision 3 (2026-12-19). This is the agent-facing guide to
+the Work Bench glasses HUD. It is written for the model that drives the HUD.
+Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
+`PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
+
+## What you are drawing on
+
+- A 576×288 monochrome display with 16 grey levels and one firmware font.
+- The wearer glances at it. They do not read it.
+- Input is tap, double-tap, swipe, and hold. There is no typing and no
+  pointer.
+- Images are slow (seconds per screen). Text updates are fast.
+
+You never draw pixels. You send **data and a component type** from a closed
+catalog, and the phone renders it in house style. Every component has a text
+fallback, so a document always shows something.
+
+Before you render, read the `ui.capabilities` message. It gives the
+contract revision, the component list, the limits, and whether the HUD is
+active (`sliceMode`). If `sliceMode` is false, renders are rejected with
+`sliceModeOff`; previews still work.
+
+## Three tools
+
+| Tool | Use it to | Wire |
+|---|---|---|
+| `hud_render` | Show information | `ui.render` |
+| `hud_decide` | Ask the wearer to approve or choose | `decision.request` |
+| `hud_preview` | See a PNG and lint findings before rendering | `ui.preview` |
+
+Only `hud_decide` may carry `choice` or `confirm`. Nothing else collects a
+decision.
+
+The tool form is flat. List every component once in `components` and put
+their ids in `root`. Containers (`stack`, `row`, `tiles`, `card`) list
+their children by id. Do not nest objects.
+
+```json
+{
+  "documentId": "build-status",
+  "revision": 1,
+  "root": ["head", "body"],
+  "components": [
+    {"id": "head", "type": "header", "props": {"title": "Build"}},
+    {"id": "body", "type": "stack", "children": ["state", "time"]},
+    {"id": "state", "type": "status", "props": {"label": "Tests", "state": "success"}},
+    {"id": "time", "type": "data", "props": {"label": "Duration", "value": 312, "unit": "s"}}
+  ]
+}
+```
+
+## The decision ladder
+
+Work down this list and stop at the first match.
+
+1. **Approve or choose?** Use `hud_decide` with `confirm` or `choice`.
+   Always. Never fake a decision with text and gestures.
+2. **One number?** Use `data` with `value` (rendered as a stat).
+3. **A trend over time?** Use `data` with `series`. The phone picks a
+   sparkline, or a stat with a trend line when you also send `value`.
+4. **Ranking or comparison?** Use `data` with `ranking`.
+5. **Parts of a whole?** Use `data` with `parts`. They render as horizontal
+   bars with percentages. There is no pie chart.
+6. **Several labelled values?** Use `keyValue`, or `table` with two columns.
+7. **Rows with three or four columns?** Use `table`. It pages; it never
+   draws a grid.
+8. **Progress through steps or a plan?** Use `checklist` (display only) or
+   `progress`.
+9. **State of something?** Use `status`, with one of `neutral`, `active`,
+   `success`, `warning`, `critical`.
+10. **Anything else?** Use `text`. Plain text is a good answer.
+
+Prefer `data` over choosing a chart type yourself. Choosing the wrong chart
+is the most common failure in generated charts, and `data` lets the phone
+choose for you. If you do name a figure (`stat`, `spark`, `line`, `bar`),
+follow the limits below.
+
+## House rules
+
+- **One glance.** About eight short lines per screen. If you need more,
+  page or split the content.
+- **One focus.** At most one element with `emphasis: "focus"`.
+- **Show each status once.** Never repeat a state in a header and a body.
+- **No decoration.** Use no containers just to group things, and no charts
+  for a single value.
+- **Short labels.** The firmware font drops unsupported glyphs. Stick to
+  letters, digits, and common punctuation. `●`, `○`, `▶`, `·`, `…`, `×`,
+  `°`, `±`, and `€` are safe.
+- **Text only.** Never put secrets, personal identifiers, or anything the
+  wearer did not ask to see on the glasses.
+
+## Live values
+
+Do not resend a document to change a number. Bind text to the data model
+and patch it:
+
+1. Send the document with a `dataModel` and a text component with
+   `"bind": "metrics.queue"`.
+2. Send `ui.update` with `{"bind": "metrics.queue", "value": 4}` and a
+   higher `revision`.
+
+A `{"id": <componentId>, "text": ...}` patch replaces the text of a text
+component, including a `table` with three or more columns and a
+`checklist`. Every `ui.render` and `ui.update` needs a `revision` larger
+than the last one for that `documentId`.
+
+## Components
+
+Limits are also in `ui.capabilities`. Exceeding one is either rejected or
+degraded, and the lint finding tells you which.
+
+| Type | Use when | Never when | Key props and limits |
+|---|---|---|---|
+| `data` | Any number, trend, ranking, share, or series | You need exact control of the figure | Exactly one of `value`, `series`, `parts`, `ranking`, `lines`; `label`, `unit`, `delta`, `hint` |
+| `text` | Prose, a sentence, a note | It is a single value (use `data`) | `text`, `style` (`title`, `body`, `caption`, `mono`), `emphasis` |
+| `keyValue` | Two to eight label/value pairs | Values are long sentences | `entries` `[{label, value}]` |
+| `table` | Rows of two to four short fields | More than four columns | `columns` (≤4), `rows` (≤20); pages, never a grid |
+| `checklist` | Showing plan or task progress | You need the wearer to tick items | `items` `[{id, label, done}]` (≤20), `title` |
+| `status` | The state of one thing | The state is already shown | `label`, `state` |
+| `progress` | A fraction complete | Steps matter more than the fraction (use `checklist`) | `fraction` 0–1, `label` |
+| `list` | A list the wearer scrolls | Values change every second | `items` `[{itemId, text}]` |
+| `header` | Row 0 title | More than once per screen | `title`, `statusIconIds`, `agent` |
+| `footer` | Gesture hints, source, freshness | The screen has no gestures and no source | `hints` `[{gesture, label}]` |
+| `badge` | A count | The count is the main content (use `data`) | `count`, `label` |
+| `stat`, `spark`, `line`, `bar` | You must fix the figure yourself | A `data` shape fits | `bar` ≤12 bars, `line` ≤3 series; charts need ≥3 points (bars ≥2) |
+| `stack`, `row`, `tiles`, `card` | A real layout need | Decoration | `row` has 2 children and a `split`; `tiles` has 1–4 |
+
+## Decisions (`hud_decide`)
+
+- `confirm`: `prompt`, `confirmLabel`, `cancelLabel`, `risk` (`low` or
+  `high`), `ttl`, `nonce`, `stakes`, `agent`. A high-risk confirm needs a
+  deliberate hold before a tap counts.
+- `choice`: `prompt`, `options` `[{optionId, label}]`. Up to 4 options show
+  inline and 5–8 page. For more, split the decision.
+- Always set `decisionId`, a fresh `nonce`, and a `ttl`. The answer comes
+  back as `decision.response {decisionId, nonce, choiceId, confirmed}`. A
+  decision that expires sends no answer, so treat silence after the TTL as
+  "not answered".
+- A vote is a `choice`. A poll result is display only (see below).
+- Decisions cannot be styled, wrapped, or embedded in a layout.
+
+## Recipes
+
+**Poll results.** Use `data` with `parts` for the share of each option,
+then `text` for the total and the state:
+
+```json
+[
+  {"id": "q", "type": "header", "props": {"title": "Lunch vote"}},
+  {"id": "r", "type": "data", "props": {"parts": [
+    {"label": "Tacos", "value": 7}, {"label": "Pho", "value": 4}, {"label": "Salad", "value": 2}
+  ]}},
+  {"id": "s", "type": "text", "props": {"text": "13 votes · open", "style": "caption"}}
+]
+```
+
+Use `closed` or `provisional` in place of `open` as appropriate. Keep it to
+6 options or fewer.
+
+**Single number with context.** Use `data` with `value`, `unit`, `label`,
+and `delta`, for example 41 % CPU, "+3".
+
+**Weather or a stock.** Use `data` with `value` and a `series` of recent
+values, so the wearer sees the number and the trend line.
+
+**Schedule.** Use a `table` with columns `Time · Event · Place`, limited to
+the next 3–5 rows.
+
+**Agent plan.** Use a `checklist` with the steps; patch its text as steps
+finish.
+
+**A comparison of two or three items.** Use a `table` with one row per item
+and up to four short attributes, or one `card` per page.
+
+**Maps, scatter plots, heatmaps, dashboards.** Do not. Send the answer as
+text (distance, direction, the single most important number) and offer to
+show detail on the phone.
+
+## Fixing problems
+
+Every render is answered with `ui.rendered {status, warnings, lint}`.
+
+- `rendered`: it worked.
+- `degraded`: it rendered with changes. Read `lint`.
+- `rejected`: nothing rendered. Read `warnings` for the error code.
+
+Each lint finding has a `code`, a `severity`, a `message`, and often a
+`fix`. When `autoApplied` is true, the phone already corrected it. Apply
+each `fix` and render again with a higher revision. An `unknownProp` error
+names the nearest valid prop. Do not invent props.
+
+Preview custom layouts with `hud_preview` before rendering them, at most
+once per screen. Lint catches most problems without a preview.
+
+## Exemplars
+
+The reference gallery in `test/glass/goldens/scenes/` shows the house style:
+dashboard, choice, confirm, list, briefing, vitals, trend, bars, cards, and
+mosaic. Copy their structure; they show what the HUD can compose, not
+screens you must reproduce.
