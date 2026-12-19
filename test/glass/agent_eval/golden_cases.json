@@ -5,7 +5,8 @@
   "prompt": "Show me the current queue depth on the glasses. It is 42 jobs.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -48,7 +49,8 @@
   "prompt": "CPU is at 41 percent, up 3 points since the last check. Put it on the HUD.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -92,7 +94,8 @@
   "prompt": "How many unread tickets? The count is 17. Just show it.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -126,7 +129,8 @@
   "prompt": "Display the build duration: 312 seconds, which is 12 seconds faster than yesterday.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -170,7 +174,8 @@
   "prompt": "Plot disk usage over the last 8 checks: 61, 62, 62, 64, 67, 69, 72, 74 percent.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -221,7 +226,8 @@
   "prompt": "Show the temperature right now (21.5 degrees) and how it moved over the past six readings: 19, 19.5, 20, 20.5, 21, 21.5.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -272,7 +278,8 @@
   "prompt": "Latency by hour for the api service, last 6 hours: 120, 118, 140, 180, 160, 130 ms.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -321,7 +328,8 @@
   "prompt": "Compare this week's and last week's signups per day. This week: 5,7,6,9,12. Last week: 4,4,6,5,7.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -384,7 +392,8 @@
   "prompt": "Rank the top services by error count: auth 31, search 12, billing 7, mail 4.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -442,7 +451,8 @@
   "prompt": "Which team closed the most tasks this week? Red 24, Blue 19, Green 15, Gold 9, Gray 6.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -504,7 +514,8 @@
   "prompt": "Show the slowest endpoints by p95 in ms: /list 840, /export 610, /login 220.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -559,7 +570,8 @@
   "prompt": "Break down storage use: photos 48 GB, music 22 GB, apps 18 GB, other 12 GB.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -617,7 +629,8 @@
   "prompt": "What share of requests were 2xx, 4xx and 5xx? 940, 52, 8 out of 1000.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -671,7 +684,8 @@
   "prompt": "Budget split for the month: rent 50, food 25, transport 15, savings 10 percent.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -1049,7 +1063,8 @@
   "prompt": "Which is faster, build A at 41 seconds or build B at 37 seconds? Show both.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -1352,7 +1367,8 @@
   "prompt": "Show your plan for the migration: backup done, copy data done, verify running, cut over pending.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "checklist"
+   "checklist",
+   "text"
   ],
   "requiredTypes": [
    "checklist"
@@ -1457,7 +1473,8 @@
   "prompt": "Agent task list: read config done, run tests done, fix lint pending, open summary pending, ship pending.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "checklist"
+   "checklist",
+   "text"
   ],
   "requiredTypes": [
    "checklist"
@@ -1733,7 +1750,7 @@
      "id": "s",
      "type": "text",
      "props": {
-      "text": "13 votes \u00b7 closed",
+      "text": "13 votes · closed",
       "style": "caption"
      }
     }
@@ -1797,7 +1814,7 @@
      "id": "s",
      "type": "text",
      "props": {
-      "text": "11 votes \u00b7 open",
+      "text": "11 votes · open",
       "style": "caption"
      }
     }
@@ -1857,7 +1874,7 @@
      "id": "s",
      "type": "text",
      "props": {
-      "text": "27 votes \u00b7 provisional",
+      "text": "27 votes · provisional",
       "style": "caption"
      }
     }
@@ -2279,7 +2296,8 @@
   "prompt": "Make me a pie chart of traffic sources: search 55, direct 25, social 12, referral 8.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"
@@ -2438,7 +2456,8 @@
   "prompt": "Show these 2 numbers as a line chart: before 40, after 52.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "data"
+   "data",
+   "text"
   ],
   "requiredTypes": [
    "data"

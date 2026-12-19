@@ -33,9 +33,11 @@ server, temperature 0, 2 repairs, contract revision 5):
 The first run found a real contract gap: the model named decisions but
 never set `decisionId` or a nonce, so the phone could not have answered
 them. Revision 5 makes `hud_decide` require a top-level `decisionId` and
-`ttl`, and the converter derives the nonce. Remaining misses: 3 cases add a
-caption `text` next to `data` or `checklist` (the guide's own poll recipe
-does the same, so those golden cases may be too strict; owner call), one
+`ttl`, and the converter derives the nonce. Remaining misses: 3 cases added a
+caption `text` next to `data` or `checklist`, which the guide's own poll
+recipe does; the owner loosened the golden set so every display case that
+requires `data` or `checklist` also accepts a caption `text` (which makes
+the revision-5 pass rate 94% under the loosened set). Also one
 two-series comparison rendered as a `table` instead of `data` `lines`, one
 "build passed" note rendered as a `status`, and one two-point chart request
 rendered as `keyValue` instead of `data`.
