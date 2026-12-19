@@ -183,30 +183,47 @@ final class HudScenarioStep {
 /// The scripted message sequence for a `MOCK_HUD_SCENARIO` name, or null
 /// for an unknown name. The mock server spaces steps by
 /// `MOCK_HUD_STEP_MS` (default 500 ms).
-List<HudScenarioStep>? hudScenarioScript(String scenario) {
+///
+/// [revisionBase] is added to every revision. The mock server passes a
+/// time-based base so a restarted server always sends newer revisions than
+/// the phone has already applied; tests keep the default of 0.
+/// [decisionTtlSeconds] sets how long the scripted decision stays answerable.
+List<HudScenarioStep>? hudScenarioScript(
+  String scenario, {
+  int revisionBase = 0,
+  int decisionTtlSeconds = 30,
+}) {
+  final r = revisionBase;
   switch (scenario) {
     case 'card':
       return <HudScenarioStep>[
-        HudScenarioStep(0, cardRenderJson()),
+        HudScenarioStep(0, cardRenderJson(revision: r + 1)),
       ];
     case 'tick':
       return <HudScenarioStep>[
-        HudScenarioStep(0, cardRenderJson()),
-        HudScenarioStep(1, statTickJson()),
+        HudScenarioStep(0, cardRenderJson(revision: r + 1)),
+        HudScenarioStep(1, statTickJson(revision: r + 2)),
       ];
     case 'decision':
       return <HudScenarioStep>[
-        HudScenarioStep(0, decisionRequestJson()),
+        HudScenarioStep(
+          0,
+          decisionRequestJson(
+            revision: r + 1,
+            nonce: 'nonce-${r + 1}',
+            ttlSeconds: decisionTtlSeconds,
+          ),
+        ),
       ];
     case 'stale':
       return <HudScenarioStep>[
-        HudScenarioStep(0, cardRenderJson(revision: 2)),
+        HudScenarioStep(0, cardRenderJson(revision: r + 2)),
         // Older revision: the phone must drop it with rejected feedback.
-        HudScenarioStep(1, cardRenderJson(revision: 1)),
+        HudScenarioStep(1, cardRenderJson(revision: r + 1)),
       ];
     case 'list':
       return <HudScenarioStep>[
-        HudScenarioStep(0, listWindowJson()),
+        HudScenarioStep(0, listWindowJson(revision: r + 1)),
       ];
     default:
       return null;

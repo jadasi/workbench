@@ -79,7 +79,18 @@ void _serveSocket(
     }),
   );
   if (hudScenario != null && hudScenario.isNotEmpty) {
-    final script = hudScenarioScript(hudScenario);
+    // Time-based revisions: a restarted mock must not reuse revisions the
+    // phone already applied for this endpoint. MOCK_HUD_REVISION_BASE pins
+    // it; MOCK_HUD_DECISION_TTL sets the decision lifetime in seconds.
+    final environment = Platform.environment;
+    final script = hudScenarioScript(
+      hudScenario,
+      revisionBase:
+          int.tryParse(environment['MOCK_HUD_REVISION_BASE'] ?? '') ??
+          DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      decisionTtlSeconds:
+          int.tryParse(environment['MOCK_HUD_DECISION_TTL'] ?? '') ?? 30,
+    );
     if (script == null) {
       stdout.writeln('mock_hud_scenario_unknown scenario=$hudScenario');
     } else {
