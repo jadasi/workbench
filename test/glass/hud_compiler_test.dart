@@ -667,6 +667,153 @@ void main() {
     });
   });
 
+  group('HudCompiler figure data (B0c slice 4)', () {
+    PageLayout compileDoc(HudDocument document) =>
+        HudCompiler(profile: profileWithout()).compile(document, now: fixedNow);
+
+    test('stat carries value, unit, label, delta, and trend data', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudStatBlock(
+              elementId: id('s'),
+              value: '42',
+              unit: '%',
+              label: 'CPU',
+              delta: '+3',
+              trend: const [40, 41, 42],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      final figure = element.figure;
+      expect(figure, isNotNull);
+      expect(figure!.value, '42');
+      expect(figure.unit, '%');
+      expect(figure.label, 'CPU');
+      expect(figure.delta, '+3');
+      expect(figure.trend, <double>[40, 41, 42]);
+      // The text fallback stays for text-only drivers.
+      expect(element.text, 'CPU: 42 % +3');
+    });
+
+    test('spark carries one unnamed series with its label', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudSparkBlock(
+              elementId: id('sp'),
+              label: 'temp',
+              series: const [1, 5, 9, 3, 2],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      final figure = element.figure!;
+      expect(figure.label, 'temp');
+      expect(figure.series, <LayoutFigureSeries>[
+        const LayoutFigureSeries(points: [1, 5, 9, 3, 2]),
+      ]);
+      expect(element.text, 'temp: 1-9 (5)');
+    });
+
+    test('line carries named series and axis hints', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudLineBlock(
+              elementId: id('l'),
+              xLabel: 'minutes',
+              yLabel: 'percent',
+              series: const [
+                HudLineSeries(name: 'A', points: [0, 10, 4]),
+                HudLineSeries(name: 'B', points: [2.5, 3]),
+              ],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      final figure = element.figure!;
+      expect(figure.xLabel, 'minutes');
+      expect(figure.yLabel, 'percent');
+      expect(figure.series, <LayoutFigureSeries>[
+        const LayoutFigureSeries(name: 'A', points: [0, 10, 4]),
+        const LayoutFigureSeries(name: 'B', points: [2.5, 3]),
+      ]);
+      expect(element.text, 'A: 0-10 (3); B: 2.5-3 (2)');
+    });
+
+    test('bar carries every bar and the orientation', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudBarBlock(
+              elementId: id('bar'),
+              orientation: HudBarOrientation.horizontal,
+              bars: const [
+                HudBarEntry(label: 'A', value: 3),
+                HudBarEntry(label: 'B', value: 7),
+              ],
+            ),
+          ],
+        ),
+      );
+      final element = layout.elements.single;
+      final figure = element.figure!;
+      expect(figure.bars, <LayoutFigureBar>[
+        const LayoutFigureBar(label: 'A', value: 3),
+        const LayoutFigureBar(label: 'B', value: 7),
+      ]);
+      expect(figure.orientation, LayoutBarOrientation.horizontal);
+      expect(element.text, 'B: 7 (highest of 2)');
+    });
+
+    test('vertical bars map to the vertical layout orientation', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudBarBlock(
+              elementId: id('bar'),
+              orientation: HudBarOrientation.vertical,
+              bars: const [HudBarEntry(label: 'A', value: 1)],
+            ),
+          ],
+        ),
+      );
+      expect(
+        layout.elements.single.figure!.orientation,
+        LayoutBarOrientation.vertical,
+      );
+    });
+
+    test('non-figure elements carry no figure data', () {
+      final layout = compileDoc(
+        HudDocument(
+          documentId: 'doc',
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: id('t'), text: 'plain text'),
+            HudProgressBlock(
+              elementId: id('p'),
+              fraction: 0.5,
+              label: 'Sync',
+            ),
+          ],
+        ),
+      );
+      for (final element in layout.elements) {
+        expect(element.figure, isNull);
+      }
+    });
+  });
+
   group('HudCompiler containers', () {
     PageLayout compileDoc(HudDocument document) =>
         HudCompiler(profile: profileWithout()).compile(document, now: fixedNow);

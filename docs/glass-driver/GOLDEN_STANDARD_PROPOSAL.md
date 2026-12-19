@@ -235,8 +235,8 @@ current document model cannot produce:
 | choice_paged | §5.5 calls for a firmware list. Direct BLE has no list container, so the target is text plus a raster cursor. |
 | Read-only footers | Provenance (source, freshness) now compiles to the footer (B0c slice 1). |
 | Header status strip | Countdown and risk tags now render in the header status line (B0c slice 1). `statusIconIds` exist but nothing renders them for pixel drivers. |
-| Figures | `PageLayout` carries only text fallbacks for stat, spark, line and bar, not series data. |
-| Rows, tiles, cards | Rows now pack side-by-side (B0c slice 2). Tiles and cards still flatten to stack order, and image-container assignment is missing pending the figures workstream. |
+| Figures | Stat, spark, line and bar now carry their series data in `PageLayout.figure` (B0c slice 4) next to the text fallback. Raster rendering waits on the image path. |
+| Rows, tiles, cards | Rows now pack side-by-side (B0c slice 2). Tiles and cards still flatten to stack order, and image-container assignment is missing pending a raster image path (no `HudImageBlock` in the doc model yet). |
 | Gestures | Aligned (B0c gesture slice): the compiler emits §6 hold = focus on `holdGestures` surfaces and keeps the degraded swipe-cycles-focus branch elsewhere; high-risk taps are gated on hold-to-focus or two consecutive focus swipes. |
 
 ## 8. What lands after approval

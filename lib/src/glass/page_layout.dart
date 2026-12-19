@@ -126,6 +126,115 @@ final class LayoutSubRow {
   int get hashCode => Object.hash(itemId, label, value, selected);
 }
 
+/// Bar orientation for a bar-chart figure (design system §5.2).
+enum LayoutBarOrientation {
+  vertical,
+  horizontal,
+}
+
+/// One data series inside a figure (design system §5.2). Line charts carry
+/// up to three named series; a sparkline carries a single unnamed series.
+final class LayoutFigureSeries {
+  const LayoutFigureSeries({this.name, required this.points});
+
+  /// Series name for line charts; null for sparklines.
+  final String? name;
+
+  final List<double> points;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LayoutFigureSeries &&
+      other.name == name &&
+      _pointsEqual(other.points, points);
+
+  @override
+  int get hashCode => Object.hash(name, Object.hashAll(points));
+}
+
+/// One bar inside a bar-chart figure (design system §5.2).
+final class LayoutFigureBar {
+  const LayoutFigureBar({required this.label, required this.value});
+
+  final String label;
+  final double value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LayoutFigureBar &&
+      other.label == label &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(label, value);
+}
+
+/// Figure data for `stat`, `spark`, `line`, and `bar` elements (design
+/// system §5.2, Tier 2).
+///
+/// The agent never draws: it supplies data and the chart kind, and the
+/// phone renders in house style. Drivers with image support rasterize these
+/// fields; text-only drivers render [LayoutElement.text], which the compiler
+/// keeps as the defined text fallback for every figure. Fields that do not
+/// apply to an element's kind stay empty.
+final class LayoutFigureData {
+  const LayoutFigureData({
+    this.label,
+    this.value,
+    this.unit,
+    this.delta,
+    this.trend = const <double>[],
+    this.series = const <LayoutFigureSeries>[],
+    this.bars = const <LayoutFigureBar>[],
+    this.orientation,
+    this.xLabel,
+    this.yLabel,
+  });
+
+  /// Shared caption (stat label, spark label).
+  final String? label;
+
+  /// Large numeric value for a `stat`, pre-formatted by the agent.
+  final String? value;
+
+  /// Unit suffix for [value] (for example `%`, `GB`).
+  final String? unit;
+
+  /// Change indicator for [value] (for example `+3`).
+  final String? delta;
+
+  /// Sparkline trend data attached to a `stat`.
+  final List<double> trend;
+
+  /// Data series: one unnamed series for a `spark`, up to three named
+  /// series for a `line`.
+  final List<LayoutFigureSeries> series;
+
+  /// Bars of a `bar` chart, up to 12 entries.
+  final List<LayoutFigureBar> bars;
+
+  /// Orientation for [bars]; null when the element is not a bar chart.
+  final LayoutBarOrientation? orientation;
+
+  /// X-axis hint for a line chart.
+  final String? xLabel;
+
+  /// Y-axis hint for a line chart.
+  final String? yLabel;
+}
+
+bool _pointsEqual(List<double> a, List<double> b) {
+  if (a.length != b.length) {
+    return false;
+  }
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// One positioned element of a rendered page.
 final class LayoutElement {
   const LayoutElement({
@@ -139,6 +248,7 @@ final class LayoutElement {
     this.progress,
     this.iconId,
     this.statusIcons = const [],
+    this.figure,
     this.decisionId,
     this.focusItemId,
     this.truncated = false,
@@ -171,6 +281,11 @@ final class LayoutElement {
   /// document order. Empty for every element kind except [header]; pixel
   /// drivers render the glyphs, text-only drivers ignore them.
   final List<String> statusIcons;
+
+  /// Figure data for stat/spark/line/bar elements (design system §5.2).
+  /// Null for every other kind. Text-only drivers ignore this and render
+  /// [text], the defined text fallback.
+  final LayoutFigureData? figure;
 
   /// Correlation id for decision elements (choice/confirm), null otherwise.
   final String? decisionId;

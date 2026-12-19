@@ -887,6 +887,15 @@ final class _CompileRun {
             ),
             pageIndex: pageIndex,
             text: _fitLine(statParts.join(' '), width, metrics),
+            // Design system §5.2: the agent supplies data, the phone
+            // renders in house style; [text] above is the text fallback.
+            figure: LayoutFigureData(
+              label: block.label,
+              value: block.value,
+              unit: block.unit,
+              delta: block.delta,
+              trend: block.trend,
+            ),
           ),
         );
         cursor += 1;
@@ -916,6 +925,13 @@ final class _CompileRun {
               width,
               metrics,
             ),
+            // Design system §5.2: a sparkline is one unnamed series.
+            figure: LayoutFigureData(
+              label: block.label,
+              series: <LayoutFigureSeries>[
+                LayoutFigureSeries(points: block.series),
+              ],
+            ),
           ),
         );
         cursor += 1;
@@ -942,6 +958,16 @@ final class _CompileRun {
             ),
             pageIndex: pageIndex,
             text: _fitLine(lineSummaries, width, metrics),
+            // Design system §5.2: named series plus axis hints; multiple
+            // series separate by intensity and dash pattern, never colour.
+            figure: LayoutFigureData(
+              series: <LayoutFigureSeries>[
+                for (final series in block.series)
+                  LayoutFigureSeries(name: series.name, points: series.points),
+              ],
+              xLabel: block.xLabel,
+              yLabel: block.yLabel,
+            ),
           ),
         );
         cursor += 1;
@@ -968,6 +994,20 @@ final class _CompileRun {
               '(highest of ${block.bars.length})',
               width,
               metrics,
+            ),
+            // Design system §5.2: every bar rides along, not just the top
+            // one; the text fallback above names the highest bar only.
+            figure: LayoutFigureData(
+              bars: <LayoutFigureBar>[
+                for (final bar in block.bars)
+                  LayoutFigureBar(label: bar.label, value: bar.value),
+              ],
+              orientation: switch (block.orientation) {
+                HudBarOrientation.horizontal =>
+                  LayoutBarOrientation.horizontal,
+                HudBarOrientation.vertical =>
+                  LayoutBarOrientation.vertical,
+              },
             ),
           ),
         );
