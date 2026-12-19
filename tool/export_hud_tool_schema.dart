@@ -42,7 +42,7 @@ Map<String, Object?> _inputSchema(List<String> types, {required bool full}) => {
   'properties': {
     'documentId': {'type': 'string'},
     if (full) 'revision': {'type': 'integer', 'minimum': 0},
-    'title': {'type': 'string'},
+    if (full) 'title': {'type': 'string'},
     if (full)
       'priority': {
         'type': 'string',
@@ -58,7 +58,35 @@ Map<String, Object?> _inputSchema(List<String> types, {required bool full}) => {
   },
 };
 
-/// The three tool definitions, in fixed order.
+/// `hud_update` input: in-place patches over a rendered document
+/// (`ui.update`). Each patch is either `{id, text}` (replace the text of a
+/// text component) or `{bind, value}` (set a data-model path).
+const Map<String, Object?> _updateSchema = {
+  'type': 'object',
+  'additionalProperties': false,
+  'required': ['documentId', 'revision', 'patches'],
+  'properties': {
+    'documentId': {'type': 'string'},
+    'revision': {'type': 'integer', 'minimum': 0},
+    'patches': {
+      'type': 'array',
+      'items': {
+        'type': 'object',
+        'additionalProperties': false,
+        'properties': {
+          'id': {'type': 'string'},
+          'text': {'type': 'string'},
+          'bind': {'type': 'string'},
+          'value': {
+            'type': ['string', 'number', 'boolean', 'null'],
+          },
+        },
+      },
+    },
+  },
+};
+
+/// The four tool definitions, in fixed order.
 List<Map<String, Object?>> buildHudToolSchemas() {
   final all = List<String>.of(hudWireComponentTypes);
   final render = all.where((t) => !_decisionOnlyTypes.contains(t)).toList();
@@ -90,10 +118,9 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'table; plan progress -> checklist; state -> status; otherwise '
           'text. Rules: one glance (about eight short lines), at most one '
           'focus element, each status once, no decorative containers, no '
-          'chart for a single value. Change live values with ui.update '
-          'patches on bound text, not by resending; every render needs a '
-          'larger revision. Read the ui.rendered reply and apply each lint '
-          'fix.',
+          'chart for a single value. Every render needs a larger revision; '
+          'change a ticking value with hud_update instead of re-rendering. '
+          'Read the ui.rendered reply and apply each lint fix.',
       render,
       full: true,
     ),
@@ -109,6 +136,22 @@ List<Map<String, Object?>> buildHudToolSchemas() {
       all,
       full: true,
     ),
+    {
+      'name': 'hud_update',
+      'description':
+          'Change values on a document already rendered, without a page '
+          'rebuild. Send the same documentId with a larger revision and '
+          'patches: {id, text} replaces the text of a text component '
+          '(including a table with 3-4 columns or a checklist); {bind, '
+          'value} sets a data-model path that bound text components show. '
+          'Use it for ticking numbers: render the number as a text component '
+          'with a bind, then patch the bind. Other component types cannot be '
+          'patched yet; re-render them with hud_render and a larger revision. '
+          'See docs/glass-driver/AGENT_HUD_GUIDE.md; '
+          'contractRevision $hudContractRevision.',
+      'input_schema': _updateSchema,
+      'x-contract-revision': hudContractRevision,
+    },
     tool(
       'hud_preview',
       'Render a document to a PNG and lint findings without touching the '

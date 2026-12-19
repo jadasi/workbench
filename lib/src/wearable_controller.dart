@@ -844,6 +844,9 @@ base class WearableController extends ChangeNotifier
   String? get conversationLoadError =>
       _sharedAudioExportStore.conversationLoadError;
   bool get conversationAnalysisEnabled => _conversationAnalysis.enabled;
+
+  /// Whether the agent-driven HUD (slice mode) owns the glasses display.
+  bool get sliceModeEnabled => _sliceModeEnabled;
   bool get conversationAnalysisStarting => _conversationAnalysis.isStarting;
   bool get conversationAnalysisResetting => _conversationAnalysis.isResetting;
   bool get conversationAnalysisReady => _conversationAnalysis.isReady;
@@ -2177,6 +2180,7 @@ base class WearableController extends ChangeNotifier
       return;
     }
     _sliceModeEnabled = enabled;
+    _safeNotify();
     addLog(
       'Glass HUD',
       '[WorkBench][SliceMode] state=${enabled ? 'enabled' : 'disabled'}',

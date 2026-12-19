@@ -34,10 +34,11 @@ void main() {
     expect(committed, renderHudToolSchemaJson());
   });
 
-  test('three tools with contract revision', () {
+  test('four tools with contract revision', () {
     expect(tools.map((t) => t['name']), [
       'hud_render',
       'hud_decide',
+      'hud_update',
       'hud_preview',
     ]);
     for (final t in tools) {
@@ -56,7 +57,7 @@ void main() {
   });
 
   test('type enums are subsets; render excludes choice and confirm', () {
-    for (final t in tools) {
+    for (final t in tools.where((t) => t['name'] != 'hud_update')) {
       final enumValues =
           (t['input_schema']['properties']['components']['items']['properties']['type']['enum']
                   as List)
@@ -85,5 +86,19 @@ void main() {
       });
     }
     expect(optional, lessThanOrEqualTo(24));
+  });
+
+  test('a hud_update input is a valid ui.update envelope', () {
+    final input = <String, dynamic>{
+      'documentId': 'status-card',
+      'revision': 2,
+      'patches': [
+        {'id': 'stat', 'text': 'CPU 63%'},
+        {'bind': 'metrics.queue', 'value': 4},
+      ],
+    };
+    final parsed = parseHudWireInbound({'type': 'ui.update', ...input});
+    expect(parsed, isA<UiUpdateMessage>());
+    expect((parsed! as UiUpdateMessage).patches, hasLength(2));
   });
 }

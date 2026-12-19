@@ -75,13 +75,17 @@ Future<void> main(List<String> args) async {
     cases = cases.take(limit).toList();
   }
   final system = File(_guidePath).readAsStringSync();
-  final tools = [
-    for (final tool
-        in jsonDecode(File(_schemaPath).readAsStringSync()) as List)
+  final schemas = jsonDecode(File(_schemaPath).readAsStringSync()) as List;
+  final tools = <Map<String, Object?>>[
+    for (final (index, tool) in schemas.indexed)
       {
         'name': (tool as Map)['name'],
         'description': tool['description'],
         'input_schema': tool['input_schema'],
+        // One breakpoint after the last tool caches the guide (system) and
+        // every tool definition across all cases and repair turns.
+        if (index == schemas.length - 1)
+          'cache_control': {'type': 'ephemeral'},
       },
   ];
 
@@ -191,6 +195,7 @@ Future<_CaseRun> _runCase(
   var outputTokens = 0;
   String? stopReason;
   String? toolName;
+  var servedByFallback = false;
 
   for (var attempt = 0; attempt <= repairs; attempt++) {
     final response = await _post(
@@ -215,6 +220,16 @@ Future<_CaseRun> _runCase(
       outputTokens += (usage['output_tokens'] as num? ?? 0).toInt();
     }
     stopReason = response['stop_reason'] as String?;
+    // Record when a fallback model served the turn, so a baseline is never
+    // credited to the wrong model.
+    final blocks = response['content'] as List? ?? const [];
+    final iterations = usage is Map ? usage['iterations'] as List? : null;
+    if (blocks.any((block) => block is Map && block['type'] == 'fallback') ||
+        (iterations ?? const []).any(
+          (step) => step is Map && step['type'] == 'fallback_message',
+        )) {
+      servedByFallback = true;
+    }
     if (stopReason == 'refusal' || stopReason == 'max_tokens') {
       break;
     }
@@ -261,6 +276,7 @@ Future<_CaseRun> _runCase(
       'caseId': evalCase.id,
       'intent': evalCase.intent,
       'stopReason': stopReason,
+      'servedByFallback': servedByFallback,
       'tool': toolName,
       'firstTryValid': first?.schemaValid ?? false,
       'validAfterRepairs': last?.schemaValid ?? false,

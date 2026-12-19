@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 3 (2026-12-19). This is the agent-facing guide to
+STATUS: contract revision 4 (2026-12-19). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -22,12 +22,13 @@ contract revision, the component list, the limits, and whether the HUD is
 active (`sliceMode`). If `sliceMode` is false, renders are rejected with
 `sliceModeOff`; previews still work.
 
-## Three tools
+## Four tools
 
 | Tool | Use it to | Wire |
 |---|---|---|
 | `hud_render` | Show information | `ui.render` |
 | `hud_decide` | Ask the wearer to approve or choose | `decision.request` |
+| `hud_update` | Change values on a rendered document without a rebuild | `ui.update` |
 | `hud_preview` | See a PNG and lint findings before rendering | `ui.preview` |
 
 Only `hud_decide` may carry `choice` or `confirm`. Nothing else collects a
@@ -57,7 +58,8 @@ Work down this list and stop at the first match.
 
 1. **Approve or choose?** Use `hud_decide` with `confirm` or `choice`.
    Always. Never fake a decision with text and gestures.
-2. **One number?** Use `data` with `value` (rendered as a stat).
+2. **One number?** Use `data` with `value` (rendered as a stat). If it
+   ticks every few seconds, see Live values.
 3. **A trend over time?** Use `data` with `series`. The phone picks a
    sparkline, or a stat with a trend line when you also send `value`.
 4. **Ranking or comparison?** Use `data` with `ranking`.
@@ -93,18 +95,24 @@ follow the limits below.
 
 ## Live values
 
-Do not resend a document to change a number. Bind text to the data model
-and patch it:
+Only text can be patched in place today. Pick by how often the value
+changes:
 
-1. Send the document with a `dataModel` and a text component with
-   `"bind": "metrics.queue"`.
-2. Send `ui.update` with `{"bind": "metrics.queue", "value": 4}` and a
-   higher `revision`.
+- **It ticks (every few seconds): use `hud_update`.** Render the number as
+  a `text` component with a `bind`, not as `data`, then patch the bind:
+  1. `hud_render` with `"dataModel": {"metrics": {"queue": 3}}` and a
+     component `{"id": "queue", "type": "text", "bind": "metrics.queue",
+     "props": {"text": "Queue 3"}}`.
+  2. `hud_update` with `{"bind": "metrics.queue", "value": 4}` and a larger
+     `revision`.
+- **It changes now and then: re-render.** Send `hud_render` again with the
+  same `documentId` and a larger `revision`. This is how `data`, figures,
+  and lists change, because they cannot be patched yet.
 
 A `{"id": <componentId>, "text": ...}` patch replaces the text of a text
-component, including a `table` with three or more columns and a
-`checklist`. Every `ui.render` and `ui.update` needs a `revision` larger
-than the last one for that `documentId`.
+component, including a `table` with three or four columns and a
+`checklist`. Every render and update needs a `revision` larger than the
+last one for that `documentId`.
 
 ## Components
 

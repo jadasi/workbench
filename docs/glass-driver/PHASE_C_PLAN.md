@@ -20,7 +20,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C4d eval | Offline layer done (50 cases, all references pass). Model layer written, **not run: needs owner approval and credentials** | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
 | C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
 
-Contract revision is 3.
+Contract revision is 4.
 
 ## Direction
 
@@ -204,9 +204,9 @@ Research basis: `GENERATIVE_UI_RESEARCH.md`. Its main findings:
 
 ### C4a — agent-facing contract (docs plus generated schema)
 
-- **Three tools, not one per component**, mapping onto existing envelopes:
-  `hud_render` → `ui.render`/`ui.update`, `hud_decide` → `decision.request`,
-  `hud_preview` → `ui.preview`. Keeping decisions in their own tool makes the
+- **Four tools, not one per component**, mapping onto existing envelopes:
+  `hud_render` → `ui.render`, `hud_update` → `ui.update`, `hud_decide` →
+  `decision.request`, `hud_preview` → `ui.preview`. Keeping decisions in their own tool makes the
   §7.1 rule ("nothing else may collect a decision") structural and auditable.
 - **Tool schema separate from wire schema.** The wire stays the pinned
   nested tree. Strict tool-use grammars reject recursive or `oneOf` schemas
@@ -221,9 +221,11 @@ Research basis: `GENERATIVE_UI_RESEARCH.md`. Its main findings:
 - **Keep the existing A2UI-style structure/data split.** The flat tool schema
   matches A2UI's adjacency list, while the wire tree, `dataModel`, `bind`, and
   `ui.update` patches stay as pinned in Phase B. The contract teaches agents
-  to put live values in the data model, bind text to them, and tick them with
-  data patches, never by resending the document. The eval scores
-  full-document resends of a live value as a failure.
+  to put ticking values in the data model, bind text to them, and tick them
+  with `hud_update` data patches instead of resending the document. Binding
+  covers text only until `stat` binding lands after C2. The single-turn eval
+  does not observe update behavior; a multi-turn update case is a C4d
+  follow-up.
 - **Contract revision.** The tool descriptions, schema, and guide carry one
   contract revision, which the eval records and which C0's
   `ui.capabilities` advertises.

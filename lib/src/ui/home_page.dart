@@ -807,6 +807,26 @@ final class _HomePageState extends State<HomePage> {
               'Glasses display',
               style: Theme.of(context).textTheme.titleMedium,
             ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Agent HUD'),
+              subtitle: Text(
+                controller.sliceModeEnabled
+                    ? 'On · connected agents drive the glasses display'
+                    : 'Off · the standard glasses display is shown',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              value: controller.sliceModeEnabled,
+              // Turning on needs a glasses link; turning off is always
+              // allowed so the standard display can return immediately.
+              onChanged:
+                  _busy || (!g2.isConnected && !controller.sliceModeEnabled)
+                  ? null
+                  : (enabled) => setState(
+                      () => controller.setSliceModeEnabled(enabled),
+                    ),
+            ),
             const SizedBox(height: 12),
             TextField(
               controller: _displayTextController,
