@@ -770,3 +770,19 @@ and the title row.
   stayed up. Image writes took 19–46 ms each.
 - Multi-container text upgrades now carry the container name (SDK contract)
   as well as the id.
+
+### C2 agent picture on hardware (app 1.0.0+222)
+
+`image` scenario: a synthetic 240×180 PNG (a radial disc with rings at radii
+24, 48, and 72 px) sent as an `image` component with `fit: contain`, plus a
+text note ticked in place 20 times at 2 s.
+
+- Passed: the picture showed as one 171×128 image container beside the note
+  (wearer saw the disc and two rings; the radius-24 ring is nearly the same
+  level as the disc there, so two standing out is the expected render), all
+  20 ticks updated in place, all 21 messages were acknowledged, and the link
+  stayed up.
+- The dithered picture took 178 ms to write against 19–46 ms for a figure
+  container: Floyd–Steinberg noise defeats most of LZ4. Fine for pictures
+  that change rarely; pictures should not be re-sent on a tick, and the
+  driver's bitmap reuse across in-place text updates keeps them from being.
