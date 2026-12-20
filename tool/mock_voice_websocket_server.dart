@@ -69,6 +69,7 @@ void _serveSocket(
   bool decisionReject = false,
 }) {
   var eventId = 0;
+  void Function()? startScenario;
   socket.add(
     jsonEncode(<String, Object>{
       'type': 'connection.ready',
@@ -96,18 +97,28 @@ void _serveSocket(
     if (script == null) {
       stdout.writeln('mock_hud_scenario_unknown scenario=$hudScenario');
     } else {
-      for (final step in script) {
-        Future<void>.delayed(
-          Duration(milliseconds: step.step * hudStepDelay.inMilliseconds),
-          () {
-            if (socket.readyState != WebSocket.open) {
-              return;
-            }
-            final type = step.message['type'];
-            stdout.writeln('hud_push_sent step=${step.step} type=$type');
-            socket.add(jsonEncode(step.message));
-          },
-        );
+      startScenario = () {
+        startScenario = null;
+        stdout.writeln('hud_scenario_started scenario=$hudScenario');
+        for (final step in script) {
+          Future<void>.delayed(
+            Duration(milliseconds: step.step * hudStepDelay.inMilliseconds),
+            () {
+              if (socket.readyState != WebSocket.open) {
+                return;
+              }
+              final type = step.message['type'];
+              stdout.writeln('hud_push_sent step=${step.step} type=$type');
+              socket.add(jsonEncode(step.message));
+            },
+          );
+        }
+      };
+      // The phone rejects HUD documents while Agent HUD is off, so by
+      // default the script waits for ui.capabilities with sliceMode true.
+      // MOCK_HUD_WAIT_SLICE=0 pushes on connect instead.
+      if (environment['MOCK_HUD_WAIT_SLICE'] == '0') {
+        startScenario!();
       }
     }
   }
@@ -190,6 +201,9 @@ void _serveSocket(
         'slice_mode=${decoded['sliceMode']} '
         'components=${components is List ? components.length : 0}',
       );
+      if (decoded['sliceMode'] == true) {
+        startScenario?.call();
+      }
       return;
     }
     if (type == 'ui.rendered') {
