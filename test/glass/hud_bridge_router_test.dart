@@ -166,6 +166,22 @@ void main() {
     expect(arbiter.queuedCount, 0);
   });
 
+  test('every re-render of one document id is acknowledged', () async {
+    router.endpointReady('ep-a', resumed: false);
+    // Paced like the hardware stress run: each render completes before the
+    // next arrives (renders that overlap share one acknowledgement).
+    for (var i = 1; i <= 4; i++) {
+      await router.handleInbound(
+        'ep-a',
+        cardRenderJson(revision: i, statText: 'Rebuild $i'),
+      );
+      await pumpEventQueue();
+    }
+    final rendered = outbound.of('ep-a', 'ui.rendered');
+    expect(rendered, hasLength(4));
+    expect(rendered.every((m) => m['status'] == 'rendered'), isTrue);
+  });
+
   test('a resumed connection keeps its documents', () async {
     router.endpointReady('ep-a', resumed: false);
     await router.handleInbound('ep-a', pagedTextJson(revision: 3));

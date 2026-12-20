@@ -176,6 +176,23 @@ void main() {
       );
     });
 
+    test('re-renders without a nonce are never deduped', () async {
+      // C1 hardware (build 216): nonce-less ui.render documents all shared
+      // the key `id#`, so 119 of 120 rebuilds were ignored.
+      final renders = <ArbiterRender>[];
+      final subscription = arbiter.renders.listen(renders.add);
+      for (var i = 0; i < 5; i++) {
+        arbiter.submit(textDoc(documentId: 'doc', lines: 2 + i % 2));
+      }
+      await pump();
+      expect(renders, hasLength(5));
+      expect(
+        warnings.where((w) => w.startsWith('duplicate submission')),
+        isEmpty,
+      );
+      await subscription.cancel();
+    });
+
     test('same documentId with a new nonce replaces in place', () async {
       final renders = <ArbiterRender>[];
       final subscription = arbiter.renders.listen(renders.add);

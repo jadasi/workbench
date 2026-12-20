@@ -282,14 +282,21 @@ final class DisplayArbiter implements HudSurface {
       return;
     }
 
-    final nonceKey = '${document.documentId}#${document.nonce ?? ''}';
-    if (_recentNonceKeys.contains(nonceKey)) {
-      onWarning?.call('duplicate submission ignored: $nonceKey');
-      return;
-    }
-    _recentNonceKeys.add(nonceKey);
-    if (_recentNonceKeys.length > 32) {
-      _recentNonceKeys.removeAt(0);
+    // Replay protection applies only to documents that carry a nonce.
+    // Without one every re-render of an id shared the key `id#`, so all
+    // renders after the first were dropped as duplicates (C1 hardware:
+    // 119 of 120). Revision ordering is enforced upstream by the wire layer.
+    final nonce = document.nonce;
+    if (nonce != null && nonce.isNotEmpty) {
+      final nonceKey = '${document.documentId}#$nonce';
+      if (_recentNonceKeys.contains(nonceKey)) {
+        onWarning?.call('duplicate submission ignored: $nonceKey');
+        return;
+      }
+      _recentNonceKeys.add(nonceKey);
+      if (_recentNonceKeys.length > 32) {
+        _recentNonceKeys.removeAt(0);
+      }
     }
 
     final current = _currentDocument;
