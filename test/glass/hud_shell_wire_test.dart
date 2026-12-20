@@ -354,4 +354,41 @@ void main() {
       expect(arbiter.pendingDecisionCount, 1);
     });
   });
+
+  group('mock scenarios', () {
+    test('home publishes three widgets then refreshes the first', () async {
+      final script = hudScenarioScript('home', liveTicks: 3)!;
+      expect(script.length, 6);
+      for (final step in script) {
+        await router.handleInbound('ep-a', step.message);
+      }
+      await pump();
+      expect(arbiter.widgetCountFor('h1'), 3);
+      // Refreshes arrived faster than the 8 s limit, so they coalesced.
+      final statuses = outbound
+          .of('ep-a', 'ui.rendered')
+          .map((m) => m['status'])
+          .toList();
+      expect(statuses, contains('deferred'));
+    });
+
+    test(
+      'spaces: focus, then an alert over it, then back, then home',
+      () async {
+        final script = hudScenarioScript('spaces')!;
+        Future<String?> after(int index) async {
+          await router.handleInbound('ep-a', script[index].message);
+          await pump();
+          return arbiter.currentDocument?.documentId
+              .split(hudScopeSeparator)
+              .last;
+        }
+
+        expect(await after(0), 'status-card');
+        expect(await after(1), 'alert-doc');
+        expect(await after(2), 'status-card', reason: 'focus returns');
+        expect(await after(3), seedDocumentId);
+      },
+    );
+  });
 }

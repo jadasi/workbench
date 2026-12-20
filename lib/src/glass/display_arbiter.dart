@@ -1450,6 +1450,17 @@ final class DisplayArbiter implements HudSurface {
         }
         continue;
       }
+      if (a is HudFooterBlock && b is HudFooterBlock) {
+        // Footer text cannot be patched in place: equal footers are no
+        // change, anything else rebuilds.
+        if (a.elementId.value == b.elementId.value &&
+            a.source == b.source &&
+            a.freshness == b.freshness &&
+            a.hints.length == b.hints.length) {
+          continue;
+        }
+        return null;
+      }
       final aKids = _childrenOf(a);
       final bKids = _childrenOf(b);
       if (aKids != null &&
@@ -1569,10 +1580,15 @@ final class DisplayArbiter implements HudSurface {
     final builder = homeBuilder;
     if (builder != null) {
       try {
-        builder(
-          SeedWidgetView(document: document, position: 1, total: 1),
+        final home = builder(
+          SeedWidgetView(document: document, position: 2, total: 2),
           0,
         );
+        // A widget must fit the home screen on one page: swipes move
+        // between widgets there, so a page turn would have no gesture.
+        if (compiler.compile(home, now: _now()).pageCount > 1) {
+          return 'too-tall';
+        }
       } on HudValidationException {
         return 'too-large';
       }

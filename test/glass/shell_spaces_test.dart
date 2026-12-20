@@ -564,7 +564,7 @@ void main() {
             textDoc(
               scoped('h1', 'w'),
               space: HudSpace.glance,
-              blockId: 'seed-time',
+              blockId: 'seed-status',
             ),
           ),
           HudSubmitOutcome.rejected,
@@ -632,10 +632,10 @@ void main() {
       await pump();
       expect(renderCount(), renders);
       expect(updateCount(), updates + 1);
-      final time = arbiter.currentDocument!.blocks
+      final status = arbiter.currentDocument!.blocks
           .whereType<HudTextBlock>()
-          .firstWhere((b) => b.elementId.value == 'seed-time');
-      expect(time.text, '12:31');
+          .firstWhere((b) => b.elementId.value == seedStatusElementId);
+      expect(status.text, startsWith('12:31\n'));
     });
 
     test('a capture change is a text update', () async {
@@ -644,10 +644,10 @@ void main() {
       arbiter.refreshHome();
       await pump();
       expect(renderCount(), renders);
-      final capture = arbiter.currentDocument!.blocks
+      final status = arbiter.currentDocument!.blocks
           .whereType<HudTextBlock>()
-          .firstWhere((b) => b.elementId.value == 'seed-capture');
-      expect(capture.text, 'Mics off');
+          .firstWhere((b) => b.elementId.value == seedStatusElementId);
+      expect(status.text, contains('Mics off'));
     });
 
     test('an unchanged seed sends nothing', () async {
@@ -671,9 +671,11 @@ void main() {
           .map((b) => b.text)
           .join('|');
       expect(texts, contains('12:30'));
-      expect(texts, contains('Mics streaming'));
-      expect(texts, contains('1 connected · 0 queued'));
-      expect(texts, contains('Say "Hey" and an agent name'));
+      expect(texts, contains('Mics streaming · 1 connected · 0 queued'));
+      final footer = arbiter.currentDocument!.blocks
+          .whereType<HudFooterBlock>()
+          .single;
+      expect(footer.source, seedGenericReachHint);
     });
   });
 
@@ -837,8 +839,8 @@ void g2SeedTests() {
         leaseId: lease.lease!.leaseId,
       );
       final result = await g2.updateText(
-        'seed-time',
-        '12:31',
+        seedStatusElementId,
+        '12:31\nGlasses on 88% · Ring on · Phone on\nMics streaming · 2 connected · 0 queued',
         leaseId: lease.lease!.leaseId,
       );
       expect(result.status, GlassOperationStatus.appliedInPlace);

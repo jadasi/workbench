@@ -19,6 +19,9 @@ import 'hud_document.dart';
 /// anything an agent shows preempts it, and it returns when that ends.
 const String seedDocumentId = 'seed';
 
+/// The id of the seed's status block: time, links, capture, and agents.
+const String seedStatusElementId = 'seed-status';
+
 /// Reserved element-id prefix for the seed's own chrome. A glance widget may
 /// not use it, so a widget can never collide with the seed.
 const String seedElementPrefix = 'seed-';
@@ -103,42 +106,34 @@ HudDocument seedDocument({
   final reach = wake == null || wake.trim().isEmpty
       ? seedGenericReachHint
       : 'Say "$wake"';
+  final agents =
+      '${snapshot.agentsConnected} connected · '
+      '${snapshot.decisionsQueued} queued';
   return HudDocument(
     documentId: seedDocumentId,
-    title: 'Home',
     priority: HudPriority.p3Ambient,
     nonce: nonce,
     blocks: <HudBlock>[
+      // One block, three lines: the compiler spaces blocks apart, and one
+      // block keeps the whole chrome to three rows and one in-place update.
       HudTextBlock(
-        elementId: HudElementId.parse('${seedElementPrefix}time'),
-        text: seedTimeText(snapshot.now),
+        elementId: HudElementId.parse(seedStatusElementId),
+        text:
+            '${seedTimeText(snapshot.now)}\n'
+            '$links\n'
+            '${snapshot.capturing ? 'Mics streaming' : 'Mics off'} · $agents',
         style: HudTextStyle.title,
       ),
-      HudTextBlock(
-        elementId: HudElementId.parse('${seedElementPrefix}links'),
-        text: links,
-      ),
-      HudTextBlock(
-        elementId: HudElementId.parse('${seedElementPrefix}capture'),
-        text: snapshot.capturing ? 'Mics streaming' : 'Mics off',
-      ),
-      HudTextBlock(
-        elementId: HudElementId.parse('${seedElementPrefix}agents'),
-        text:
-            '${snapshot.agentsConnected} connected · '
-            '${snapshot.decisionsQueued} queued',
-      ),
       if (widget != null) ...widget.document.blocks,
-      if (widget != null && widget.total > 1)
-        HudTextBlock(
-          elementId: HudElementId.parse('${seedElementPrefix}widget-position'),
-          text: '${widget.position} of ${widget.total} · swipe',
-          style: HudTextStyle.caption,
-        ),
-      HudTextBlock(
-        elementId: HudElementId.parse('${seedElementPrefix}reach'),
-        text: reach,
-        style: HudTextStyle.caption,
+      // The footer row carries the reach hint, and the widget position when
+      // there is more than one widget. It is provenance-style text, so it
+      // costs no body row.
+      HudFooterBlock(
+        elementId: HudElementId.parse('${seedElementPrefix}footer'),
+        source: reach,
+        freshness: widget != null && widget.total > 1
+            ? '${widget.position} of ${widget.total} · swipe'
+            : null,
       ),
     ],
   );

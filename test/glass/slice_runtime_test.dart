@@ -62,10 +62,13 @@ void main() {
       wakePhrase: wake,
     );
 
-    String text(HudDocument document, String id) => document.blocks
+    String status(HudDocument document) => document.blocks
         .whereType<HudTextBlock>()
-        .firstWhere((block) => block.elementId.value == id)
+        .firstWhere((block) => block.elementId.value == seedStatusElementId)
         .text;
+
+    HudFooterBlock footer(HudDocument document) =>
+        document.blocks.whereType<HudFooterBlock>().single;
 
     test('shows time, links, capture, agent counts, and a reach hint', () {
       final document = seedDocument(
@@ -74,14 +77,12 @@ void main() {
       );
       expect(document.documentId, seedDocumentId);
       expect(document.priority, HudPriority.p3Ambient);
-      expect(text(document, 'seed-time'), '09:05');
-      expect(
-        text(document, 'seed-links'),
+      expect(status(document).split('\n'), <String>[
+        '09:05',
         'Glasses on 42% · Ring off · Phone on',
-      );
-      expect(text(document, 'seed-capture'), 'Mics streaming');
-      expect(text(document, 'seed-agents'), '2 connected · 1 queued');
-      expect(text(document, 'seed-reach'), 'Say "Hey Bench"');
+        'Mics streaming · 2 connected · 1 queued',
+      ]);
+      expect(footer(document).source, 'Say "Hey Bench"');
     });
 
     test('every state carries a text label', () {
@@ -95,10 +96,41 @@ void main() {
         ),
         nonce: 'n',
       );
-      expect(text(document, 'seed-links'), contains('Glasses off'));
-      expect(text(document, 'seed-capture'), 'Mics off');
-      expect(text(document, 'seed-agents'), '0 connected · 0 queued');
-      expect(text(document, 'seed-reach'), seedGenericReachHint);
+      final lines = status(document).split('\n');
+      expect(lines[1], contains('Glasses off'));
+      expect(lines[2], 'Mics off · 0 connected · 0 queued');
+      expect(footer(document).source, seedGenericReachHint);
+    });
+
+    test('the widget position rides in the footer when there are several',
+        () {
+      final widget = SeedWidgetView(
+        document: HudDocument(
+          documentId: 'w',
+          space: HudSpace.glance,
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: HudElementId.parse('v'), text: 'x'),
+          ],
+        ),
+        position: 2,
+        total: 3,
+      );
+      final document = seedDocument(
+        snapshot: snapshot(),
+        widget: widget,
+        nonce: 'n',
+      );
+      expect(footer(document).freshness, '2 of 3 · swipe');
+      final single = seedDocument(
+        snapshot: snapshot(),
+        widget: SeedWidgetView(
+          document: widget.document,
+          position: 1,
+          total: 1,
+        ),
+        nonce: 'n',
+      );
+      expect(footer(single).freshness, isNull);
     });
 
     test('the clock text has a fixed width so a tick never reflows', () {
@@ -213,10 +245,10 @@ void main() {
       clock = clock.add(const Duration(minutes: 1));
       runtime.refreshSeed();
       await pumpEventQueue();
-      final time = runtime.arbiter!.currentDocument!.blocks
+      final status = runtime.arbiter!.currentDocument!.blocks
           .whereType<HudTextBlock>()
-          .firstWhere((block) => block.elementId.value == 'seed-time');
-      expect(time.text, seedTimeText(clock));
+          .firstWhere((block) => block.elementId.value == seedStatusElementId);
+      expect(status.text, startsWith(seedTimeText(clock)));
       expect(
         driver.lastOperationOfType(MockDriverOperationKind.updateText),
         isNotNull,

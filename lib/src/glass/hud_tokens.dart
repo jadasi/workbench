@@ -214,9 +214,11 @@ abstract final class HudTokens {
   /// Widgets one endpoint may own on the home screen.
   static const int widgetsPerEndpointMax = 8;
 
-  /// Components (counting nested ones) one widget may hold: about three
-  /// short lines under the seed's chrome.
-  static const int widgetMaxBlocks = 6;
+  /// Components (counting nested ones) one widget may hold. The home
+  /// screen has room for about two short text blocks under the seed's
+  /// chrome; the arbiter also compiles the home screen and refuses a widget
+  /// that would need a second page.
+  static const int widgetMaxBlocks = 3;
 
   /// Widgets across every endpoint.
   static const int widgetsTotalMax = 24;

@@ -216,6 +216,12 @@ void _serveSocket(
       );
       return;
     }
+    if (type == 'ui.event') {
+      // Contract revision 8: wearer actions that are not decisions. Log the
+      // kind only; ids stay out of the output.
+      stdout.writeln('hud_event_received kind=${decoded['kind']}');
+      return;
+    }
     if (type == 'ui.preview.result') {
       final png = decoded['png'];
       stdout.writeln(

@@ -89,6 +89,10 @@ const int simulatedAgentSelectorFixtureCount = 4;
 /// value persists the wearer's last toggle across restarts.
 const String agentHudPreferenceKey = 'agent_hud_enabled';
 
+/// Whether Agent HUD starts on: the stored choice, else on (Phase D1).
+bool agentHudEnabledAtStartup(SharedPreferences preferences) =>
+    preferences.getBool(agentHudPreferenceKey) ?? true;
+
 @visibleForTesting
 void openSimulatedAgentSelectorFixture(G2AgentHistoryState state, int fixture) {
   if (fixture < 0 || fixture >= simulatedAgentSelectorFixtureCount) {
@@ -1062,7 +1066,7 @@ base class WearableController extends ChangeNotifier
     rememberedG2Serial = preferences.getString('remembered_g2_serial');
     rememberedR1Id = preferences.getString('remembered_r1_id');
     // Agent HUD defaults on and persists (Phase D1); the toggle turns it off.
-    if (preferences.getBool(agentHudPreferenceKey) ?? true) {
+    if (agentHudEnabledAtStartup(preferences)) {
       setSliceModeEnabled(true, persist: false);
     }
     await preferences.remove('r1_direct_input_mode');
