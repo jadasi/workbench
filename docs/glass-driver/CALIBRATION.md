@@ -715,3 +715,36 @@ formal audio-test connect/disconnect preflight, which was not run as part of
 these HUD rounds.
 Open contract question: a queued render currently sends no `ui.rendered`;
 a `queued` status would need a contract revision.
+
+## P23 — Multiple containers (C2, app 1.0.0+218)
+
+Payload: one event-capture container, a 576×32 header text container (id 1),
+and 288×128 image containers with ids 11–14 (`p23-img1`…`p23-img4`) in a 2×2
+grid below the header, sent with `rebuildMultiContainerPage` (page field 1 =
+total container count) and per-container LZ4 fragments at 0/40 ms pacing
+with a 100 ms floor between images.
+
+| Step | Result (owner, authoritative) |
+| --- | --- |
+| 1. Header + two image containers | Both tiles rendered |
+| 2. Header + four image containers | All four tiles rendered |
+| 3. Header text update only (`updateContainerText`, id 1) | Text changed; all four tiles stayed |
+| 4. Replace tile 3 only | Tile 3 changed; tiles 1, 2, and 4 stayed |
+| 5. Gestures on the page | Tap, swipe (through the event-capture container), and hold start/release all reached the phone |
+
+Image write times: 27/39 ms (step 1), 20/39/34/31 ms (step 2), 38 ms (step 4)
+per 288×128 LZ4 tile, far below the 7.2 KB/s planning bound.
+
+The page left the screen during step 5 because the inherited tap policy
+(Agent HUD off) opened the history selector, not because of the firmware.
+
+Consequences:
+
+- Up to four image containers per page work on the direct-BLE path, with
+  ids and names unique per page and kept clear of `img-10`.
+- In-place text updates and single-container image updates leave every
+  other container standing, so figure pages update without a rebuild:
+  `G2HudPageSink.inPlaceMultiContainer` is on, and G2 sets
+  `rasterFigures: true`.
+- A 32 px-tall text container renders one firmware text line.
+- Gestures keep working on multi-container pages.

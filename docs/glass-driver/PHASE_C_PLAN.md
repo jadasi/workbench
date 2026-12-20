@@ -12,7 +12,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 |---|---|---|
 | C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
 | C1 hardware validation | Passed on 217 except the formal connect/disconnect preflight (item 1) | `CALIBRATION.md` § C1 |
-| C2 image path | Not started; C1 page-channel behavior is now proven | — |
+| C2 image path | In progress: multi-container pages qualified (P23); figure rasters live on G2 | `g2_page_plan.dart`, `hud_figure_raster.dart`, CALIBRATION P23 |
 | C3 token finalization | Owner-gated; C1 findings are in | — |
 | C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |

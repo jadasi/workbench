@@ -55,6 +55,8 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     inPlaceTextUpdate: true,
     inPlaceImageUpdate: true,
     titleFooterRow: true,
+    // C2, qualified by CALIBRATION.md P23 (app 1.0.0+218).
+    rasterFigures: true,
   ),
   cellWidthPixels: 12,
   cellHeightPixels: 32,

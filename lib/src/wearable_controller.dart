@@ -2194,7 +2194,11 @@ base class WearableController extends ChangeNotifier
       _glassesStatusQueue.setSliceHold(true);
       // A deactivated runtime disposed its driver, so every activation
       // builds a fresh driver + runtime pair.
-      final driver = G2GlassDriver(sink: G2HudPageSink(connection: g2));
+      // P23 (CALIBRATION.md): text and single-image updates leave the other
+      // containers standing, so same-shape figure pages update in place.
+      final driver = G2GlassDriver(
+        sink: G2HudPageSink(connection: g2, inPlaceMultiContainer: true),
+      );
       final runtime = GlassSliceRuntime(
         driver: driver,
         handleGesture: driver.handleGesture,
