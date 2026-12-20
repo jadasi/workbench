@@ -26,6 +26,7 @@ final class GlassCapabilities {
     this.inPlaceTextUpdate = false,
     this.inPlaceImageUpdate = false,
     this.titleFooterRow = false,
+    this.rasterFigures = false,
   });
 
   /// Full-page text rendering at all (every glass driver must have this).
@@ -74,6 +75,12 @@ final class GlassCapabilities {
   /// compiler keeps that row free of content whenever a title is present.
   /// Without this, the last content row of every page is silently dropped.
   final bool titleFooterRow;
+
+  /// The driver rasterizes Tier 2 figures (`stat`, `spark`, `line`, `bar`)
+  /// into image containers (Phase C2). The compiler then gives each figure
+  /// the rows its raster needs instead of one text-fallback row. Off until
+  /// the multi-container page path is qualified on the device.
+  final bool rasterFigures;
 }
 
 /// A glyph measurement hook used by the compiler.

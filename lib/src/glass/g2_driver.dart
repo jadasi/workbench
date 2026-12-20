@@ -627,37 +627,8 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     );
   }
 
-  /// Text degradation of one element for the firmware text surface.
-  /// Figure kinds render their compiler-provided text fallback; image and
-  /// divider elements contribute no text (raster/visual paths).
-  List<String> _elementLines(LayoutElement element) {
-    switch (element.kind) {
-      case LayoutElementKind.list:
-      case LayoutElementKind.choice:
-        // Design system §5.3: text drivers render the decision frame's
-        // prompt (compiler `text`) above the stacked answers.
-        final prompt = element.text;
-        return <String>[
-          if (prompt != null && prompt.isNotEmpty) ...prompt.split('\n'),
-          for (final row in element.subRows)
-            '${row.selected ? '$_selectionMarker ' : '  '}${row.label}',
-        ];
-      case LayoutElementKind.keyValues:
-        return <String>[
-          for (final row in element.subRows)
-            row.value == null ? row.label : '${row.label}: ${row.value}',
-        ];
-      case LayoutElementKind.image:
-      case LayoutElementKind.divider:
-        return const <String>[];
-      default:
-        final text = element.text;
-        if (text == null || text.isEmpty) {
-          return const <String>[];
-        }
-        return text.split('\n');
-    }
-  }
+  List<String> _elementLines(LayoutElement element) =>
+      g2ElementTextLines(element);
 
   PageLayout _copyLayoutWithText(
     PageLayout layout,
@@ -761,5 +732,38 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     _lastBatteryLevel = status.level;
     _lastBatteryCharging = status.charging;
     _emit(GlassBatteryEvent(level: status.level, charging: status.charging));
+  }
+}
+
+/// Text degradation of one element for the firmware text surface, one
+/// string per row. Figure kinds render their compiler-provided text
+/// fallback; image and divider elements contribute no text (raster/visual
+/// paths). Shared by the full-page flattener and the C2 page planner.
+List<String> g2ElementTextLines(LayoutElement element) {
+  switch (element.kind) {
+    case LayoutElementKind.list:
+    case LayoutElementKind.choice:
+      // Design system §5.3: text drivers render the decision frame's
+      // prompt (compiler `text`) above the stacked answers.
+      final prompt = element.text;
+      return <String>[
+        if (prompt != null && prompt.isNotEmpty) ...prompt.split('\n'),
+        for (final row in element.subRows)
+          '${row.selected ? '$_selectionMarker ' : '  '}${row.label}',
+      ];
+    case LayoutElementKind.keyValues:
+      return <String>[
+        for (final row in element.subRows)
+          row.value == null ? row.label : '${row.label}: ${row.value}',
+      ];
+    case LayoutElementKind.image:
+    case LayoutElementKind.divider:
+      return const <String>[];
+    default:
+      final text = element.text;
+      if (text == null || text.isEmpty) {
+        return const <String>[];
+      }
+      return text.split('\n');
   }
 }

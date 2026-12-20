@@ -321,6 +321,27 @@ final class _CompileRun {
 
   int availableRows() => rows - cursor;
 
+  /// Rows a Tier 2 figure occupies. One text-fallback row unless the
+  /// driver rasterizes figures (C2), in which case the raster gets room
+  /// for its marks: never more than four rows (128 px fits one 144 px
+  /// image container).
+  int _figureRows(HudBlock block) {
+    if (!profile.capabilities.rasterFigures) {
+      return 1;
+    }
+    final wanted = switch (block) {
+      HudStatBlock(:final trend) => trend.length >= 2 ? 3 : 2,
+      HudSparkBlock() => 2,
+      HudLineBlock() => 4,
+      HudBarBlock(:final orientation, :final bars) =>
+        orientation == HudBarOrientation.vertical
+            ? 4
+            : bars.length.clamp(2, 4),
+      _ => 1,
+    };
+    return wanted > rows ? rows : wanted;
+  }
+
   void newPage() {
     pageIndex += 1;
     pageCount += 1;
@@ -964,7 +985,8 @@ final class _CompileRun {
         // than a placeholder.
 
       case HudStatBlock():
-        if (!reserve(1)) {
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
           break;
         }
         final valueText = block.unit == null
@@ -983,7 +1005,7 @@ final class _CompileRun {
               column: column,
               row: cursor,
               columnSpan: width,
-              rowSpan: 1,
+              rowSpan: figureRows,
             ),
             pageIndex: pageIndex,
             text: _fitLine(statParts.join(' '), width, metrics),
@@ -998,10 +1020,11 @@ final class _CompileRun {
             ),
           ),
         );
-        cursor += 1;
+        cursor += figureRows;
 
       case HudSparkBlock():
-        if (!reserve(1)) {
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
           break;
         }
         final sparkMin = block.series.reduce((a, b) => a < b ? a : b);
@@ -1016,7 +1039,7 @@ final class _CompileRun {
               column: column,
               row: cursor,
               columnSpan: width,
-              rowSpan: 1,
+              rowSpan: figureRows,
             ),
             pageIndex: pageIndex,
             text: _fitLine(
@@ -1034,10 +1057,11 @@ final class _CompileRun {
             ),
           ),
         );
-        cursor += 1;
+        cursor += figureRows;
 
       case HudLineBlock():
-        if (!reserve(1)) {
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
           break;
         }
         final lineSummaries = block.series.map((series) {
@@ -1054,7 +1078,7 @@ final class _CompileRun {
               column: column,
               row: cursor,
               columnSpan: width,
-              rowSpan: 1,
+              rowSpan: figureRows,
             ),
             pageIndex: pageIndex,
             text: _fitLine(lineSummaries, width, metrics),
@@ -1070,10 +1094,11 @@ final class _CompileRun {
             ),
           ),
         );
-        cursor += 1;
+        cursor += figureRows;
 
       case HudBarBlock():
-        if (!reserve(1)) {
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
           break;
         }
         final topBar =
@@ -1086,7 +1111,7 @@ final class _CompileRun {
               column: column,
               row: cursor,
               columnSpan: width,
-              rowSpan: 1,
+              rowSpan: figureRows,
             ),
             pageIndex: pageIndex,
             text: _fitLine(
@@ -1111,7 +1136,7 @@ final class _CompileRun {
             ),
           ),
         );
-        cursor += 1;
+        cursor += figureRows;
 
       // Containers never reach this method: compileBlock dispatches them
       // first. The cases exist for exhaustiveness; a container that somehow
