@@ -115,39 +115,27 @@ class TurnSuiteTest(unittest.TestCase):
         )
         self.assertEqual(boundaries["gap_2100ms_split"].expected_turns, 2)
 
-    def test_stress_profile_opens_agent_menu_during_five_minute_audio(self) -> None:
+    def test_stress_profile_is_a_five_minute_continuity_case(self) -> None:
         stress = MODULE.STRESS_CASES[0]
         args = MODULE.parser().parse_args(
             ["--output-dir", "/tmp/test-suite", "--profile", "stress"]
         )
 
         self.assertEqual(args.profile, ["stress"])
-        self.assertEqual(stress.name, "continuous_agent_menu_stress")
+        self.assertEqual(stress.name, "continuous_five_minute_stress")
         self.assertEqual(stress.repeat_count, 5)
         self.assertEqual(stress.minimum_chunks, 15)
-        self.assertEqual(stress.selector_at_seconds, 15.0)
+        self.assertTrue(stress.continuity_checks)
+        self.assertFalse(hasattr(MODULE, "agent_selector_command"))
 
-    def test_agent_selector_stress_targets_the_foreground_activity(self) -> None:
-        command = MODULE.agent_selector_command(["adb", "-s", "device"], 2)
-
-        self.assertEqual(command[4:7], ["am", "start", "-n"])
-        self.assertIn(
-            f"{MODULE.loop.APP_PACKAGE}/.MainActivity",
-            command,
-        )
-        self.assertNotIn("broadcast", command)
-        self.assertEqual(command[-3:], ["--ei", "selector_fixture", "2"])
-        with self.assertRaises(ValueError):
-            MODULE.agent_selector_command(["adb"], 4)
-
-    def test_stress_case_requires_audio_and_capture_after_menu_open(self) -> None:
+    def test_stress_case_requires_audio_and_capture_during_playback(self) -> None:
         case = MODULE.TurnCase(
-            name="menu-stress-unit",
+            name="continuity-stress-unit",
             utterances=("Synthetic fixture",),
             silence_seconds=0.0,
             expected_turns=0,
             score_transcript=False,
-            selector_at_seconds=1.0,
+            continuity_checks=True,
         )
         start = MODULE.loop.playback_marker("playback_start", case.name)
         end = MODULE.loop.playback_marker("playback_end", case.name)
@@ -163,16 +151,6 @@ class TurnSuiteTest(unittest.TestCase):
                     1.0,
                     "[Even G2/R1][Audio] 32.0 kbit/s • "
                     "100 frames/s • level 90/255",
-                ),
-                line(
-                    1.5,
-                    "[WorkBench][DebugSelector] "
-                    "state=opened fixture=0 rows=4",
-                ),
-                line(
-                    1.6,
-                    "[WorkBench][G2Display] state=generation_changed "
-                    "generation=8 owner=history pulse_in_flight=true",
                 ),
                 line(
                     2.0,
@@ -199,10 +177,8 @@ class TurnSuiteTest(unittest.TestCase):
         )
 
         self.assertTrue(result.passed)
-        self.assertTrue(result.checks["agent_menu_opened"])
-        self.assertTrue(result.checks["history_owns_display_generation"])
-        self.assertTrue(result.checks["audio_continued_in_agent_menu"])
-        self.assertTrue(result.checks["capture_continued_in_agent_menu"])
+        self.assertTrue(result.checks["audio_continued_during_playback"])
+        self.assertTrue(result.checks["capture_continued_during_playback"])
         self.assertTrue(result.checks["no_android_crash_marker"])
 
     def test_center_clip_has_exact_requested_length(self) -> None:

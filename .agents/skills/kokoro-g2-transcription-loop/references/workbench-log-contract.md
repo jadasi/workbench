@@ -33,18 +33,11 @@ cycle immediately. Initial G2 audio can precede completion of the app's
 connection action; retry the visible **Disconnect** control until the expected
 disconnect marker arrives instead of bypassing the button.
 
-The agent-menu stress case additionally requires these markers while playback
-and capture continue:
-
-```text
-[WorkBench][DebugSelector] state=opened fixture=<integer> rows=<integer>
-[WorkBench][G2Display] state=generation_changed generation=<integer> owner=history pulse_in_flight=<true|false>
-```
-
-After the selector opens, at least one fresh G2 audio summary and capture
-streaming marker must follow. The run fails on an Android fatal-exception,
-native fatal-signal, or package ANR marker. These logs do not replace visual
-inspection of the physical glasses for invalid pixels.
+The five-minute stress case additionally requires fresh G2 audio summaries and
+`[WorkBench][Capture] state=streaming` markers after `playback_start`, and fails
+on an Android fatal-exception, native fatal-signal, or package ANR marker. The
+skill never asserts glasses display text or display-owner markers; the Agent HUD
+is the only glasses interface and its output is not part of the audio contract.
 
 The host runner brackets every acoustic stimulus with markers written through
 Android's `log` command:

@@ -141,23 +141,24 @@ Kokoro on computer → computer speaker → G2 microphones → BLE LC3
    split boundary. Use `--repeat 3` with selected `--case NAME` options for
    three-run boundary stability checks.
 
-   For the continuous queue/display race, run the five-minute stress case. It
-   opens the synthetic agent selector 15 seconds after computer-speaker
-   playback starts, while G2 audio remains active, and requires the history
-   display generation plus continued capture and audio after the menu opens:
+   For continuous queue and capture continuity, run the five-minute stress
+   case. It plays about five minutes of speech through the computer speaker and
+   requires continued G2 audio summaries and capture streaming markers after
+   playback starts, with no Android crash marker:
 
    ```bash
    python3 .agents/skills/kokoro-g2-transcription-loop/scripts/kokoro_turn_suite.py \
      --profile stress \
      --result-timeout 180 \
-     --output-dir /tmp/workbench-kokoro-agent-menu-stress-001
+     --output-dir /tmp/workbench-kokoro-stress-001
    ```
 
    The stress case requires at least 15 ordered forced chunks in one logical
    turn, one final endpoint/action, no Android crash marker, and the normal
-   transport, VAD, STT, queue, and transcript checks. A logged display-owner
-   transition is protocol evidence; visually inspect the physical glasses for
-   invalid pixels before accepting the display result.
+   transport, VAD, STT, queue, and transcript checks. The Agent HUD is the only
+   glasses display and these checks never assert glasses display text. The
+   previous agent-menu action was retired with the legacy glasses interface
+   (Phase D6); a HUD-driven stress action is a follow-up.
 
 ## Compare STT models without acoustic confounding
 
