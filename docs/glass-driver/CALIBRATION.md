@@ -821,3 +821,22 @@ its clear) are suppressed while a multi-container page is up; one wrote
 into the P24 page. Probe P25 soaks the path unattended (one rebuild, then
 one image update per second to failure or 300) and bisects one variable per
 run: `img-10` control, container id 11, four containers, and raw (no LZ4).
+
+### C2 decision frame through the HUD (app 1.0.0+225 to 1.0.0+226)
+
+- 225: P24 rerun and P25 soak runs (img-10, id 11, four containers) all
+  completed without the right-lens hang. Exact P25 counts rotated out of the
+  log buffer; the wearer stopped two runs early. The one substantive change
+  in 225 is that legacy id-1 text writes (the visible-gesture label and its
+  clear) and legacy status text no longer write into multi-container pages;
+  one such write landed just before the 223 run-3 hang, so it is the leading
+  explanation, not a proven root cause.
+- 226 (rasterFigures and rasterDecisions on): two `decision` scenario runs
+  through the HUD. The frame drew as five text and three image containers;
+  the countdown ticked once a second as single status-image updates; a
+  selection move repainted only the cursor image; taps answered (`halt`,
+  then `go`) with the receipt. The second run left the frame up for about
+  two minutes: 134 acknowledged image updates, no acknowledgement timeout,
+  no right-lens crash fragment, no disconnect.
+- Still open: hold-wrap and high-risk arming through the HUD, a longer
+  soak (the 300-update P25 bar was not recorded), and the `raw` P25 run.
