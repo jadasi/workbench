@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_client.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_config.dart';
 import 'package:even_g2_r1_poc/src/websocket/websocket_message_store.dart';
-import 'package:even_g2_r1_poc/src/websocket/g2_agent_history_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -238,23 +237,8 @@ void main() {
       isNull,
       reason: 'Hey must be recognized as a complete word.',
     );
-    final detail = G2AgentHistoryState()
-      ..open(agents: config.agentNames, exchanges: const [])
-      ..selectNext()
-      ..selectNext()
-      ..selectNext()
-      ..showSelectedDetail()
-      ..selectDetailListenMode();
-    expect(detail.selectedSpeechAgent, 'Flux');
-    expect(
-      detail.render(),
-      startsWith(
-        '   [Flux] - Swipe to Navigate\n'
-        ' <  • Listen Mode - Tap to stop\n',
-      ),
-    );
     final selectedAgentRoute = client.routeTranscriptToSelectedAgent(
-      selectedAgent: detail.selectedSpeechAgent!,
+      selectedAgent: 'Flux',
       transcript: 'pull the latest changes',
     );
     expect(selectedAgentRoute?.agent, 'Flux');
@@ -1065,22 +1049,8 @@ void main() {
     );
     addTearDown(client.close);
 
-    final detail = G2AgentHistoryState()
-      ..open(agents: client.config.agentNames, exchanges: const [])
-      ..selectNext()
-      ..selectNext()
-      ..showSelectedDetail()
-      ..selectDetailListenMode();
-    expect(detail.selectedSpeechAgent, 'Flux');
-    expect(
-      detail.render(),
-      startsWith(
-        '   [Flux] - Swipe to Navigate\n'
-        ' <  • Listen Mode - Tap to stop\n',
-      ),
-    );
     final selectedRoute = client.routeTranscriptToSelectedAgent(
-      selectedAgent: detail.selectedSpeechAgent!,
+      selectedAgent: 'Flux',
       transcript: selectedMessage,
     );
     expect(selectedRoute?.agent, 'Flux');

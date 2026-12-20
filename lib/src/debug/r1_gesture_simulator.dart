@@ -20,18 +20,7 @@ void installDebugR1GestureSimulator(WearableController controller) {
       'simulateR1Gesture' when arguments['type'] is int => Future<bool>.value(
         controller.simulateR1GestureForDebug(arguments['type']! as int),
       ),
-      'showAgentSelectorFixture' when arguments['fixture'] is int =>
-        Future<bool>.value(
-          controller.showAgentSelectorFixtureForDebug(
-            arguments['fixture']! as int,
-          ),
-        ),
-      'showAgentSendingFixture' => Future<bool>.value(
-        controller.showAgentSendingFixtureForDebug(),
-      ),
-      'simulateR1Gesture' ||
-      'showAgentSelectorFixture' ||
-      'showAgentSendingFixture' => throw const FormatException(
+      'simulateR1Gesture' => throw const FormatException(
         'A debug simulation integer is required.',
       ),
       _ => throw MissingPluginException('Unsupported debug simulation method.'),

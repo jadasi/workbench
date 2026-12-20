@@ -34,7 +34,6 @@ final class HomePage extends StatefulWidget {
 }
 
 final class _HomePageState extends State<HomePage> {
-  final TextEditingController _displayTextController = TextEditingController();
   final TextEditingController _g2RawController = TextEditingController(
     text: 'AA 21',
   );
@@ -49,7 +48,6 @@ final class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    _displayTextController.dispose();
     _g2RawController.dispose();
     controller.dispose();
     super.dispose();
@@ -840,12 +838,12 @@ final class _HomePageState extends State<HomePage> {
               subtitle: Text(
                 controller.sliceModeEnabled
                     ? 'On · connected agents drive the glasses display'
-                    : 'Off · the standard glasses display is shown',
+                    : 'Off · the glasses show nothing from Work Bench',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               value: controller.sliceModeEnabled,
               // Turning on needs a glasses link; turning off is always
-              // allowed so the standard display can return immediately.
+              // allowed so the glasses go blank immediately.
               onChanged:
                   _busy || (!g2.isConnected && !controller.sliceModeEnabled)
                   ? null
@@ -854,45 +852,10 @@ final class _HomePageState extends State<HomePage> {
                     ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _displayTextController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Text to display',
-                hintText: 'Manual message',
-              ),
-            ),
-            const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: <Widget>[
-                FilledButton(
-                  onPressed: _busy || !g2.isConnected
-                      ? null
-                      : () => _run(
-                          () => g2.sendText(_displayTextController.text),
-                        ),
-                  child: const Text('Send text'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy || !g2.isConnected
-                      ? null
-                      : () => _run(g2.restorePageNow),
-                  child: const Text('Restore Hub page'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy || !g2.isConnected
-                      ? null
-                      : () => _run(g2.sendTestDrawing),
-                  child: const Text('Test drawing'),
-                ),
-                OutlinedButton(
-                  onPressed: _busy || !g2.isConnected
-                      ? null
-                      : () => _run(controller.sendTestDetailThumb),
-                  child: const Text('Test detail thumb'),
-                ),
                 OutlinedButton(
                   onPressed: _busy || !g2.isConnected
                       ? null

@@ -22,7 +22,6 @@ import 'audio/shared_audio_export_store.dart';
 import 'audio/speech_model.dart';
 import 'audio/speech_model_preferences.dart';
 import 'audio/transcript_correction_config.dart';
-import 'audio/transcript_correction_supervisor.dart';
 import 'audio/vad_worker.dart';
 import 'audio/voice_memo_models.dart';
 import 'audio/voice_memo_service.dart';
@@ -32,7 +31,6 @@ import 'ble/ble_models.dart';
 import 'ble/event_log_filter.dart';
 import 'ble/g2_connection.dart';
 import 'ble/g2_hud_page_sink.dart';
-import 'ble/glasses_status_queue.dart';
 import 'ble/r1_connection.dart';
 import 'glass/g2_driver.dart';
 import 'glass/hud_preferences.dart';
@@ -42,38 +40,12 @@ import 'hud_shell_state.dart';
 import 'protocol/g2_protocol.dart';
 import 'util/hex.dart';
 import 'startup/startup_state.dart';
-import 'websocket/agent_check_in_tracker.dart';
 import 'websocket/agent_exchange_store.dart';
-import 'websocket/g2_agent_history_state.dart';
-import 'websocket/selected_agent_transcript_session.dart';
 import 'websocket/voice_websocket_client.dart';
 import 'websocket/voice_websocket_config.dart';
 import 'websocket/voice_websocket_connections.dart';
 import 'websocket/voice_websocket_hud_bridge.dart';
 import 'websocket/websocket_message_store.dart';
-
-enum WearableGestureAction { ignore, finishMemo, requestAgentSummary }
-
-enum AgentHistorySelectionMove { none, previous, next }
-
-enum AgentDetailSwipeAction {
-  none,
-  focusBack,
-  focusListen,
-  previousPage,
-  nextPage,
-}
-
-enum QueuedTranscriptTapAction { none, save, correctAndRoute }
-
-enum AgentDetailTranscriptTapAction {
-  none,
-  ignore,
-  activateListenMode,
-  exitListenMode,
-  finishSpeech,
-  returnToSelector,
-}
 
 @visibleForTesting
 G2GestureEvent simulatedR1GestureEvent(int type) {
@@ -87,8 +59,6 @@ G2GestureEvent simulatedR1GestureEvent(int type) {
   return G2GestureEvent(type: type, source: 2, name: name);
 }
 
-const int simulatedAgentSelectorFixtureCount = 4;
-
 /// SharedPreferences key for the Agent HUD choice. Default on; the stored
 /// value persists the wearer's last toggle across restarts.
 const String agentHudPreferenceKey = 'agent_hud_enabled';
@@ -96,299 +66,6 @@ const String agentHudPreferenceKey = 'agent_hud_enabled';
 /// Whether Agent HUD starts on: the stored choice, else on (Phase D1).
 bool agentHudEnabledAtStartup(SharedPreferences preferences) =>
     preferences.getBool(agentHudPreferenceKey) ?? true;
-
-@visibleForTesting
-void openSimulatedAgentSelectorFixture(G2AgentHistoryState state, int fixture) {
-  if (fixture < 0 || fixture >= simulatedAgentSelectorFixtureCount) {
-    throw ArgumentError.value(
-      fixture,
-      'fixture',
-      'must be between 0 and ${simulatedAgentSelectorFixtureCount - 1}',
-    );
-  }
-  const agents = <String>['Pike', 'Nova', 'Vale', 'Reed', 'Moss'];
-  final text = switch (fixture) {
-    0 => const <String>[
-      'Ready.',
-      'Short status.',
-      'Waiting for review.',
-      'Finished.',
-      'No action needed.',
-      'Short memo.',
-    ],
-    1 => const <String>[
-      'A deliberately long received update that wraps onto the second selector row and is safely ellipsized after that boundary.',
-      'Another long response fills two measured rows while the surrounding agent entries remain complete during navigation.',
-      'This synthetic progress message verifies that consecutive two-line blocks page without activating native scrolling.',
-      'The fourth long update exercises a later window and keeps its selection marker aligned with the first rendered row.',
-      'The final agent response remains readable across the page edge and never creates a ninth physical text row.',
-      'A long memo uses the same two-line limit and stays complete while the selector window advances to its final entry.',
-    ],
-    2 => const <String>[
-      'Short first response.',
-      'A mixed-length response follows the short row and wraps onto a second measured line before safe ellipsis.',
-      'line one\r\nline two\rline three with repeated     spacing that is normalized before wrapping',
-      'OK.',
-      'Another final mixed-length response validates backward paging across alternating one-line and two-line blocks.',
-      'Mixed memo.',
-    ],
-    _ => const <String>[
-      'WWWW WWWW WWWW WWWW WWWW WWWW WWWW WWWW WWWW WWWW WWWW WWWW',
-      'iiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii iiiii',
-      '1234567890 / 1234567890 / 1234567890 / 1234567890 / 1234567890 / 1234567890',
-      '[] () {} -- :: ;; .. !! ?? repeated punctuation remains bounded and measurable on the display',
-      'AnExactBoundaryCandidateUsesLongUnbrokenTextToVerifyPixelFittingAndSafeEllipsisAcrossTwoRows',
-      'Memo WWWW iiiii 1234567890 punctuation -- bounded final selector entry.',
-    ],
-  };
-  final now = DateTime.utc(2026, 1, 1, 12);
-  state.open(
-    agents: agents,
-    exchanges: const <AgentExchangeView>[],
-    messages: <AgentMessageView>[
-      for (var index = 0; index < agents.length; index++)
-        AgentMessageView(
-          id: 'fixture-$fixture-${index + 1}',
-          agent: agents[index],
-          direction: AgentMessageDirection.received,
-          message: text[index],
-          updatedAt: now.subtract(Duration(minutes: index)),
-        ),
-    ],
-    memo: text.last,
-  );
-}
-
-@visibleForTesting
-void openSimulatedAgentSendingFixture(G2AgentHistoryState state) {
-  openSimulatedAgentSelectorFixture(state, 0);
-  state
-    ..selectNext()
-    ..showSelectedDetail();
-  if (!state.selectDetailListenMode() ||
-      !state.beginTargetedSpeech('debug-sending') ||
-      !state.finishTargetedSpeechCapture('debug-sending')) {
-    throw StateError('Could not create the synthetic sending fixture.');
-  }
-}
-
-final class _SelectedAgentSpeechRoute {
-  const _SelectedAgentSpeechRoute({
-    required this.endpointId,
-    required this.agent,
-    required this.source,
-  });
-
-  final String endpointId;
-  final String agent;
-  final String source;
-}
-
-/// Serializes display work and keeps only the newest page requested while a
-/// BLE render is active.
-final class CoalescedDisplayQueue {
-  Object? _renderedKey;
-  _QueuedDisplayRender? _active;
-  _QueuedDisplayRender? _pending;
-  Completer<void>? _idleCompleter;
-  int _resetRevision = 0;
-
-  Future<void> schedule({
-    required Object key,
-    required Future<void> Function() render,
-    void Function(Object error)? onError,
-  }) {
-    final completion = Completer<void>();
-    final guarded = completion.future.then<void>(
-      (_) {},
-      onError: (Object error) {
-        onError?.call(error);
-      },
-    );
-
-    final active = _active;
-    if (active?.key == key) {
-      _supersedePending();
-      active!.completions.add(completion);
-      return guarded;
-    }
-    final pending = _pending;
-    if (pending?.key == key) {
-      pending!.completions.add(completion);
-      return guarded;
-    }
-    if (active == null && pending == null && _renderedKey == key) {
-      completion.complete();
-      return guarded;
-    }
-
-    _supersedePending();
-    _pending = _QueuedDisplayRender(
-      key: key,
-      render: render,
-      completions: <Completer<void>>[completion],
-      resetRevision: _resetRevision,
-    );
-    if (_active == null) {
-      _idleCompleter = Completer<void>();
-      unawaited(_drain());
-    }
-    return guarded;
-  }
-
-  void reset() {
-    _renderedKey = null;
-    _resetRevision++;
-    _supersedePending();
-  }
-
-  Future<void> waitForIdle() => _idleCompleter?.future ?? Future<void>.value();
-
-  void _supersedePending() {
-    final pending = _pending;
-    _pending = null;
-    if (pending == null) {
-      return;
-    }
-    for (final completion in pending.completions) {
-      if (!completion.isCompleted) {
-        completion.complete();
-      }
-    }
-  }
-
-  Future<void> _drain() async {
-    while (_pending != null) {
-      final operation = _pending!;
-      _pending = null;
-      _active = operation;
-      try {
-        await operation.render();
-        if (operation.resetRevision == _resetRevision) {
-          _renderedKey = operation.key;
-        }
-        for (final completion in operation.completions) {
-          if (!completion.isCompleted) {
-            completion.complete();
-          }
-        }
-      } on Object catch (error, stackTrace) {
-        if (_renderedKey == operation.key) {
-          _renderedKey = null;
-        }
-        for (final completion in operation.completions) {
-          if (!completion.isCompleted) {
-            completion.completeError(error, stackTrace);
-          }
-        }
-      } finally {
-        _active = null;
-      }
-    }
-    final idleCompleter = _idleCompleter;
-    _idleCompleter = null;
-    if (idleCompleter != null && !idleCompleter.isCompleted) {
-      idleCompleter.complete();
-    }
-  }
-}
-
-final class _QueuedDisplayRender {
-  const _QueuedDisplayRender({
-    required this.key,
-    required this.render,
-    required this.completions,
-    required this.resetRevision,
-  });
-
-  final Object key;
-  final Future<void> Function() render;
-  final List<Completer<void>> completions;
-  final int resetRevision;
-}
-
-WearableGestureAction resolveWearableGestureAction({
-  required int gestureType,
-  required bool memoActive,
-}) {
-  if (gestureType != 3) {
-    return WearableGestureAction.ignore;
-  }
-  return memoActive
-      ? WearableGestureAction.finishMemo
-      : WearableGestureAction.requestAgentSummary;
-}
-
-AgentHistorySelectionMove resolveAgentHistorySelectionMove(int gestureType) {
-  return switch (gestureType) {
-    1 => AgentHistorySelectionMove.previous,
-    2 => AgentHistorySelectionMove.next,
-    _ => AgentHistorySelectionMove.none,
-  };
-}
-
-AgentDetailSwipeAction resolveAgentDetailSwipeAction({
-  required int gestureType,
-  required bool isAgentDetail,
-  required G2AgentDetailControl detailControl,
-}) {
-  final move = resolveAgentHistorySelectionMove(gestureType);
-  if (isAgentDetail) {
-    if (move == AgentHistorySelectionMove.previous &&
-        detailControl == G2AgentDetailControl.listen) {
-      return AgentDetailSwipeAction.focusBack;
-    }
-    if (move == AgentHistorySelectionMove.next &&
-        detailControl == G2AgentDetailControl.back) {
-      return AgentDetailSwipeAction.focusListen;
-    }
-  }
-  return switch (move) {
-    AgentHistorySelectionMove.previous => AgentDetailSwipeAction.previousPage,
-    AgentHistorySelectionMove.next => AgentDetailSwipeAction.nextPage,
-    AgentHistorySelectionMove.none => AgentDetailSwipeAction.none,
-  };
-}
-
-QueuedTranscriptTapAction resolveQueuedTranscriptTapAction({
-  required int gestureType,
-  required bool memoActive,
-  required String? queuedTranscript,
-}) {
-  if (gestureType != 0 || memoActive || queuedTranscript == null) {
-    return QueuedTranscriptTapAction.none;
-  }
-  return transcriptBeginsWithWakeWord(queuedTranscript)
-      ? QueuedTranscriptTapAction.correctAndRoute
-      : QueuedTranscriptTapAction.save;
-}
-
-AgentDetailTranscriptTapAction resolveAgentDetailTranscriptTapAction({
-  required int gestureType,
-  required bool isAgentDetail,
-  required G2AgentDetailControl detailControl,
-  required bool listenModeSelected,
-  required G2AgentDetailSpeechState? speechState,
-}) {
-  if (gestureType != 0) {
-    return AgentDetailTranscriptTapAction.none;
-  }
-  if (speechState == G2AgentDetailSpeechState.sending) {
-    return AgentDetailTranscriptTapAction.ignore;
-  }
-  if (!isAgentDetail) {
-    return AgentDetailTranscriptTapAction.none;
-  }
-  if (detailControl == G2AgentDetailControl.back) {
-    return AgentDetailTranscriptTapAction.returnToSelector;
-  }
-  if (!listenModeSelected) {
-    return AgentDetailTranscriptTapAction.activateListenMode;
-  }
-  return speechState == G2AgentDetailSpeechState.listening
-      ? AgentDetailTranscriptTapAction.finishSpeech
-      : AgentDetailTranscriptTapAction.exitListenMode;
-}
 
 @visibleForTesting
 Future<void> completeAgentRouteConsumers({
@@ -422,12 +99,6 @@ VoiceWebSocketDeliveryMode deliveryModeForAgentRoute({
 
 base class WearableController extends ChangeNotifier
     with WidgetsBindingObserver {
-  static const int _maximumSelectedAgentSpeechRoutes = 32;
-  static const Duration defaultAgentCheckInTimeout = Duration(seconds: 30);
-  static const Duration defaultAgentCheckInNoticeDuration = Duration(
-    seconds: 2,
-  );
-
   WearableController({
     FlutterReactiveBle? ble,
     SpeechModelPreferences speechModelPreferences =
@@ -436,11 +107,7 @@ base class WearableController extends ChangeNotifier
     WebSocketMessageStore? webSocketMessageStore,
     AgentExchangeStore? agentExchangeStore,
     VoiceWebSocketConfigStore? voiceWebSocketConfigStore,
-    Duration agentCheckInTimeout = defaultAgentCheckInTimeout,
-    Duration agentCheckInNoticeDuration = defaultAgentCheckInNoticeDuration,
   }) : _ble = ble ?? FlutterReactiveBle(),
-       _agentCheckInTimeout = agentCheckInTimeout,
-       _agentCheckInNoticeDuration = agentCheckInNoticeDuration,
        _speechModelPreferences = speechModelPreferences,
        _sharedAudioExportStore =
            sharedAudioExportStore ?? SharedAudioExportStore(),
@@ -495,11 +162,6 @@ base class WearableController extends ChangeNotifier
         VoiceMemoService.wakePhrase,
         ..._voiceWebSocket.config.agentNames,
       ],
-      explicitCorrectionEligibilityProvider: (segmentId) =>
-          _selectedAgentSpeechRoutes.containsKey(segmentId),
-      transcriptCollectionEligibilityProvider: (segmentId) =>
-          _selectedAgentCollectionSegments.containsKey(segmentId),
-      onCollectedTranscript: _handleCollectedTranscript,
       onRawTranscript: _handleRawTranscriptForKeywords,
       sharedAudioExportStore: _sharedAudioExportStore,
     );
@@ -524,83 +186,7 @@ base class WearableController extends ChangeNotifier
       onUnexpectedDisconnect: _unexpectedG2Disconnect,
       onGesture: _handleG2Gesture,
     );
-    _glassesStatusQueue = GlassesStatusQueue(
-      isConnected: () => g2.isConnected,
-      // Transcript and inbound-message text own the full-height page. Using
-      // sendText here would keep it inside the two-row visualizer container.
-      showPage: g2.showFullPageText,
-      exitPage: g2.exitFullPageText,
-      log: (message, {bool isError = false}) =>
-          addLog('Glasses status', message, isError: isError),
-    );
     r1 = R1Connection(ble: _ble, log: addLog, onChanged: _connectionChanged);
-  }
-
-  bool simulateR1GestureForDebug(int type) {
-    final event = simulatedR1GestureEvent(type);
-    final consumed = _handleG2Gesture(event);
-    addLog(
-      'R1 gesture simulation',
-      '[WorkBench][DebugGesture] state=handled type=$type name=${event.name} '
-          'consumed=$consumed history=${_agentHistory.mode.name}',
-    );
-    return consumed;
-  }
-
-  bool showAgentSelectorFixtureForDebug(int fixture) {
-    if (_disposed ||
-        !g2.isConnected ||
-        _voiceMemo.isActive ||
-        _agentHistoryOpening ||
-        _agentHistoryClosing) {
-      addLog(
-        'R1 gesture simulation',
-        '[WorkBench][DebugSelector] state=rejected fixture=$fixture',
-        isError: true,
-      );
-      return false;
-    }
-    _agentHistoryWaitTimer?.cancel();
-    _agentHistoryWaitTimer = null;
-    _cancelAgentCheckIns();
-    _agentHistoryGeneration++;
-    openSimulatedAgentSelectorFixture(_agentHistory, fixture);
-    _historyDisplayQueue.reset();
-    _glassesStatusQueue.setPaused(true, owner: 'history');
-    _syncSelectedAgentVadMode();
-    final rows = _agentHistory.render().split('\n').length;
-    _queueAgentHistoryDisplay();
-    addLog(
-      'R1 gesture simulation',
-      '[WorkBench][DebugSelector] state=opened fixture=$fixture rows=$rows',
-    );
-    return true;
-  }
-
-  bool showAgentSendingFixtureForDebug() {
-    if (_disposed ||
-        !g2.isConnected ||
-        _voiceMemo.isActive ||
-        _agentHistoryOpening ||
-        _agentHistoryClosing) {
-      addLog(
-        'R1 gesture simulation',
-        '[WorkBench][DebugSending] state=rejected',
-        isError: true,
-      );
-      return false;
-    }
-    _agentHistoryWaitTimer?.cancel();
-    _agentHistoryWaitTimer = null;
-    _cancelAgentCheckIns();
-    _agentHistoryGeneration++;
-    openSimulatedAgentSendingFixture(_agentHistory);
-    _historyDisplayQueue.reset();
-    _glassesStatusQueue.setPaused(true, owner: 'history');
-    _syncSelectedAgentVadMode();
-    _queueAgentHistoryDisplay();
-    addLog('R1 gesture simulation', '[WorkBench][DebugSending] state=opened');
-    return true;
   }
 
   final FlutterReactiveBle _ble;
@@ -683,7 +269,6 @@ base class WearableController extends ChangeNotifier
   }
 
   late final G2Connection g2;
-  late final GlassesStatusQueue _glassesStatusQueue;
   // B3 slice mode: while on, the glass runtime owns the channel and the
   // legacy full-page writers stay suspended. Per-session default off;
   // persistence only on explicit opt-in (none exists yet, so nothing is
@@ -697,48 +282,19 @@ base class WearableController extends ChangeNotifier
   Timer? _notifyTimer;
   Timer? _audioNotifyTimer;
   Timer? _backgroundNotifyTimer;
-  Future<void> _memoDisplayTail = Future<void>.value();
   Future<void> _webSocketExportTail = Future<void>.value();
-  final CoalescedDisplayQueue _historyDisplayQueue = CoalescedDisplayQueue();
-  final G2AgentHistoryState _agentHistory = G2AgentHistoryState();
-  final LinkedHashMap<String, _SelectedAgentSpeechRoute>
-  _selectedAgentSpeechRoutes =
-      LinkedHashMap<String, _SelectedAgentSpeechRoute>();
-  final Map<String, SelectedAgentTranscriptSession>
-  _selectedAgentCollectionSegments = <String, SelectedAgentTranscriptSession>{};
-  final Map<String, Future<void>> _selectedAgentPreviewPumps =
-      <String, Future<void>>{};
-  final Map<String, TranscriptCorrectionPreviewResult>
-  _selectedAgentPreviewResults = <String, TranscriptCorrectionPreviewResult>{};
-  final Map<String, Future<void>> _selectedAgentSubmissions =
-      <String, Future<void>>{};
   final _savedTranscriptStore = SavedTranscriptStore();
   final Set<String> _transcriptDeliveries = <String>{};
   final Set<String> _manualTranscriptCorrections = <String>{};
-  SelectedAgentTranscriptSession? _selectedAgentListenSession;
-  int _selectedAgentListenSessionRevision = 0;
-  Timer? _selectedAgentTranscriptionBlinkTimer;
-  bool _selectedAgentTranscriptionIndicatorVisible = true;
-  Timer? _agentHistoryWaitTimer;
-  final AgentCheckInTracker _agentCheckIns = AgentCheckInTracker();
-  final Map<String, Timer> _agentCheckInTimers = <String, Timer>{};
-  final Duration _agentCheckInTimeout;
-  final Duration _agentCheckInNoticeDuration;
   bool _agentExchangeStoreReady = false;
-  bool _agentHistoryOpening = false;
-  bool _agentHistoryClosing = false;
   bool _isLoadingAgentMessages = false;
-  int _agentHistoryGeneration = 0;
   int _agentMessageRefreshGeneration = 0;
   bool _disposed = false;
   bool _g2UnexpectedlyDisconnected = false;
-  bool _g2WasConnected = false;
-  bool _r1WasConnected = false;
   bool _linkingController = false;
   bool _sharedMessageViewActive = false;
   bool? _runtimeSessionActive;
   String? _lastControllerLinkKey;
-  String? _announcedFinalizedMemoId;
   String? _agentMessageError;
   List<AgentMessageView> _agentMessages = const <AgentMessageView>[];
   VoiceWebSocketSharedSettings _restoredVoiceWebSocketSettings =
@@ -1282,7 +838,6 @@ base class WearableController extends ChangeNotifier
   }
 
   Future<void> disconnectG2() async {
-    _endAgentHistoryForDisconnect(clearDisplay: false);
     await g2.disconnect();
     _lastControllerLinkKey = null;
     if (!microphoneOwnsInput) {
@@ -1293,14 +848,12 @@ base class WearableController extends ChangeNotifier
   }
 
   Future<void> disconnectR1() async {
-    _endAgentHistoryForDisconnect(clearDisplay: g2.isConnected);
     await r1.disconnect();
     _lastControllerLinkKey = null;
     await _syncBackgroundService();
   }
 
   Future<void> disconnectAll() async {
-    _endAgentHistoryForDisconnect(clearDisplay: false);
     await stopScan();
     await Future.wait(<Future<void>>[g2.disconnect(), r1.disconnect()]);
     _g2UnexpectedlyDisconnected = false;
@@ -1468,9 +1021,6 @@ base class WearableController extends ChangeNotifier
       _conversationAnalysis.restartWorkerForTest();
 
   Future<void> saveVoiceWebSocketConfig(VoiceWebSocketConfig config) async {
-    await _closeAgentHistory(clearDisplay: true);
-    // A pending check-in must never cross a configuration change.
-    _cancelAgentCheckIns();
     await _voiceWebSocket.saveConfig(config);
     // Templates and preferences of an endpoint the wearer removed go too;
     // an edited endpoint keeps its stable id and its templates.
@@ -2074,28 +1624,16 @@ base class WearableController extends ChangeNotifier
 
   void _connectionChanged() {
     final g2Connected = g2.isConnected;
-    final r1Connected = r1.isConnected;
-    if ((_g2WasConnected && !g2Connected) ||
-        (_r1WasConnected && !r1Connected)) {
-      _endAgentHistoryForDisconnect(clearDisplay: g2Connected);
-    }
-    _g2WasConnected = g2Connected;
-    _r1WasConnected = r1Connected;
-    if (!g2Connected) {
-      _historyDisplayQueue.reset();
-    }
     if (_g2UnexpectedlyDisconnected && g2Connected) {
       _g2UnexpectedlyDisconnected = false;
       _audioPipeline.handleWearableReconnect();
     }
     _safeNotify();
-    _glassesStatusQueue.connectionChanged();
     if (_sliceModeEnabled) {
       // Link, battery, and capture changes refresh the seed in place while
       // slice mode owns the channel.
       _sliceRuntime?.refreshSeed();
     }
-    _queueMemoDisplaySync();
     final active = _hasWearableSession;
     if (_runtimeSessionActive != active) {
       _runtimeSessionActive = active;
@@ -2112,135 +1650,19 @@ base class WearableController extends ChangeNotifier
       // The seed shows how many agents are connected.
       _sliceRuntime?.refreshSeed();
     }
-    final selectedAgent = _agentHistory.selected?.label;
-    final selectedStatus = selectedAgent == null
-        ? null
-        : _voiceWebSocket.statusForAgent(selectedAgent);
-    if (_agentHistory.mode == G2AgentHistoryMode.waiting &&
-        (selectedStatus == VoiceWebSocketStatus.disconnected ||
-            selectedStatus == VoiceWebSocketStatus.error)) {
-      final title = _agentHistory.selected?.label ?? 'Agent';
-      _agentHistoryWaitTimer?.cancel();
-      _agentHistoryWaitTimer = null;
-      _agentHistory.showError(title, 'Connection lost');
-      _queueAgentHistoryDisplay();
-    }
     _safeNotify();
   }
 
   void _memoChanged() {
-    if (_voiceMemo.isActive) {
-      _agentHistoryGeneration++;
-      _agentHistoryWaitTimer?.cancel();
-      _agentHistoryWaitTimer = null;
-      _agentHistory.close();
-      _syncSelectedAgentVadMode();
-      _historyDisplayQueue.reset();
-      _glassesStatusQueue.setPaused(true, owner: 'memo');
-    }
     _safeNotify();
-    _queueMemoDisplaySync();
-  }
-
-  void _queueMemoDisplaySync() {
-    final operation = _memoDisplayTail.then((_) => _syncMemoDisplay());
-    _memoDisplayTail = operation.then<void>(
-      (_) {},
-      onError: (Object error) {
-        addLog(
-          'Memo',
-          '[WorkBench][MemoDisplay] state=failed '
-              'error=${_oneLine(error)}',
-          isError: true,
-        );
-      },
-    );
-  }
-
-  Future<void> _syncMemoDisplay() async {
-    if (_disposed) {
-      return;
-    }
-    if (_sliceModeEnabled) {
-      // Agent HUD owns the glasses; the legacy memo/history pages wait
-      // until it is turned off, which re-runs this sync.
-      return;
-    }
-    final active = _voiceMemo.activeMemo;
-    if (active != null) {
-      _glassesStatusQueue.setPaused(true, owner: 'memo');
-      if (g2.isConnected) {
-        await g2.showMemo(
-          note: _voiceMemo.displayText,
-          status: active.status.label,
-        );
-      }
-      return;
-    }
-    if (g2.isConnected && g2.isMemoDisplayActive) {
-      await g2.exitMemo();
-    }
-    if (_agentHistory.isOpen) {
-      _glassesStatusQueue.setPaused(true, owner: 'history');
-      await _showAgentHistory(allowPageReplacement: false);
-      return;
-    }
-    _glassesStatusQueue.setPaused(false);
-    final finalizedId = _voiceMemo.lastFinalizedId;
-    if (finalizedId != null && finalizedId != _announcedFinalizedMemoId) {
-      _announcedFinalizedMemoId = finalizedId;
-      await _glassesStatusQueue.queueTransient(
-        prefix: 'Memo',
-        message: 'Saved',
-      );
-    }
-  }
-
-  Future<void> _moveActiveMemoPage(AgentHistorySelectionMove move) async {
-    try {
-      switch (move) {
-        case AgentHistorySelectionMove.previous:
-          await g2.selectPreviousMemoPage();
-        case AgentHistorySelectionMove.next:
-          await g2.selectNextMemoPage();
-        case AgentHistorySelectionMove.none:
-          break;
-      }
-    } on Object {
-      addLog(
-        'Memo',
-        '[WorkBench][MemoDisplay] state=page_failed',
-        isError: true,
-      );
-    }
   }
 
   void _handleVadSpeechEvent(VadSpeechEvent event) {
     switch (event.type) {
       case VadSpeechEventType.started:
-        final session = _selectedAgentListenSession;
-        if (session != null && session.registerSegment(event.segmentId)) {
-          _selectedAgentCollectionSegments[event.segmentId] = session;
-          addLog(
-            'WebSocket',
-            '[WorkBench][VoiceRoute] state=speech_targeted '
-                'source=${session.source} mode=manual_collection',
-          );
-          if (_agentHistory.activeDetailSpeechSegmentId == session.id) {
-            _syncSelectedAgentTranscriptionStatus(session);
-          }
-        }
         _voiceMemo.speechStarted(event.segmentId);
       case VadSpeechEventType.ended:
         _voiceMemo.speechEnded(event.segmentId);
-        final session = _selectedAgentCollectionSegments[event.segmentId];
-        if (session != null) {
-          addLog(
-            'WebSocket',
-            '[WorkBench][VoiceRoute] state=vad_endpoint '
-                'source=${session.source} action=continue_collecting',
-          );
-        }
     }
   }
 
@@ -2248,11 +1670,12 @@ base class WearableController extends ChangeNotifier
     _conversationAnalysis.acceptFinalizedSegment(segmentId, wavPath);
   }
 
-  /// Toggles B3 slice mode. On: the glass runtime owns the glasses channel
-  /// (legacy page writes suspended, gestures forwarded to the arbiter,
-  /// ambient status document holding the lease). Off: legacy behavior
-  /// resumes immediately. The choice persists across restarts (default on,
-  /// Phase D1); [persist] is false only for the startup restore.
+  /// Toggles the Agent HUD (the glass slice runtime), the only glasses
+  /// interface. On: the runtime owns the glasses channel (gestures go to the
+  /// arbiter, the seed holds the lease until an agent document arrives). Off:
+  /// the runtime is torn down and the glasses show nothing from Work Bench
+  /// (D6: no legacy fallback). The choice persists across restarts (default
+  /// on, Phase D1); [persist] is false only for the startup restore.
   void setSliceModeEnabled(bool enabled, {bool persist = true}) {
     if (_disposed || _sliceModeEnabled == enabled) {
       return;
@@ -2267,7 +1690,6 @@ base class WearableController extends ChangeNotifier
       '[WorkBench][SliceMode] state=${enabled ? 'enabled' : 'disabled'}',
     );
     if (enabled) {
-      _glassesStatusQueue.setSliceHold(true);
       // A deactivated runtime disposed its driver, so every activation
       // builds a fresh driver + runtime pair.
       // P23 (CALIBRATION.md): text and single-image updates leave the other
@@ -2293,7 +1715,7 @@ base class WearableController extends ChangeNotifier
       _hudBridge.attachArbiter(null);
       final runtime = _sliceRuntime;
       _sliceRuntime = null;
-      unawaited(_restoreLegacyDisplay(runtime));
+      unawaited(_blankGlassesDisplay(runtime));
     }
   }
 
@@ -2361,10 +1783,11 @@ base class WearableController extends ChangeNotifier
     }
   }
 
-  /// Off: stop the runtime, take the HUD page down, and redraw whatever the
-  /// legacy display owns now (memo, history, or the next status) instead of
-  /// leaving the last HUD page up until the next legacy write.
-  Future<void> _restoreLegacyDisplay(GlassSliceRuntime? runtime) async {
+
+  /// Off: stop the runtime and leave the glasses on a blank page instead of
+  /// the last HUD page. Capture, audio streaming, and every other pipeline
+  /// stage are unaffected.
+  Future<void> _blankGlassesDisplay(GlassSliceRuntime? runtime) async {
     try {
       await runtime?.deactivate();
     } on Object catch (error) {
@@ -2375,1073 +1798,42 @@ base class WearableController extends ChangeNotifier
         isError: true,
       );
     }
-    if (_disposed || _sliceModeEnabled) {
+    if (_disposed || _sliceModeEnabled || !g2.isConnected) {
       return;
     }
-    if (g2.isConnected) {
-      try {
-        await g2.exitFullPageText();
-      } on Object catch (error) {
-        addLog(
-          'Glass HUD',
-          '[WorkBench][SliceMode] state=clear_failed '
-              'error=${_oneLine(error)}',
-          isError: true,
-        );
-      }
+    try {
+      await g2.exitFullPageText();
+    } on Object catch (error) {
+      addLog(
+        'Glass HUD',
+        '[WorkBench][SliceMode] state=clear_failed error=${_oneLine(error)}',
+        isError: true,
+      );
     }
-    if (_disposed || _sliceModeEnabled) {
-      return;
-    }
-    _glassesStatusQueue.setSliceHold(false);
-    addLog('Glass HUD', '[WorkBench][SliceMode] state=legacy_restored');
-    _queueMemoDisplaySync();
+    addLog('Glass HUD', '[WorkBench][SliceMode] state=blank');
   }
 
+  /// Feeds one R1 or G2 gesture to the Agent HUD. With the HUD off the
+  /// gesture is ignored; the glasses have no other interface.
   bool _handleG2Gesture(G2GestureEvent event) {
-    // B3 slice mode: while the runtime owns the channel, every gesture
-    // goes to the arbiter; the legacy history/memo branches stay
-    // suspended rather than racing the HUD surface.
-    if (_sliceModeEnabled) {
-      final runtime = _sliceRuntime;
-      if (runtime != null && runtime.active) {
-        return runtime.feedGesture(event);
-      }
-    }
-    if (_agentHistoryOpening || _agentHistoryClosing) {
-      return true;
-    }
-    if (_agentHistory.isOpen) {
-      if (event.type == 0) {
-        final detailTapAction = resolveAgentDetailTranscriptTapAction(
-          gestureType: event.type,
-          isAgentDetail: _agentHistory.isAgentDetail,
-          detailControl: _agentHistory.detailControl,
-          listenModeSelected: _agentHistory.detailListenModeSelected,
-          speechState: _agentHistory.detailSpeechState,
-        );
-        switch (detailTapAction) {
-          case AgentDetailTranscriptTapAction.activateListenMode:
-            _activateAgentDetailListenMode();
-            return true;
-          case AgentDetailTranscriptTapAction.exitListenMode:
-            _exitAgentDetailListenMode(source: 'detail_tap');
-            return true;
-          case AgentDetailTranscriptTapAction.finishSpeech:
-            _finishActiveAgentDetailSpeech();
-            return true;
-          case AgentDetailTranscriptTapAction.returnToSelector:
-            _returnToAgentHistorySelector();
-            return true;
-          case AgentDetailTranscriptTapAction.ignore:
-            return true;
-          case AgentDetailTranscriptTapAction.none:
-            unawaited(_activateAgentHistorySelection());
-        }
-      } else if (_agentHistory.mode == G2AgentHistoryMode.selector) {
-        switch (resolveAgentHistorySelectionMove(event.type)) {
-          case AgentHistorySelectionMove.previous:
-            _agentHistory.selectPrevious();
-            _queueAgentHistoryDisplay(allowPageReplacement: false);
-          case AgentHistorySelectionMove.next:
-            _agentHistory.selectNext();
-            _queueAgentHistoryDisplay(allowPageReplacement: false);
-          case AgentHistorySelectionMove.none:
-            break;
-        }
-      } else if (_agentHistory.mode == G2AgentHistoryMode.detail) {
-        final swipeAction = resolveAgentDetailSwipeAction(
-          gestureType: event.type,
-          isAgentDetail: _agentHistory.isAgentDetail,
-          detailControl: _agentHistory.detailControl,
-        );
-        final changed = switch (swipeAction) {
-          AgentDetailSwipeAction.focusBack => _focusAgentBackControlFromSwipe(),
-          AgentDetailSwipeAction.focusListen =>
-            _agentHistory.focusAgentListenControl(),
-          AgentDetailSwipeAction.previousPage =>
-            _agentHistory.selectPreviousDetailPage(),
-          AgentDetailSwipeAction.nextPage =>
-            _agentHistory.selectNextDetailPage(),
-          AgentDetailSwipeAction.none => false,
-        };
-        if (changed) {
-          if (swipeAction == AgentDetailSwipeAction.previousPage ||
-              swipeAction == AgentDetailSwipeAction.nextPage) {
-            addLog(
-              'WebSocket',
-              '[WorkBench][AgentHistory] state=detail_page_changed '
-                  'direction=${swipeAction.name} '
-                  'page=${_agentHistory.detailPageIndex + 1}/'
-                  '${_agentHistory.detailPageCount}',
-            );
-          }
-          _queueAgentHistoryDisplay(allowPageReplacement: false);
-        }
-      }
-      return true;
-    }
-    if (_voiceMemo.isActive) {
-      final memoMove = resolveAgentHistorySelectionMove(event.type);
-      if (memoMove != AgentHistorySelectionMove.none) {
-        unawaited(_moveActiveMemoPage(memoMove));
-        return true;
-      }
-    }
-    if (event.type == 0) {
-      if (_voiceMemo.isActive) {
-        return true;
-      }
-      final queuedTranscript = _glassesStatusQueue.queuedTranscript;
-      final queuedAction = resolveQueuedTranscriptTapAction(
-        gestureType: event.type,
-        memoActive: _voiceMemo.isActive,
-        queuedTranscript: queuedTranscript?.transcript,
-      );
-      switch (queuedAction) {
-        case QueuedTranscriptTapAction.none:
-          break;
-        case QueuedTranscriptTapAction.save:
-        case QueuedTranscriptTapAction.correctAndRoute:
-          unawaited(
-            _commitQueuedTranscriptFromTap(queuedTranscript!, queuedAction),
-          );
-          return true;
-      }
-      unawaited(_openAgentHistory());
-      return true;
-    }
-    switch (resolveWearableGestureAction(
-      gestureType: event.type,
-      memoActive: _voiceMemo.isActive,
-    )) {
-      case WearableGestureAction.ignore:
-        return false;
-      case WearableGestureAction.finishMemo:
-        _audioPipeline.flushCurrentSpeech();
-        _voiceMemo.requestFinalize(reason: 'double_tap');
-        return true;
-      case WearableGestureAction.requestAgentSummary:
-        unawaited(_requestLastAgentSummary());
-        return true;
-    }
-  }
-
-  void _finishActiveAgentDetailSpeech() {
-    final session = _selectedAgentListenSession;
-    if (session == null ||
-        _agentHistory.activeDetailSpeechSegmentId != session.id) {
-      return;
-    }
-    unawaited(_finishAgentDetailSpeech(session, source: 'detail_tap'));
-  }
-
-  Future<void> _finishAgentDetailSpeech(
-    SelectedAgentTranscriptSession session, {
-    required String source,
-  }) async {
-    if (!_agentHistory.finishTargetedSpeechCapture(session.id) ||
-        !session.requestFinish()) {
-      return;
-    }
-    _stopSelectedAgentTranscriptionBlink();
-    _syncSelectedAgentVadMode();
-    _queueAgentHistoryDisplay();
-    addLog(
-      'WebSocket',
-      '[WorkBench][VoiceRoute] state=detail_speech_finished '
-          'source=$source action=flush_wait_correct_send',
-    );
-    try {
-      await _audioPipeline.flushCurrentSpeechAndWait();
-    } on Object catch (error) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=flush_wait_failed '
-            'source=$source error=${_oneLine(error)}',
-        isError: true,
-      );
-    }
-    await _submitSelectedAgentSessionIfReady(session);
-  }
-
-  void _activateAgentDetailListenMode() {
-    if (!_agentHistory.selectDetailListenMode()) {
-      return;
-    }
-    final agent = _agentHistory.selectedSpeechAgent;
-    final target = agent == null
-        ? null
-        : _voiceWebSocket.config.targetForAgent(agent);
-    if (agent == null || target == null) {
-      _agentHistory.exitDetailListenMode();
-      return;
-    }
-    final revision = ++_selectedAgentListenSessionRevision;
-    final session = SelectedAgentTranscriptSession(
-      id:
-          'agent-listen-'
-          '${DateTime.now().toUtc().microsecondsSinceEpoch}-$revision',
-      agent: agent,
-      source: 'agent_detail',
-      endpointId: target.endpointId,
-    );
-    if (!_agentHistory.beginTargetedSpeech(session.id)) {
-      _agentHistory.exitDetailListenMode();
-      return;
-    }
-    _selectedAgentListenSession = session;
-    _syncSelectedAgentVadMode();
-    _syncSelectedAgentTranscriptionStatus(session);
-    _queueAgentHistoryDisplay();
-    addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=listen_mode_selected '
-          'source=detail_tap boundary=manual',
-    );
-  }
-
-  void _projectSelectedAgentSession(SelectedAgentTranscriptSession session) {
-    if (_agentHistory.updateTargetedSpeechPreview(
-      segmentId: session.id,
-      transcript: session.displayTranscript,
-      previewState: session.previewState,
-    )) {
-      _queueAgentHistoryDisplay();
-    }
-  }
-
-  Future<void> _ensureSelectedAgentPreviewCorrection(
-    SelectedAgentTranscriptSession session,
-  ) async {
-    final existing = _selectedAgentPreviewPumps[session.id];
-    if (existing != null) {
-      await existing;
-      return;
-    }
-    final pump = _runSelectedAgentPreviewCorrection(session);
-    _selectedAgentPreviewPumps[session.id] = pump;
-    try {
-      await pump;
-    } finally {
-      if (identical(_selectedAgentPreviewPumps[session.id], pump)) {
-        _selectedAgentPreviewPumps.remove(session.id);
-      }
-    }
-  }
-
-  Future<void> _runSelectedAgentPreviewCorrection(
-    SelectedAgentTranscriptSession session,
-  ) async {
-    while (session.previewEnabled &&
-        !session.isCanceled &&
-        (session.isListening || session.isFinishing)) {
-      final snapshot = session.correctionSnapshot();
-      if (snapshot == null || !session.markPreviewQueued(snapshot.revision)) {
-        return;
-      }
-      _projectSelectedAgentSession(session);
-      await Future<void>.delayed(Duration.zero);
-      if (!session.markPreviewCorrecting(snapshot.revision)) {
-        continue;
-      }
-      _projectSelectedAgentSession(session);
-      TranscriptCorrectionPreviewResult result;
-      try {
-        result = await _audioPipeline.correctCollectedTranscriptPreview(
-          segmentId: '${session.id}-preview-${snapshot.revision}',
-          transcript: snapshot.transcript,
-        );
-      } on Object catch (error) {
-        session.failPreview(snapshot.revision);
-        _projectSelectedAgentSession(session);
-        addLog(
-          'WebSocket',
-          '[WorkBench][VoiceRoute] state=preview_failed '
-              'source=${session.source} error=${_oneLine(error)}',
-          isError: true,
-        );
-        return;
-      }
-      if (!result.isCorrected) {
-        session.failPreview(snapshot.revision);
-        _projectSelectedAgentSession(session);
-        addLog(
-          'WebSocket',
-          '[WorkBench][VoiceRoute] state=preview_failed '
-              'source=${session.source} reason=${result.failureReason ?? 'unavailable'}',
-          isError: true,
-        );
-        return;
-      }
-      if (session.acceptPreview(
-        revision: snapshot.revision,
-        correctedTranscript: result.transcript,
-      )) {
-        _selectedAgentPreviewResults[session.id] = result;
-        _projectSelectedAgentSession(session);
-        addLog(
-          'WebSocket',
-          '[WorkBench][VoiceRoute] state=preview_updated '
-              'source=${session.source} revision=${snapshot.revision} '
-              'current=${session.isPreviewCurrent}',
-        );
-      }
-    }
-  }
-
-  void _syncSelectedAgentTranscriptionStatus(
-    SelectedAgentTranscriptSession session,
-  ) {
-    final pending = session.isListening && session.hasPendingSegments;
-    if (!pending) {
-      _stopSelectedAgentTranscriptionBlink();
-    }
-    final changed = _agentHistory.updateTargetedSpeechTranscription(
-      segmentId: session.id,
-      pending: pending,
-      indicatorVisible: pending
-          ? _selectedAgentTranscriptionIndicatorVisible
-          : false,
-    );
-    if (changed) {
-      _queueAgentHistoryDisplay();
-    }
-    if (!pending || _selectedAgentTranscriptionBlinkTimer != null) {
-      return;
-    }
-    _selectedAgentTranscriptionIndicatorVisible = true;
-    _selectedAgentTranscriptionBlinkTimer = Timer.periodic(
-      const Duration(milliseconds: 650),
-      (_) {
-        final active = _selectedAgentListenSession;
-        if (_disposed ||
-            !identical(active, session) ||
-            !session.isListening ||
-            !session.hasPendingSegments) {
-          _stopSelectedAgentTranscriptionBlink();
-          return;
-        }
-        _selectedAgentTranscriptionIndicatorVisible =
-            !_selectedAgentTranscriptionIndicatorVisible;
-        if (_agentHistory.updateTargetedSpeechTranscription(
-          segmentId: session.id,
-          pending: true,
-          indicatorVisible: _selectedAgentTranscriptionIndicatorVisible,
-        )) {
-          _queueAgentHistoryDisplay();
-        }
-      },
-    );
-  }
-
-  void _stopSelectedAgentTranscriptionBlink() {
-    _selectedAgentTranscriptionBlinkTimer?.cancel();
-    _selectedAgentTranscriptionBlinkTimer = null;
-    _selectedAgentTranscriptionIndicatorVisible = true;
-  }
-
-  bool _focusAgentBackControlFromSwipe() {
-    var changed = false;
-    if (_agentHistory.detailListenModeSelected) {
-      changed = _exitAgentDetailListenMode(
-        source: 'detail_swipe_up',
-        queueDisplay: false,
-      );
-    }
-    final focused = _agentHistory.focusAgentBackControl();
-    if (focused) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][AgentHistory] state=detail_control_focused '
-            'control=back',
-      );
-    }
-    return changed || focused;
-  }
-
-  void _returnToAgentHistorySelector() {
-    if (!_agentHistory.returnToSelector()) {
-      return;
-    }
-    _cancelSelectedAgentListenSession(source: 'detail_return');
-    _syncSelectedAgentVadMode();
-    _queueAgentHistoryDisplay();
-    addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=detail_closed destination=selector',
-    );
-  }
-
-  bool _exitAgentDetailListenMode({
-    required String source,
-    bool queueDisplay = true,
-  }) {
-    if (!_agentHistory.exitDetailListenMode()) {
+    final runtime = _sliceRuntime;
+    if (!_sliceModeEnabled || runtime == null || !runtime.active) {
       return false;
     }
-    _cancelSelectedAgentListenSession(source: source);
-    _syncSelectedAgentVadMode();
-    if (queueDisplay) {
-      _queueAgentHistoryDisplay();
-    }
+    return runtime.feedGesture(event);
+  }
+
+  /// Debug-only: injects a synthetic R1 gesture into the HUD input path.
+  bool simulateR1GestureForDebug(int type) {
+    final event = simulatedR1GestureEvent(type);
+    final consumed = _handleG2Gesture(event);
     addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=listen_mode_exited source=$source',
+      'R1 gesture simulation',
+      '[WorkBench][DebugGesture] state=handled type=$type name=${event.name} '
+          'consumed=$consumed',
     );
-    return true;
+    return consumed;
   }
-
-  void _cancelSelectedAgentListenSession({required String source}) {
-    final session = _selectedAgentListenSession;
-    if (session == null || !session.cancel()) {
-      return;
-    }
-    _selectedAgentPreviewResults.remove(session.id);
-    _stopSelectedAgentTranscriptionBlink();
-    unawaited(_flushCanceledSelectedAgentSession(session, source: source));
-  }
-
-  Future<void> _flushCanceledSelectedAgentSession(
-    SelectedAgentTranscriptSession session, {
-    required String source,
-  }) async {
-    try {
-      await _audioPipeline.flushCurrentSpeechAndWait();
-    } on Object catch (error) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=cancel_flush_failed '
-            'source=$source error=${_oneLine(error)}',
-        isError: true,
-      );
-    }
-    if (identical(_selectedAgentListenSession, session)) {
-      _selectedAgentListenSession = null;
-    }
-    addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=listen_mode_canceled source=$source',
-    );
-  }
-
-  Future<void> _handleCollectedTranscript(
-    String segmentId,
-    String transcript,
-  ) async {
-    final session = _selectedAgentCollectionSegments.remove(segmentId);
-    if (session == null || !session.completeSegment(segmentId, transcript)) {
-      return;
-    }
-    _projectSelectedAgentSession(session);
-    _syncSelectedAgentTranscriptionStatus(session);
-    addLog(
-      'WebSocket',
-      '[WorkBench][VoiceRoute] state=transcript_accumulated '
-          'source=${session.source} pending=${session.hasPendingSegments}',
-    );
-    if (session.previewEnabled) {
-      unawaited(_ensureSelectedAgentPreviewCorrection(session));
-    }
-    if (session.isFinishing) {
-      await _submitSelectedAgentSessionIfReady(session);
-    } else if (session.isCanceled &&
-        !session.hasPendingSegments &&
-        identical(_selectedAgentListenSession, session)) {
-      _selectedAgentListenSession = null;
-    }
-  }
-
-  Future<void> _submitSelectedAgentSessionIfReady(
-    SelectedAgentTranscriptSession session,
-  ) {
-    final existing = _selectedAgentSubmissions[session.id];
-    if (existing != null) {
-      return existing;
-    }
-    if (!session.finishedWithoutTranscript && !session.canSubmit) {
-      return Future<void>.value();
-    }
-    final submission = _performSelectedAgentSessionSubmission(session);
-    _selectedAgentSubmissions[session.id] = submission;
-    return submission.whenComplete(() {
-      if (identical(_selectedAgentSubmissions[session.id], submission)) {
-        _selectedAgentSubmissions.remove(session.id);
-      }
-    });
-  }
-
-  Future<void> _performSelectedAgentSessionSubmission(
-    SelectedAgentTranscriptSession session,
-  ) async {
-    if (session.markFinishedWithoutTranscript()) {
-      _selectedAgentPreviewResults.remove(session.id);
-      if (identical(_selectedAgentListenSession, session)) {
-        _selectedAgentListenSession = null;
-      }
-      if (_agentHistory.completeTargetedSpeech(
-        segmentId: session.id,
-        transcript: '',
-        sent: false,
-      )) {
-        _queueAgentHistoryDisplay();
-      }
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=manual_collection_empty '
-            'source=${session.source} action=saved',
-      );
-      return;
-    }
-    if (session.previewEnabled) {
-      await _ensureSelectedAgentPreviewCorrection(session);
-    }
-    if (!session.markSubmitted()) {
-      return;
-    }
-    _selectedAgentSpeechRoutes[session.id] = _SelectedAgentSpeechRoute(
-      endpointId: session.endpointId ?? '',
-      agent: session.agent,
-      source: session.source,
-    );
-    while (_selectedAgentSpeechRoutes.length >
-        _maximumSelectedAgentSpeechRoutes) {
-      _selectedAgentSpeechRoutes.remove(_selectedAgentSpeechRoutes.keys.first);
-    }
-    if (identical(_selectedAgentListenSession, session)) {
-      _selectedAgentListenSession = null;
-    }
-    try {
-      final correctionMode = session.sendCorrectionMode;
-      final previewResult = _selectedAgentPreviewResults[session.id];
-      final accepted = switch (correctionMode) {
-        SelectedAgentSendCorrectionMode.reusePreview =>
-          await _audioPipeline.submitCollectedTranscriptProjection(
-            segmentId: session.id,
-            rawTranscript: session.transcript,
-            transcript: session.previewTranscript!,
-            isCorrected: true,
-            previewResult: previewResult,
-          ),
-        SelectedAgentSendCorrectionMode.preserveRaw =>
-          await _audioPipeline.submitCollectedTranscriptProjection(
-            segmentId: session.id,
-            rawTranscript: session.transcript,
-            transcript: session.transcript,
-            isCorrected: false,
-          ),
-        SelectedAgentSendCorrectionMode.correctAtSend =>
-          await _audioPipeline.correctCollectedTranscript(
-            segmentId: session.id,
-            transcript: session.transcript,
-          ),
-      };
-      if (!accepted) {
-        throw StateError('Collected transcript was not accepted.');
-      }
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=manual_collection_submitted '
-            'source=${session.source} correction='
-            '${correctionMode.name}',
-      );
-    } on Object catch (error) {
-      _selectedAgentSpeechRoutes.remove(session.id);
-      await _completeTranscriptProjection(
-        segmentId: session.id,
-        transcript: session.transcript,
-        sent: false,
-      );
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=manual_collection_failed '
-            'source=${session.source} error=${_oneLine(error)}',
-        isError: true,
-      );
-    } finally {
-      _selectedAgentPreviewResults.remove(session.id);
-    }
-  }
-
-  Future<void> _commitQueuedTranscriptFromTap(
-    QueuedGlassesTranscript queued,
-    QueuedTranscriptTapAction action,
-  ) async {
-    if (action == QueuedTranscriptTapAction.correctAndRoute) {
-      final markedSending = await _glassesStatusQueue.markTranscriptSending(
-        segmentId: queued.segmentId,
-      );
-      if (!markedSending) {
-        addLog(
-          'WebSocket',
-          '[WorkBench][VoiceRoute] state=queued_tap '
-              'action=superseded',
-        );
-        return;
-      }
-      final prioritized = await _audioPipeline.prioritizeQueuedCorrection(
-        queued.segmentId,
-      );
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=queued_tap '
-            'action=${prioritized ? 'correction_prioritized' : 'correction_in_flight'}',
-      );
-      return;
-    }
-    if (action != QueuedTranscriptTapAction.save) {
-      return;
-    }
-    await _glassesStatusQueue.completeTranscript(
-      segmentId: queued.segmentId,
-      transcript: queued.transcript,
-      outcome: GlassesTranscriptOutcome.saved,
-    );
-    addLog(
-      'WebSocket',
-      '[WorkBench][VoiceRoute] state=queued_tap action=saved '
-          'reason=no_leading_hey',
-    );
-  }
-
-  Future<void> _openAgentHistory() async {
-    if (_disposed ||
-        _voiceMemo.isActive ||
-        _agentHistory.isOpen ||
-        _agentHistoryOpening ||
-        _agentHistoryClosing) {
-      return;
-    }
-    _agentHistoryOpening = true;
-    final generation = ++_agentHistoryGeneration;
-    try {
-      _glassesStatusQueue.setPaused(true, owner: 'history');
-      List<AgentExchangeView> exchanges = const <AgentExchangeView>[];
-      List<AgentMessageView> messages = const <AgentMessageView>[];
-      if (_agentExchangeStoreReady) {
-        try {
-          final loaded = await Future.wait<Object>(<Future<Object>>[
-            _agentExchangeStore.latestForAgents(
-              _voiceWebSocket.config.agentNames,
-              maximumAgents: G2AgentHistoryState.maximumAgents,
-            ),
-            _agentExchangeStore.retainedMessagesForAgents(
-              _voiceWebSocket.config.agentNames,
-              maximumMessagesPerAgent: 1,
-            ),
-          ]);
-          exchanges = loaded[0] as List<AgentExchangeView>;
-          messages = loaded[1] as List<AgentMessageView>;
-        } on Object {
-          addLog(
-            'WebSocket',
-            '[WorkBench][AgentHistory] state=load_failed',
-            isError: true,
-          );
-        }
-      }
-      if (_disposed ||
-          _voiceMemo.isActive ||
-          generation != _agentHistoryGeneration) {
-        _agentHistory.close();
-        _syncSelectedAgentVadMode();
-        return;
-      }
-      final memo = _voiceMemo.records
-          .where((record) => !record.isActive && record.note.trim().isNotEmpty)
-          .firstOrNull;
-      _agentHistory.open(
-        agents: _voiceWebSocket.config.agentNames,
-        exchanges: exchanges,
-        messages: messages,
-        memo: memo?.note,
-      );
-      // A check-in started before the menu was dismissed stays visible when
-      // the wearer reopens it.
-      _publishAgentCheckIns(render: false);
-      _syncSelectedAgentVadMode();
-      await _showAgentHistory(allowPageReplacement: false);
-      addLog(
-        'WebSocket',
-        '[WorkBench][AgentHistory] state=opened '
-            'agents=${_agentHistory.entries.length - 2}',
-      );
-    } finally {
-      _agentHistoryOpening = false;
-    }
-  }
-
-  Future<void> _activateAgentHistorySelection() async {
-    if (_agentHistory.mode != G2AgentHistoryMode.selector) {
-      await _closeAgentHistory(clearDisplay: true);
-      return;
-    }
-    final selected = _agentHistory.selected;
-    if (selected == null || selected.kind == G2AgentHistoryEntryKind.dismiss) {
-      await _closeAgentHistory(clearDisplay: true);
-      return;
-    }
-    if (selected.kind == G2AgentHistoryEntryKind.memo) {
-      _agentHistory.showSelectedDetail();
-      _syncSelectedAgentVadMode();
-      await _showAgentHistory(allowPageReplacement: false);
-      return;
-    }
-    List<AgentMessageView>? messages;
-    if (_agentExchangeStoreReady) {
-      try {
-        messages = await _agentExchangeStore.retainedMessagesForAgents(
-          <String>[selected.label],
-          maximumMessagesPerAgent:
-              G2AgentHistoryState.maximumLoadedMessagesPerAgent,
-        );
-      } on Object {
-        addLog(
-          'WebSocket',
-          '[WorkBench][AgentHistory] state=message_load_failed '
-              'fallback=latest',
-          isError: true,
-        );
-      }
-    }
-    if (_agentHistory.mode != G2AgentHistoryMode.selector ||
-        _agentHistory.selected?.label != selected.label) {
-      return;
-    }
-    // Claim the check-in before the page is drawn so the annotation arrives
-    // with the history instead of costing a second BLE write.
-    final checkingIn = _beginAgentCheckIn(selected.label);
-    if (messages == null) {
-      _agentHistory.showAgentConversations(
-        selected.exchange == null
-            ? const <AgentExchangeView>[]
-            : <AgentExchangeView>[selected.exchange!],
-      );
-    } else {
-      _agentHistory.showAgentMessages(messages);
-    }
-    _syncSelectedAgentVadMode();
-    await _showAgentHistory(allowPageReplacement: false);
-    addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=messages_opened '
-          'messages=${messages?.length ?? (selected.exchange == null ? 0 : 1)}',
-    );
-    if (checkingIn) {
-      unawaited(_sendAgentCheckIn(selected.label, selected.exchange?.id));
-    }
-  }
-
-  void _queueAgentHistoryDisplay({bool allowPageReplacement = true}) {
-    unawaited(_showAgentHistory(allowPageReplacement: allowPageReplacement));
-  }
-
-  /// Claims a check-in for [agent] so the first render of its page already
-  /// carries the annotation. Returns false when one is already outstanding.
-  bool _beginAgentCheckIn(String agent) {
-    if (_disposed || !_agentCheckIns.begin(agent)) {
-      return false;
-    }
-    _publishAgentCheckIns(render: false);
-    return true;
-  }
-
-  /// Asks the selected agent for a fresh summary without blocking the page.
-  ///
-  /// Selection must stay responsive, so this never awaits the connect,
-  /// acknowledgement, or response. The glasses annotate the agent name while
-  /// the request is outstanding and retire that annotation on a correlated
-  /// response, a bounded timeout, or an unavailable endpoint.
-  Future<void> _sendAgentCheckIn(String agent, String? exchangeId) async {
-    if (_disposed || !_agentCheckIns.isChecking(agent)) {
-      return;
-    }
-    final target = _voiceWebSocket.config.targetForAgent(agent);
-    if (target == null) {
-      _failAgentCheckIn(agent, VoiceWebSocketSummaryRequestOutcome.noSentAgent);
-      return;
-    }
-    VoiceWebSocketSummaryRequestResult result;
-    try {
-      result = await _voiceWebSocket.requestAgentSummary(target);
-    } on Object {
-      _failAgentCheckIn(agent, VoiceWebSocketSummaryRequestOutcome.unavailable);
-      return;
-    }
-    if (_disposed) {
-      return;
-    }
-    final requestId = result.requestId;
-    if (result.outcome != VoiceWebSocketSummaryRequestOutcome.sent ||
-        requestId == null) {
-      _failAgentCheckIn(agent, result.outcome);
-      return;
-    }
-    _agentCheckIns.bindRequest(agent, requestId);
-    if (exchangeId != null && _agentExchangeStoreReady) {
-      try {
-        await _agentExchangeStore.associateSummary(
-          exchangeId: exchangeId,
-          requestId: requestId,
-        );
-      } on Object {
-        addLog(
-          'WebSocket',
-          '[WorkBench][AgentHistory] state=check_in_correlation_failed '
-              'fallback=agent_name',
-          isError: true,
-        );
-      }
-    }
-    if (!_agentCheckIns.isChecking(agent)) {
-      // The response or a teardown already retired this check-in.
-      return;
-    }
-    _armAgentCheckInTimer(agent, _agentCheckInTimeout, () {
-      if (!_agentCheckIns.fail(agent, AgentCheckInPhase.noUpdate)) {
-        return;
-      }
-      _publishAgentCheckIns();
-      _armAgentCheckInNoticeTimer(agent);
-      addLog('WebSocket', '[WorkBench][AgentHistory] state=check_in_timeout');
-    });
-    addLog('WebSocket', '[WorkBench][AgentHistory] state=check_in_requested');
-  }
-
-  void _failAgentCheckIn(
-    String agent,
-    VoiceWebSocketSummaryRequestOutcome outcome,
-  ) {
-    if (!_agentCheckIns.fail(agent, AgentCheckInPhase.unavailable)) {
-      return;
-    }
-    _publishAgentCheckIns();
-    _armAgentCheckInNoticeTimer(agent);
-    addLog(
-      'WebSocket',
-      '[WorkBench][AgentHistory] state=check_in_failed '
-          'reason=${outcome.name}',
-      isError: outcome == VoiceWebSocketSummaryRequestOutcome.unavailable,
-    );
-  }
-
-  void _armAgentCheckInNoticeTimer(String agent) {
-    _armAgentCheckInTimer(agent, _agentCheckInNoticeDuration, () {
-      if (_agentCheckIns.clearNotice(agent)) {
-        _publishAgentCheckIns();
-      }
-    });
-  }
-
-  void _armAgentCheckInTimer(
-    String agent,
-    Duration duration,
-    void Function() onElapsed,
-  ) {
-    final key = agent.trim().toLowerCase();
-    _agentCheckInTimers.remove(key)?.cancel();
-    _agentCheckInTimers[key] = Timer(duration, () {
-      _agentCheckInTimers.remove(key);
-      if (_disposed) {
-        return;
-      }
-      onElapsed();
-    });
-  }
-
-  void _cancelAgentCheckInTimer(String? agent) {
-    final key = agent?.trim().toLowerCase();
-    if (key == null || key.isEmpty) {
-      return;
-    }
-    _agentCheckInTimers.remove(key)?.cancel();
-  }
-
-  void _cancelAgentCheckIns() {
-    for (final timer in _agentCheckInTimers.values) {
-      timer.cancel();
-    }
-    _agentCheckInTimers.clear();
-    _agentCheckIns.clearAll();
-    _agentHistory.checkInAnnotations = const <String, String>{};
-  }
-
-  /// Republishes the annotation map and redraws any open menu page.
-  void _publishAgentCheckIns({bool render = true}) {
-    _agentHistory.checkInAnnotations = _agentCheckIns.annotations;
-    if (render && _agentHistory.isOpen) {
-      _queueAgentHistoryDisplay(allowPageReplacement: false);
-    }
-  }
-
-  void _syncSelectedAgentVadMode() {
-    _audioPipeline.setSelectedAgentDetailVadMode(
-      _agentHistory.isAgentDetailSpeechTarget,
-    );
-  }
-
-  Future<void> sendTestDetailThumb() async {
-    if (_sliceModeEnabled) {
-      // B3: the glass runtime owns the channel; legacy writes are
-      // suspended, not raced.
-      addLog(
-        'Glass HUD',
-        '[WorkBench][SliceMode] state=write_suppressed op=test_detail_thumb',
-      );
-      return;
-    }
-    if (_agentHistory.isOpen) {
-      await _closeAgentHistory(clearDisplay: false);
-    }
-    await _historyDisplayQueue.waitForIdle();
-    await g2.sendTestDetailThumb();
-  }
-
-  Future<void> _showAgentHistory({bool allowPageReplacement = true}) async {
-    if (_sliceModeEnabled) {
-      // B3: selector/detail full-page writes are suspended while the glass
-      // runtime owns the channel.
-      addLog(
-        'Glass HUD',
-        '[WorkBench][SliceMode] state=write_suppressed op=agent_history_page',
-      );
-      return;
-    }
-    if (_disposed || !_agentHistory.isOpen || !g2.isConnected) {
-      return;
-    }
-    final generation = _agentHistoryGeneration;
-    final isDetail = _agentHistory.mode == G2AgentHistoryMode.detail;
-    final isSelector = _agentHistory.mode == G2AgentHistoryMode.selector;
-    final content = _agentHistory.render();
-    final pageIndex = isDetail ? _agentHistory.detailPageIndex : 0;
-    final pageCount = isDetail ? _agentHistory.detailPageCount : 1;
-    final key =
-        '$generation\u0000${_agentHistory.mode.name}\u0000'
-        '$pageIndex\u0000$pageCount\u0000$content';
-    await _historyDisplayQueue.schedule(
-      key: key,
-      render: () async {
-        if (_disposed ||
-            generation != _agentHistoryGeneration ||
-            !_agentHistory.isOpen ||
-            !g2.isConnected) {
-          return;
-        }
-        await g2.showFullPageText(
-          content,
-          showPageIndicator: isDetail,
-          pageIndex: pageIndex,
-          pageCount: pageCount,
-          borderWidth: G2Protocol.expandedTextBorderWidth,
-          borderColor: G2Protocol.expandedTextBorderColor,
-          paddingLength: G2Protocol.expandedTextPaddingLength,
-          allowPageReplacement: allowPageReplacement,
-          // History owns the full-page image container. Changing this owner
-          // revokes any waveform fragments queued for the visualizer surface.
-          displayOwner: 'history',
-          maximumTextRows: isSelector
-              ? G2AgentHistoryState.selectorMaximumRenderedRows
-              : null,
-        );
-      },
-      onError: (_) {
-        addLog(
-          'WebSocket',
-          '[WorkBench][AgentHistory] state=display_failed',
-          isError: true,
-        );
-      },
-    );
-  }
-
-  Future<void> _closeAgentHistory({required bool clearDisplay}) async {
-    if (_agentHistoryClosing ||
-        (!_agentHistory.isOpen && !_agentHistoryOpening)) {
-      return;
-    }
-    _agentHistoryClosing = true;
-    _agentHistoryGeneration++;
-    try {
-      _agentHistoryWaitTimer?.cancel();
-      _agentHistoryWaitTimer = null;
-      _cancelSelectedAgentListenSession(source: 'history_close');
-      _agentHistory.close();
-      _syncSelectedAgentVadMode();
-      _historyDisplayQueue.reset();
-      // A rapid second ring tap used to clear the G2 page while the first
-      // tap's Sending render was still active. Keep the logical page close
-      // behind that bounded render so their multi-write firmware sequences
-      // can never overlap.
-      await _historyDisplayQueue.waitForIdle();
-      if (clearDisplay && g2.isConnected && !g2.isMemoDisplayActive) {
-        try {
-          await g2.exitFullPageText();
-        } on Object {
-          addLog(
-            'WebSocket',
-            '[WorkBench][AgentHistory] state=clear_display_failed',
-            isError: true,
-          );
-        }
-      }
-      if (!_voiceMemo.isActive) {
-        _glassesStatusQueue.setPaused(false);
-      }
-      addLog('WebSocket', '[WorkBench][AgentHistory] state=closed');
-    } finally {
-      _agentHistoryClosing = false;
-    }
-  }
-
-  void _endAgentHistoryForDisconnect({required bool clearDisplay}) {
-    _cancelSelectedAgentListenSession(source: 'device_disconnect');
-    if (_agentHistory.isOpen || _agentHistoryOpening) {
-      unawaited(_closeAgentHistory(clearDisplay: clearDisplay));
-    } else {
-      _syncSelectedAgentVadMode();
-    }
-  }
-
-  Future<void> _requestLastAgentSummary() async {
-    if (_voiceWebSocket.lastSentAgent == null) {
-      await _glassesStatusQueue.queueTransient(
-        prefix: 'Update',
-        message: 'Send a command first',
-      );
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceWebSocket] state=summary_skipped '
-            'reason=no_sent_agent',
-      );
-      return;
-    }
-    await _glassesStatusQueue.queueTransient(
-      prefix: 'Update',
-      message: 'Requesting',
-    );
-    final outcome = await _voiceWebSocket.requestLastSentAgentSummary();
-    if (outcome == VoiceWebSocketSummaryRequestOutcome.sent) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceWebSocket] state=summary_requested',
-      );
-      return;
-    }
-    await _glassesStatusQueue.queueTransient(
-      prefix: 'Update',
-      message: outcome == VoiceWebSocketSummaryRequestOutcome.noSentAgent
-          ? 'Send a command first'
-          : 'Unavailable',
-    );
-    addLog(
-      'WebSocket',
-      '[WorkBench][VoiceWebSocket] state=summary_failed '
-          'reason=${outcome.name}',
-      isError: outcome == VoiceWebSocketSummaryRequestOutcome.unavailable,
-    );
-  }
-
   Future<void> _handleFinalTranscript(FinalTranscriptDelivery delivery) =>
       _handleFinalTranscriptDelivery(delivery);
 
@@ -3450,10 +1842,7 @@ base class WearableController extends ChangeNotifier
   ) async {
     final segmentId = delivery.segmentId;
     final transcript = delivery.transcript;
-    final selectedRoute = _selectedAgentSpeechRoutes.remove(segmentId);
-    _syncSelectedAgentVadMode();
     if (!usesMoss &&
-        selectedRoute == null &&
         await _voiceMemo.acceptFinalTranscript(segmentId, transcript)) {
       addLog(
         'Memo',
@@ -3484,19 +1873,11 @@ base class WearableController extends ChangeNotifier
         isWarning: true,
       );
     }
-    final correctedRoute = selectedRoute == null
-        ? _voiceWebSocket.routeForTranscript(transcript)
-        : null;
-    final route = selectedRoute == null
-        ? _voiceWebSocket.routeForTranscript(
-            transcript,
-            evidenceTranscript: delivery.rawTranscript,
-          )
-        : _voiceWebSocket.routeTranscriptToSelectedAgent(
-            endpointId: selectedRoute.endpointId,
-            selectedAgent: selectedRoute.agent,
-            transcript: transcript,
-          );
+    final correctedRoute = _voiceWebSocket.routeForTranscript(transcript);
+    final route = _voiceWebSocket.routeForTranscript(
+      transcript,
+      evidenceTranscript: delivery.rawTranscript,
+    );
     if (route == null) {
       await _completeTranscriptProjection(
         segmentId: segmentId,
@@ -3506,9 +1887,7 @@ base class WearableController extends ChangeNotifier
       addLog(
         'WebSocket',
         '[WorkBench][VoiceWebSocket] state=saved routed=false '
-            'reason=${selectedRoute != null
-                ? 'selected_agent_unavailable'
-                : correctedRoute == null
+            'reason=${correctedRoute == null
                 ? 'no_match'
                 : 'missing_leading_hey_evidence'}',
       );
@@ -3526,9 +1905,6 @@ base class WearableController extends ChangeNotifier
       return;
     }
     try {
-      if (selectedRoute == null) {
-        await _glassesStatusQueue.markTranscriptSending(segmentId: segmentId);
-      }
       _audioPipeline.updateTranscriptDelivery(
         segmentId,
         transcript,
@@ -3538,9 +1914,7 @@ base class WearableController extends ChangeNotifier
         endpointId: route.endpointId!,
         agent: route.agent,
         message: route.message,
-        deliveryMode: deliveryModeForAgentRoute(
-          explicitlySelected: selectedRoute != null,
-        ),
+        deliveryMode: deliveryModeForAgentRoute(explicitlySelected: false),
       );
       final sent = sendResult.sent;
       if (sent) {
@@ -3564,7 +1938,7 @@ base class WearableController extends ChangeNotifier
         'WebSocket',
         '[WorkBench][VoiceWebSocket] '
             'state=${sent ? 'sent' : 'saved'} routed=true '
-            'source=${selectedRoute?.source ?? 'spoken_invocation'}',
+            'source=spoken_invocation',
       );
     } finally {
       _releaseTranscriptDelivery(deliveryKey);
@@ -3581,56 +1955,19 @@ base class WearableController extends ChangeNotifier
       transcript,
       sent ? TranscriptPreviewStatus.sent : TranscriptPreviewStatus.saved,
     );
-    if (_agentHistory.completeTargetedSpeech(
-      segmentId: segmentId,
-      transcript: transcript,
-      sent: sent,
-    )) {
-      _queueAgentHistoryDisplay();
-      return;
-    }
-    await _glassesStatusQueue.completeTranscript(
-      segmentId: segmentId,
-      transcript: transcript,
-      outcome: sent
-          ? GlassesTranscriptOutcome.sent
-          : GlassesTranscriptOutcome.saved,
-    );
   }
 
   Future<void> _handleQueuedTranscript(
     String segmentId,
     String transcript,
   ) async {
-    final selectedRoute = _selectedAgentSpeechRoutes[segmentId];
-    if (!usesMoss &&
-        selectedRoute == null &&
-        _voiceMemo.acceptRawTranscript(segmentId, transcript)) {
+    if (!usesMoss && _voiceMemo.acceptRawTranscript(segmentId, transcript)) {
       addLog(
         'Memo',
         '[WorkBench][Memo] state=transcript_consumed stage=raw '
             'websocket=skipped',
       );
-      return;
     }
-    if (selectedRoute != null) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=queued '
-            'source=${selectedRoute.source} correction=required',
-      );
-      if (_agentHistory.showTargetedSpeechTranscript(
-        segmentId: segmentId,
-        transcript: transcript,
-      )) {
-        _queueAgentHistoryDisplay();
-        return;
-      }
-    }
-    await _glassesStatusQueue.queueTranscript(
-      segmentId: segmentId,
-      transcript: transcript,
-    );
   }
 
   Future<void> _handleInboundWebSocketEvent(
@@ -3660,54 +1997,15 @@ base class WearableController extends ChangeNotifier
         isError: true,
       );
     }
-    // A server that omits the agent name on a summary response still belongs
-    // to the agent whose check-in requested it. Without this the response is
-    // saved but never indexed into that agent's history.
-    final checkInAgent = _agentCheckIns.agentForRequest(event.requestId);
     if (savedMessage != null && _agentExchangeStoreReady) {
       try {
-        var indexedAgent = event.agent ?? checkInAgent;
-        final exchangeId = await _agentExchangeStore.attachResponse(
+        await _agentExchangeStore.attachResponse(
           responsePath: savedMessage.path,
           kind: event.kind.name,
           requestId: event.requestId,
-          agent: indexedAgent,
+          agent: event.agent,
           allowLegacyAgentMatch: false,
         );
-        final exchange = exchangeId == null
-            ? null
-            : await _agentExchangeStore.viewById(exchangeId);
-        indexedAgent ??= exchange?.agent;
-        if (exchangeId != null &&
-            _agentHistory.waitingExchangeId == exchangeId) {
-          final response = exchange?.response;
-          if (response != null &&
-              _agentHistory.acceptResponse(
-                exchangeId,
-                response,
-                receivedAt: exchange?.responseAt,
-              )) {
-            _agentHistoryWaitTimer?.cancel();
-            _agentHistoryWaitTimer = null;
-            _queueAgentHistoryDisplay(allowPageReplacement: false);
-          }
-        }
-        // Retire the annotation before the refresh so one render carries both
-        // the new message row and the cleared agent name.
-        if (_agentCheckIns.completeForRequest(event.requestId)) {
-          _cancelAgentCheckInTimer(checkInAgent);
-          _agentHistory.checkInAnnotations = _agentCheckIns.annotations;
-        }
-        final refreshed = await _refreshOpenAgentHistoryFor(indexedAgent);
-        if (!refreshed && indexedAgent != null) {
-          // Keep that agent's menu row current so the summary is readable
-          // without reopening it. Only redraw when the menu itself is the
-          // visible page; another agent's open detail must not be disturbed.
-          _agentHistory.updateSelectorPreview(indexedAgent, message);
-          if (_agentHistory.mode == G2AgentHistoryMode.selector) {
-            _queueAgentHistoryDisplay(allowPageReplacement: false);
-          }
-        }
       } on Object {
         addLog(
           'WebSocket',
@@ -3720,10 +2018,6 @@ base class WearableController extends ChangeNotifier
     if (_sharedMessageViewActive) {
       unawaited(_refreshAgentMessages());
     }
-    await _glassesStatusQueue.queueTransient(
-      prefix: 'Received',
-      message: message,
-    );
     addLog(
       'WebSocket',
       '[WorkBench][VoiceWebSocket] state=received '
@@ -3825,7 +2119,6 @@ base class WearableController extends ChangeNotifier
         legacy: result.legacy,
         requestId: result.requestId,
       );
-      await _refreshOpenAgentHistoryFor(result.agent);
       await _refreshAgentMessages();
     } on Object {
       addLog(
@@ -3876,48 +2169,6 @@ base class WearableController extends ChangeNotifier
     }
   }
 
-  Future<bool> _refreshOpenAgentHistoryFor(String? agent) async {
-    final openAgent = _agentHistory.openDetailAgent;
-    final normalizedAgent = agent?.trim().toLowerCase();
-    if (_disposed ||
-        !_agentExchangeStoreReady ||
-        openAgent == null ||
-        normalizedAgent == null ||
-        normalizedAgent.isEmpty ||
-        openAgent.trim().toLowerCase() != normalizedAgent) {
-      return false;
-    }
-    try {
-      final messages = await _agentExchangeStore.retainedMessagesForAgents(
-        <String>[openAgent],
-        maximumMessagesPerAgent:
-            G2AgentHistoryState.maximumLoadedMessagesPerAgent,
-      );
-      if (!_agentHistory.refreshOpenAgentMessages(
-        agent: openAgent,
-        messages: messages,
-      )) {
-        return false;
-      }
-      _syncSelectedAgentVadMode();
-      _queueAgentHistoryDisplay(allowPageReplacement: false);
-      addLog(
-        'WebSocket',
-        '[WorkBench][AgentHistory] state=messages_refreshed '
-            'source=socket messages=${messages.length}',
-      );
-      return true;
-    } on Object {
-      addLog(
-        'WebSocket',
-        '[WorkBench][AgentHistory] state=message_refresh_failed '
-            'fallback=durable_history',
-        isError: true,
-      );
-      return false;
-    }
-  }
-
   Future<void> _syncWebSocketMessages() async {
     if (!_sharedAudioExportStore.hasSharedFolder) {
       return;
@@ -3956,7 +2207,6 @@ base class WearableController extends ChangeNotifier
       return;
     }
     _g2UnexpectedlyDisconnected = true;
-    _endAgentHistoryForDisconnect(clearDisplay: false);
     _lastControllerLinkKey = null;
     addLog(
       'Pipeline',
@@ -4073,7 +2323,6 @@ base class WearableController extends ChangeNotifier
     unawaited(_conversationAnalysis.handleMemoryPressure());
     _mossConversations.handleMemoryPressure();
     unawaited(_voiceMemo.handleMemoryPressure());
-    unawaited(_closeAgentHistory(clearDisplay: true));
   }
 
   Future<void> _disposeAudioInputs() async {
@@ -4091,16 +2340,9 @@ base class WearableController extends ChangeNotifier
   void dispose() {
     _disposed = true;
     _keywordHighlightTimer?.cancel();
-    _stopSelectedAgentTranscriptionBlink();
-    _selectedAgentPreviewResults.clear();
-    _agentHistoryWaitTimer?.cancel();
-    _agentHistoryWaitTimer = null;
-    _cancelAgentCheckIns();
-    _agentHistory.close();
     WidgetsBinding.instance.removeObserver(this);
     _sharedAudioExportStore.removeListener(_sharedStorageChanged);
     _voiceWebSocket.removeListener(_voiceWebSocketChanged);
-    _glassesStatusQueue.dispose();
     unawaited(_hudBridge.dispose());
     unawaited(_hudShell.dispose());
     unawaited(_sliceRuntime?.dispose());

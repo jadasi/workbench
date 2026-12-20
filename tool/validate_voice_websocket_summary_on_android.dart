@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:even_g2_r1_poc/src/wearable_controller.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_client.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_config.dart';
 import 'package:flutter/widgets.dart';
@@ -33,10 +32,6 @@ Future<void> main() async {
   );
   var passed = false;
   try {
-    final gestureAction = resolveWearableGestureAction(
-      gestureType: 3,
-      memoActive: false,
-    );
     await client.initialize();
     await client.saveConfig(
       VoiceWebSocketConfig.validate(
@@ -58,7 +53,6 @@ Future<void> main() async {
     );
     final summary = await inbound.future.timeout(const Duration(seconds: 10));
     passed =
-        gestureAction == WearableGestureAction.requestAgentSummary &&
         commandSent &&
         client.lastSentAgent == 'Agent One' &&
         summaryOutcome == VoiceWebSocketSummaryRequestOutcome.sent &&
@@ -66,7 +60,7 @@ Future<void> main() async {
     debugPrint(
       '[WorkBench][VoiceWebSocketSummaryTest] '
       'state=${passed ? 'completed' : 'failed'} '
-      'gesture=${gestureAction.name} command_sent=$commandSent '
+      'command_sent=$commandSent '
       'request=${summaryOutcome.name} response_received=${summary.isNotEmpty}',
     );
   } on Object catch (error) {
