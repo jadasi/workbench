@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'moss_audio.dart';
+import 'transcript_log_marker.dart';
 import 'transcription_worker.dart';
 import 'vad_worker.dart';
 
@@ -321,11 +322,9 @@ final class MossPipeline {
             onStatus(
               '[WorkBench][MOSS] state=completed segment=${job.key} model=$modelId provider=$provider language=$mossTranscriptionLanguage threads=4 audio_ms=$audioMs decode_ms=$decodeMs speakers=${utterances.map((entry) => entry.speaker).toSet().length}',
             );
-            if (isMossKokoroFixture(plain)) {
-              onStatus(
-                '[WorkBench][Transcript][FINAL] segment=${job.key} text=$plain',
-              );
-            }
+            onStatus(
+              finalTranscriptLogMarker(segmentId: job.key, text: plain),
+            );
             success = true;
             try {
               onTranscript(

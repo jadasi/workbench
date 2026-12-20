@@ -82,8 +82,18 @@ restored in a `finally` path.
 [WorkBench][Transcription] state=processing segment=<id>
 [WorkBench][Inference] state=attested workload=stt model=<model-id> provider=nnapi nnapi_nodes=<positive> cpu_nodes=<integer> other_nodes=<integer> nnapi_us=<integer> cpu_us=<integer>
 [WorkBench][Transcription] state=completed segment=<id> model=<model-id> provider=<provider> audio_ms=<integer> decode_ms=<integer>
-[WorkBench][Transcript][FINAL] segment=<id> text=<recognized test phrase>
+[WorkBench][Transcript][FINAL] segment=<id> chars=<integer>
+[WorkBench][Transcript][FINAL] segment=<id> chars=<integer> text=<fixed Kokoro fixture phrase>
 ```
+
+Real speech is logged as `segment` plus `chars` only. The app appends `text=`
+solely when the finished transcript equals the single explicit public Kokoro
+fixture phrase (`isMossKokoroFixture`), so any other phrase, including the
+other turn-suite fixtures, produces a chars-only marker. A chars-only marker
+counts as a final for structure and ordering, but the runners cannot score
+it: `transcript_text_logged` and `transcript_accuracy` fail with an explicit
+reason instead of passing. Never widen the app's allowlist to make a suite
+phrase scorable; read the durable `<segment>.raw.txt` instead.
 
 Continuous speech is one logical turn. At 15 seconds, Work Bench searches for
 the next credible end-of-word boundary: either a short low-energy inter-word

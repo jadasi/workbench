@@ -9,6 +9,7 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import 'nnapi_attestation.dart';
 import 'speech_model.dart';
+import 'transcript_log_marker.dart';
 import 'transcription_chunking.dart';
 
 typedef TranscriptionStatusSink = void Function(String message, {bool isError});
@@ -255,7 +256,7 @@ final class TranscriptionSupervisor {
         _jobRetryAttempts.remove(id);
         _pending.remove(id);
         _persistPending();
-        onStatus('[WorkBench][Transcript][FINAL] segment=$id text=$text');
+        onStatus(finalTranscriptLogMarker(segmentId: id, text: text));
         onStatus(
           '[WorkBench][Transcription] state=completed segment=$id '
           'model=${event['model']} provider=${event['provider']} '

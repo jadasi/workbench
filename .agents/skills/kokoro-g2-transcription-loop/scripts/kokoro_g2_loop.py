@@ -49,9 +49,12 @@ AUDIO_RE = re.compile(
     r"(?P<frames>\d+(?:\.\d+)?) frames/s.*?"
     r"level (?P<level>\d+)/255"
 )
+# The app logs only segment and chars for real speech; text= is present only
+# when the transcript is the explicit public Kokoro fixture phrase.
 TRANSCRIPT_RE = re.compile(
     r"\[WorkBench\]\[Transcript\]\[FINAL\]"
-    r"(?:\s+segment=\S+)?\s+text=(?P<text>.*)$"
+    r"(?:\s+segment=\S+)?(?:\s+chars=\d+)?"
+    r"(?:\s+text=(?P<text>.*?))?\s*$"
 )
 UNEXPECTED_DISCONNECT_RE = re.compile(
     r"\[WorkBench\]\[Bluetooth\]\s+state=disconnected\s+expected=false"
@@ -594,10 +597,15 @@ def build_report(
         else None
     )
 
-    transcripts = [
-        match.group("text").strip()
+    final_matches = [
+        match
         for line in scored_log.splitlines()
         if (match := TRANSCRIPT_RE.search(line))
+    ]
+    transcripts = [
+        match.group("text").strip()
+        for match in final_matches
+        if match.group("text") is not None
     ]
     # VAD may intentionally split one playback into multiple durable segments.
     # Score the ordered final results as one utterance instead of discarding
@@ -624,7 +632,10 @@ def build_report(
             median_frames is not None
             and median_frames >= min_frames_per_second
         ),
-        "final_transcript": transcript is not None,
+        "final_transcript": bool(final_matches),
+        # A chars-only FINAL marker proves a transcript arrived but cannot be
+        # scored; fail explicitly instead of passing or guessing the text.
+        "transcript_text_logged": transcript is not None,
         "transcript_accuracy": wer is not None and wer <= max_wer,
         "no_unexpected_disconnect": not unexpected_disconnect,
         "capture_safe": not capture_failure,

@@ -362,7 +362,7 @@ ACTION_DEFERRED_RE = re.compile(
 )
 FINAL_RE = re.compile(
     r"\[WorkBench\]\[Transcript\]\[FINAL\] "
-    r"segment=(?P<id>\S+) text=(?P<text>.*)$"
+    r"segment=(?P<id>\S+)(?: chars=\d+)?(?: text=(?P<text>.*?))?\s*$"
 )
 UI_CLEAR_RE = re.compile(
     r"\[WorkBench\]\[TranscriptUI\] state=cleared "
@@ -617,9 +617,11 @@ def analyze_case(
         final = turn_finals[-1] if turn_finals else None
         transcript = (
             loop.merge_overlapping_transcripts(
-                str(item.value) for item in turn_finals
+                str(item.value)
+                for item in turn_finals
+                if item.value is not None
             )
-            if turn_finals
+            if any(item.value is not None for item in turn_finals)
             else None
         )
         segment_ids = tuple(item.segment_id for item in turn_finals)
@@ -748,6 +750,11 @@ def analyze_case(
             ),
             "marker_order": (
                 initial_order and endpoint_order and transcription_order
+            ),
+            # Real-speech FINAL markers are chars-only; only the fixed Kokoro
+            # fixture phrase carries text. A scored case with no text fails here.
+            "transcript_text_logged": (
+                not case.score_transcript or transcript is not None
             ),
             "transcript_accuracy": (
                 not case.score_transcript

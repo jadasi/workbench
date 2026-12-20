@@ -457,6 +457,20 @@ class TurnSuiteTest(unittest.TestCase):
         )
         self.assertEqual(leaked, {"book"})
 
+    def test_final_marker_regex_accepts_chars_only_and_chars_with_text(
+        self,
+    ) -> None:
+        prefix = "[WorkBench][Transcript][FINAL] "
+        chars_only = MODULE.FINAL_RE.search(f"{prefix}segment=a1 chars=20")
+        with_text = MODULE.FINAL_RE.search(
+            f"{prefix}segment=a1 chars=9 text=red book"
+        )
+        self.assertIsNotNone(chars_only)
+        self.assertEqual(chars_only.group("id"), "a1")
+        self.assertIsNone(chars_only.group("text"))
+        self.assertIsNotNone(with_text)
+        self.assertEqual(with_text.group("text"), "red book")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -456,6 +456,51 @@ class ScoringTest(unittest.TestCase):
         self.assertFalse(report.checks["playback_boundary"])
         self.assertFalse(report.passed)
 
+    def test_chars_only_final_marker_is_counted_but_never_scored(self) -> None:
+        # Real speech is logged as segment + chars only; the runner must not
+        # pass a transcript it cannot read and must say why it failed.
+        log = "\n".join(
+            [
+                self._audio(5),
+                self._audio(90),
+                "[WorkBench][Transcript][FINAL] segment=1 chars=20",
+            ]
+        )
+        report = MODULE.build_report(
+            expected="synthetic test words",
+            log_text=log,
+            baseline_count=1,
+            max_wer=0.25,
+            min_activity_rise=30,
+            min_frames_per_second=90,
+        )
+        self.assertIsNone(report.transcript)
+        self.assertTrue(report.checks["final_transcript"])
+        self.assertFalse(report.checks["transcript_text_logged"])
+        self.assertFalse(report.checks["transcript_accuracy"])
+        self.assertFalse(report.passed)
+
+    def test_fixture_final_marker_with_chars_and_text_is_scored(self) -> None:
+        log = "\n".join(
+            [
+                self._audio(5),
+                self._audio(90),
+                "[WorkBench][Transcript][FINAL] segment=1 chars=15 "
+                "text=hello glasses",
+            ]
+        )
+        report = MODULE.build_report(
+            expected="hello glasses",
+            log_text=log,
+            baseline_count=1,
+            max_wer=0.25,
+            min_activity_rise=30,
+            min_frames_per_second=90,
+        )
+        self.assertEqual(report.transcript, "hello glasses")
+        self.assertTrue(report.checks["transcript_text_logged"])
+        self.assertTrue(report.passed)
+
 
 if __name__ == "__main__":
     unittest.main()
