@@ -212,7 +212,7 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'must break in (decisions always interrupt); glance makes a '
           'home-screen widget (about two short lines, at most 3 components, shown only on '
           'the home screen, refreshed at most every 8 seconds, ids must not '
-          'start with seed-). ' 
+          'start with seed-). '
           'Read the ui.rendered reply and apply each lint fix.',
       render,
       full: true,
