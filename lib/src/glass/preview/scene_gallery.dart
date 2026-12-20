@@ -24,6 +24,7 @@ library;
 import '../hud_tokens.dart';
 import 'glass_scene.dart';
 import 'hud_canvas.dart';
+import 'hud_marks.dart';
 import 'hud_type.dart';
 
 // --- Ladder shorthands (tokens only) -----------------------------------------
@@ -55,36 +56,8 @@ int _labelWidth(String text) =>
     measureType(HudFace.label, text, tracking: 1.2, caps: true);
 
 /// An anti-aliased filled disc (cursor dots, state dots, page dots).
-void _disc(HudCanvas c, double cx, double cy, double r, int level) {
-  for (var y = (cy - r - 1).floor(); y <= (cy + r + 1).ceil(); y++) {
-    for (var x = (cx - r - 1).floor(); x <= (cx + r + 1).ceil(); x++) {
-      final dx = x + 0.5 - cx;
-      final dy = y + 0.5 - cy;
-      final d = (dx * dx + dy * dy);
-      final coverage = (r + 0.5 - _sqrt(d)).clamp(0.0, 1.0);
-      final v = (coverage * level).round();
-      if (v > 0 &&
-          x >= 0 &&
-          y >= 0 &&
-          x < c.width &&
-          y < c.height &&
-          v > c.levelAt(x, y)) {
-        c.setPixel(x, y, v);
-      }
-    }
-  }
-}
-
-double _sqrt(double v) {
-  if (v <= 0) {
-    return 0;
-  }
-  var x = v;
-  for (var i = 0; i < 12; i++) {
-    x = 0.5 * (x + v / x);
-  }
-  return x;
-}
+void _disc(HudCanvas c, double cx, double cy, double r, int level) =>
+    hudDisc(c, cx, cy, r, level);
 
 /// A progress rail: 2 px track at `rule`, the done part at `primary`, and
 /// 2 px ghost ticks every tenth below it.
@@ -104,45 +77,8 @@ void _spark(
   int level = _primary,
   bool baseline = true,
   int dash = 0,
-}) {
-  var lo = series.reduce((a, b) => a < b ? a : b);
-  var hi = series.reduce((a, b) => a > b ? a : b);
-  if (hi == lo) {
-    hi += 1;
-    lo -= 1;
-  }
-  if (baseline) {
-    c.dashedHLine(
-      r.x,
-      r.bottom - _dot,
-      r.width,
-      _ghost,
-      dash: _dot,
-      gap: 4,
-      thickness: _dot,
-    );
-  }
-  int px(int i) => r.x + (i * (r.width - 3)) ~/ (series.length - 1);
-  int py(double v) => r.y + ((hi - v) / (hi - lo) * (r.height - 6)).round();
-  for (var i = 0; i < series.length - 1; i++) {
-    final x0 = px(i);
-    final x1 = px(i + 1);
-    final y0 = py(series[i]);
-    final y1 = py(series[i + 1]);
-    final steps = (x1 - x0).abs() > (y1 - y0).abs()
-        ? (x1 - x0).abs()
-        : (y1 - y0).abs();
-    for (var s = 0; s <= steps; s++) {
-      final x = x0 + (steps == 0 ? 0 : (s * (x1 - x0)) ~/ steps);
-      if (dash > 0 && (x ~/ dash).isOdd) {
-        continue;
-      }
-      final y = y0 + (steps == 0 ? 0 : (s * (y1 - y0)) ~/ steps);
-      c.fillRect(x, y, HudTokens.dataLineMinPx, HudTokens.dataLineMinPx, level);
-    }
-  }
-  _disc(c, px(series.length - 1) + 1.0, py(series.last) + 1.0, 3, level);
-}
+}) =>
+    hudSpark(c, series, r, level: level, baseline: baseline, dash: dash);
 
 // --- Chrome ---------------------------------------------------------------------
 
