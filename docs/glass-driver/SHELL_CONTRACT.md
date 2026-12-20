@@ -46,7 +46,7 @@ bridge apply: no global gate, queue, or ordered tail across endpoints.
 |---|---|---|---|
 | `interrupt` | Decisions and urgent alerts (`p0`/`p1`) | The requesting endpoint | Until answered, dismissed, or TTL |
 | `focus` | The surface the wearer is working in | One endpoint at a time | Until replaced, cleared, or idle timeout |
-| `glance` | One rotating line of small agent-generated items (a next event, a timer, a count) | One item per endpoint; the line shows one item at a time, full width | Until cleared or TTL |
+| `glance` | Home-screen widgets: small agent-generated items (a next event, a timer, a count), usually per project | Any endpoint may own several widgets; the home screen shows one at a time, full width, and the wearer swipes between them | Until cleared or TTL |
 | `seed` | The section 1 seed | The phone | Always underneath |
 
 ### Arbitration
@@ -180,10 +180,9 @@ All additive, behind a contract revision bump:
 
 ## 8. Owner decisions (2026-12-20)
 
-1. Glance is one rotating line, not three fixed slots: each endpoint owns at
-   most one item, and the shell rotates through the items so each gets the
-   full width. A single item does not rotate. Rotation cadence is a shell
-   token set in Phase D (proposed: 8 s per item).
+1. Glance is one line, not three fixed slots, so each item gets the full
+   width (superseded in part by 7: the wearer swipes between widgets on the
+   home screen; there is no automatic rotation).
 2. The focus cool-down after a wearer dismisses is 60 s.
 3. Templates are shareable between endpoints only after explicit promotion.
 4. The seed shows the time.
@@ -191,3 +190,12 @@ All additive, behind a contract revision bump:
    request is retired.
 6. Hold is reserved for a shell-owned global menu whose use is not yet
    settled (design system §6 v3.4).
+7. (2026-12-20, second pass) Glance lives on the home screen (the seed)
+   only. Its items are widgets, and widgets belong to projects more than to
+   agents: one agent may own several. The wearer swipes through the
+   widgets; nothing auto-rotates between them. A widget may refresh its own
+   content at most every 8 s (the widget refresh token).
+8. Agent HUD becomes the default and persists across restarts once the
+   shell's spaces land (D1), and the legacy interface is removed (D6).
+9. The hold menu is designed as one gesture covering both a contextual
+   menu and a global quick menu, together (D7).

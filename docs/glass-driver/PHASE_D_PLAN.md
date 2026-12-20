@@ -1,6 +1,7 @@
 # Phase D plan: the agent-owned shell
 
-STATUS: v0 DRAFT for owner review (2026-12-20). Governing direction:
+STATUS: v1 — owner-reviewed (2026-12-20); the owner's answers are in
+"Owner decisions" at the end. Governing direction:
 `INTERFACE_CHARTER.md`. Contract: `SHELL_CONTRACT.md` v1 (owner-reviewed
 2026-12-20). Design system: `G2_HUD_DESIGN_SYSTEM.md` v3.4.
 
@@ -140,11 +141,13 @@ work in parallel from the start. D6 retires each legacy branch as its
 replacement lands, ending with Agent HUD as the default. D8 slots in where
 the catalog needs it.
 
-## Questions for the owner
+## Owner decisions (2026-12-20)
 
-1. Glance placement: on the seed only, or also as a strip under `focus`?
-2. Should Agent HUD become the default (and persist) at the end of D1 rather
-   than waiting for D6?
-3. Is the 8 s glance rotation a good starting value?
-4. D7: should the hold menu start as global (works everywhere, simplest) and
-   add contextual items later, or design both together?
+1. Glance widgets show on the home screen (the seed) only.
+2. Agent HUD becomes the default and persists at the end of D1, and the
+   legacy UI is removed (D6) — the owner asked for removal explicitly.
+3. No automatic rotation between widgets: the wearer swipes through them on
+   the home screen. Widgets belong to projects more than agents, so one
+   agent may own several. A widget refreshes its own content at most every
+   8 s.
+4. D7 designs the contextual menu and the global quick menu together.
