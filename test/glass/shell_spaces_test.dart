@@ -906,7 +906,9 @@ void g2SeedTests() {
 
     test('the glasses driver accepts the tick as an in-place update', () async {
       final sink = _CountingSink();
-      final g2 = G2GlassDriver(sink: sink);
+      // The raster seed has its own tests (g2_seed_plan_test.dart); a null
+      // paint here exercises the text-seed fallback.
+      final g2 = G2GlassDriver(sink: sink, paintSeed: (layout, page) async => null);
       await g2.connect(const GlassTarget(driverId: 'g2'));
       final lease = await g2.acquireLease(
         holderId: 'test',

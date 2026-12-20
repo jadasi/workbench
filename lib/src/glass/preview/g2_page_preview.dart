@@ -5,9 +5,11 @@
 ///
 /// 1. a stand-alone decision, when the profile rasterizes decisions: the
 ///    gallery decision frame (`planG2DecisionPage`);
-/// 2. a page with figures or pictures, when the profile rasterizes figures:
+/// 2. the seed, when the profile rasterizes it: the home screen
+///    (`planG2SeedPage`);
+/// 3. a page with figures or pictures, when the profile rasterizes figures:
 ///    the figure plan (`planG2Page`);
-/// 3. every other page: the full-page firmware text surface
+/// 4. every other page: the full-page firmware text surface
 ///    (`flattenG2Page`).
 ///
 /// Plans are drawn through the gallery's [GlassScene] painter, so firmware
@@ -27,16 +29,20 @@ import '../../protocol/g2_protocol.dart' show G2Protocol;
 import '../g2_decision_plan.dart';
 import '../g2_driver.dart';
 import '../g2_page_plan.dart';
+import '../g2_seed_plan.dart';
 import '../glass_capabilities.dart';
 import '../hud_tokens.dart';
 import '../page_layout.dart';
 import 'glass_scene.dart';
 import 'hud_canvas.dart';
 
-/// Which of the driver's three paths drew a preview.
+/// Which of the driver's four paths drew a preview.
 enum G2PreviewPath {
   /// The decision frame (`rasterDecisions`).
   decisionFrame,
+
+  /// The raster seed, the home screen (`rasterSeed`).
+  seedFrame,
 
   /// Text and image containers around figures or pictures
   /// (`rasterFigures`).
@@ -78,6 +84,18 @@ G2PagePreview previewG2Page(
         return G2PagePreview(
           canvas: _sceneOfPlan(plan, bitmaps).render(),
           path: G2PreviewPath.decisionFrame,
+        );
+      }
+    }
+  }
+  if (profile.capabilities.rasterSeed && g2IsSeedLayout(layout)) {
+    final plan = planG2SeedPage(layout, pageIndex: pageIndex);
+    if (plan != null) {
+      final bitmaps = buildG2PlanBitmaps(plan);
+      if (bitmaps.length == plan.images.length) {
+        return G2PagePreview(
+          canvas: _sceneOfPlan(plan, bitmaps).render(),
+          path: G2PreviewPath.seedFrame,
         );
       }
     }

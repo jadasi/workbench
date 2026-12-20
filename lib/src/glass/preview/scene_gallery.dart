@@ -592,6 +592,105 @@ GlassScene _homeSeed() {
   );
 }
 
+/// The live seed (shell contract §1, Phase D0): the `home_seed` composition
+/// drawn from live values, so the glasses show the direction-B home screen.
+///
+/// Container shape is stable for every input, so each change is an in-place
+/// update of as few containers as possible:
+///
+/// - the minute tick or a count change repaints only `hero-time`;
+/// - a link change rewrites only the `txt-links` text;
+/// - a widget swipe rewrites only the `txt-widget` text and repaints the
+///   footer pager;
+/// - a battery or glasses-link change repaints only the header status.
+///
+/// Containers: 3 images (header status, hero, footer), 5 texts (title,
+/// links, widget, reach hint) plus the driver's event capture. [time] is
+/// `HH:mm`, always five characters. [widgetLines] holds at most two lines of
+/// the current home widget (the text of its elements; figures contribute
+/// their text fallback). Only [widgetTotal] above one shows a pager and the
+/// swipe hint. Values only; no content beyond what the caller passes.
+GlassScene homeSeedScene({
+  required String time,
+  required bool glassesConnected,
+  int? glassesBattery,
+  required bool ringConnected,
+  required bool phoneReady,
+  required bool capturing,
+  required int agentsConnected,
+  required int decisionsQueued,
+  String? reachHint,
+  List<String> widgetLines = const <String>[],
+  int widgetPosition = 1,
+  int widgetTotal = 1,
+}) {
+  const bandY = _bodyY + _u + 104 + _u;
+  final battery = glassesConnected && glassesBattery != null
+      ? '$glassesBattery%'
+      : '--%';
+  final glassesText =
+      'Glasses ${glassesConnected ? 'on' : 'off'}'
+      '${glassesConnected && glassesBattery != null ? ' $glassesBattery%' : ''}';
+  final pages = widgetTotal.clamp(1, 8);
+  final counts = '$agentsConnected connected · $decisionsQueued queued';
+  return _scene(
+    'home_seed_live',
+    'The live seed: time, link and capture labels, agent counts, and the '
+        'current home widget.',
+    header: _header(
+      'Work Bench',
+      status: <_Status>[
+        _Status(
+          icon: glassesConnected ? 'cell-signal-high' : 'cell-signal-none',
+        ),
+        const _Status(icon: 'microphone'),
+        _Status(icon: 'battery-high', label: battery, template: '000%'),
+      ],
+      statusFallback: '$glassesText  $battery',
+    ),
+    images: [
+      SceneImage(
+        id: 'hero-time',
+        rect: const PixelRect(_m, _bodyY + _u, 248, 104),
+        fallback: '$time  $counts',
+        paint: (c, r) {
+          c.type(HudFace.hero, time, r.x - 2, r.y + 64, _primary);
+          c.label(counts, r.x, r.y + 92);
+        },
+      ),
+    ],
+    texts: [
+      SceneText(
+        id: 'txt-links',
+        rect: const PixelRect(312, _bodyY + _u, 248, 3 * _row),
+        text:
+            '$glassesText\n'
+            'Ring ${ringConnected ? 'on' : 'off'} · '
+            'Phone ${phoneReady ? 'on' : 'off'}\n'
+            '${capturing ? 'Mics streaming' : 'Mics off'}',
+      ),
+      SceneText(
+        id: 'txt-widget',
+        rect: const PixelRect(_m, bandY, _contentW, 2 * _row),
+        text: widgetLines.isEmpty ? ' ' : widgetLines.take(2).join('\n'),
+        eventCapture: true,
+      ),
+      SceneText(
+        id: 'txt-reach',
+        rect: const PixelRect(312, _footerY, 248, _headerH),
+        text: reachHint == null || reachHint.isEmpty ? ' ' : reachHint,
+      ),
+    ],
+    footer: _footer(
+      widgetTotal > 1 ? const [_tapOpen, _swipeWidgets] : const [_tapOpen],
+      page: (widgetPosition - 1).clamp(0, pages - 1),
+      pages: pages,
+    ),
+    footerHints: 2,
+    interactive: true,
+  );
+}
+
 /// The one decision frame (§5.3, §6): every decision renders identically.
 ///
 /// - Header: `<agent> asks` as text, no mark; the status strip carries the

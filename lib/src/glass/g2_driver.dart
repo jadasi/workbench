@@ -22,6 +22,7 @@ import 'dart:typed_data';
 import '../protocol/g2_display_text.dart';
 import '../protocol/g2_protocol.dart';
 import 'g2_decision_plan.dart';
+import 'g2_seed_plan.dart';
 import 'g2_page_plan.dart';
 import 'glass_capabilities.dart';
 import 'glass_driver.dart';
@@ -64,6 +65,9 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     // across P24 and P25 runs (CALIBRATION.md, C2 image-path stability).
     rasterFigures: true,
     rasterDecisions: true,
+    // D0: the seed is a direction-B raster home screen. Hardware hour
+    // pending (PHASE_D_PLAN.md); the text seed is the fallback.
+    rasterSeed: true,
   ),
   cellWidthPixels: 12,
   cellHeightPixels: 32,
@@ -175,11 +179,17 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       DateTime now,
     )?
     paintDecision,
+    Future<(G2PagePlan, List<Uint8List>)?> Function(
+      PageLayout layout,
+      int pageIndex,
+    )?
+    paintSeed,
     this.countdownInterval = const Duration(seconds: 1),
   }) : _sink = sink,
        _clock = clock ?? DateTime.now,
        _rasterizePlan = rasterizePlan ?? rasterizeG2PlanInIsolate,
-       _paintDecision = paintDecision ?? paintG2DecisionInIsolate;
+       _paintDecision = paintDecision ?? paintG2DecisionInIsolate,
+       _paintSeed = paintSeed ?? paintG2SeedInIsolate;
 
   /// How often a decision frame's countdown repaints (one small image).
   final Duration countdownInterval;
@@ -204,6 +214,11 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     DateTime now,
   )
   _paintDecision;
+  final Future<(G2PagePlan, List<Uint8List>)?> Function(
+    PageLayout layout,
+    int pageIndex,
+  )
+  _paintSeed;
   Timer? _countdownTimer;
   bool _countdownInFlight = false;
 
@@ -705,6 +720,13 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       if (painted != null && painted.$2.length == painted.$1.images.length) {
         await _sink.showPlan(painted.$1, painted.$2);
         _startCountdown(layout, pageIndex);
+        return;
+      }
+    }
+    if (profile.capabilities.rasterSeed && g2IsSeedLayout(layout)) {
+      final painted = await _paintSeed(layout, pageIndex);
+      if (painted != null && painted.$2.length == painted.$1.images.length) {
+        await _sink.showPlan(painted.$1, painted.$2);
         return;
       }
     }

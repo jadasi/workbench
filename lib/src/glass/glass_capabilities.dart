@@ -28,6 +28,7 @@ final class GlassCapabilities {
     this.titleFooterRow = false,
     this.rasterFigures = false,
     this.rasterDecisions = false,
+    this.rasterSeed = false,
   });
 
   /// Full-page text rendering at all (every glass driver must have this).
@@ -88,6 +89,13 @@ final class GlassCapabilities {
   /// and gesture glyphs, with focus moves and countdown ticks applied as
   /// single-image updates. Off until the frame is qualified on the device.
   final bool rasterDecisions;
+
+  /// The driver paints the seed (home screen) as the gallery `home_seed`
+  /// composition (Phase D0): hero time, status strip, link and widget text,
+  /// footer pager. The minute tick, count changes, and widget swipes are
+  /// in-place updates of one or two containers. Falls back to the full-page
+  /// text seed when the plan breaks a limit.
+  final bool rasterSeed;
 }
 
 /// A glyph measurement hook used by the compiler.

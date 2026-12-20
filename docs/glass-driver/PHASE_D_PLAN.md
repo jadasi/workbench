@@ -20,7 +20,7 @@ Each slice names the fixed-floor contract it extends (charter rule).
 
 | Slice | Status | Notes |
 |---|---|---|
-| D0 — the seed | Text seed done in code (2026-12-20); direction-B raster render and the hardware hour pending | `seed.dart`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
+| D0 — the seed | Done in code (2026-12-20): text seed plus the direction-B raster seed (`rasterSeed`, on for G2, text seed is the fallback). Hardware hour pending | `seed.dart`, `g2_seed_plan.dart`, `homeSeedScene`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
 | D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware run pending | Arbiter rules, widgets, Agent HUD default on and persisted |
 | D2 — wire revision 8 | Done (2026-12-20) | `space`, `ui.event`, `deferred`/`muted`, capabilities spaces; guide, schema, eval updated. `muted` is defined but produced only by D4 |
 | D3 — agent templates | Done in code (2026-12-20) | Wire revision 9: `ui.template.save`/`delete`/`result`, `{type: "template"}` render form; registry, persistence, shared mirror, tools, eval, mock scenario `templates` |
@@ -32,18 +32,40 @@ Each slice names the fixed-floor contract it extends (charter rule).
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
-1. **Seed rendering (D0 left partly undone).** The shipped seed goes
-   through the normal compile path as firmware text: one three-line status
-   block (time, links, capture and agent counts) plus a footer row (reach
-   hint, and the widget position). It is **not yet rendered in direction B**:
-   a raster seed (hero time image, status icons, widget band) needs a
-   scene-to-plan path in the G2 driver like the decision frame's, and I did
-   not ship an unvalidated raster path as the default-on home screen. The
-   design target is the new gallery scene `home_seed`
-   (`test/glass/goldens/scenes/home_seed.png`, owner review pending); the
-   text seed already updates in place and keeps container shape stable. The
-   seed states' goldens are `test/glass/goldens/seed/`. The owner-approved
-   scene goldens did not change.
+1. **Seed rendering (raster seed added, same day).** The seed is still the
+   one compiled document in `seed.dart`; the G2 driver now renders it as the
+   direction-B home screen. `g2_seed_plan.dart` recognizes the seed layout
+   (document id `seed`, element `seed-status`), reads its live values back
+   out of the compiled text, builds the live gallery scene `homeSeedScene`
+   (new code beside `home_seed`; the static `home_seed` scene and every
+   scene golden are unchanged, because the live scene adds the reach-hint
+   text and the widget pager), and converts it with `g2PlanFromScene` like
+   the decision frame. Gated by the new capability `rasterSeed` (on for G2);
+   an unparseable layout, a non-first page, or a plan over a firmware limit
+   falls back to the full-page text seed. The preview renderer takes the
+   same path (`G2PreviewPath.seedFrame`), so previews match the glasses.
+   Containers: 4 images (header mark, header status, hero time and counts,
+   footer glyphs with the widget pager), 4 text (title, links, widget band,
+   reach hint) plus the event capture: at the 4-image budget exactly.
+   In-place behaviour, pinned by `test/glass/g2_seed_plan_test.dart`: the
+   minute tick and agent/queue count changes repaint only the hero image;
+   capture or ring changes rewrite only the links text; a battery change
+   repaints the status strip and rewrites the links text; a widget swipe
+   rewrites the widget text and repaints the footer pager. The shape key is
+   identical across all of them, with or without a widget, glasses on or
+   off. Decisions: (a) **home widgets render as text** in the two-row widget
+   band (each element's text lines, a figure's text fallback), clipped to
+   two rows with an ellipsis, not through the figure plan, which would need
+   a fifth image container and a variable shape; figure widgets keep their
+   text form on the home screen. (b) The reach hint sits in a text container
+   right of the footer (the status strip stays constant-width: the battery
+   label is measured as `000%` and shows `--%` when the glasses are off).
+   (c) The link and microphone icons carry no state of their own; the text
+   labels do (signal icon flips to the none glyph when the glasses are off).
+   Seed goldens in `test/glass/goldens/seed/` were regenerated for the
+   raster path. **Pending: the hardware hour**: raster seed on the glasses
+   (stability of the 4-image page across minute ticks, swipe latency, hero
+   legibility) before it is treated as qualified.
 2. **Phone link** is the phone's Bluetooth radio being ready. **`n queued`**
    counts unanswered decisions: the one on the glasses plus any waiting.
 3. **Reach hint.** With an agent connected the seed says `Say "Hey <name>"`,
