@@ -722,6 +722,72 @@ final class G2ReceiveAssembler {
 }
 
 /// Builds the subset of G2 commands needed by this transport POC.
+/// One firmware text container in a multi-container page (Even Hub SDK
+/// `TextContainerProperty`, wire fields 1–12 in SDK order: position, size,
+/// border width/colour/radius, padding, container id, name,
+/// `isEventCapture`, content).
+final class G2TextContainer {
+  const G2TextContainer({
+    required this.containerId,
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.content = '',
+    this.borderWidth = 0,
+    this.borderColor = 0,
+    this.borderRadius = 0,
+    this.paddingLength = 0,
+    this.isEventCapture = false,
+  });
+
+  /// The 1×1 event-capture container every page builder already sends.
+  static const G2TextContainer eventCapture = G2TextContainer(
+    containerId: 0,
+    name: 'evt-0',
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    isEventCapture: true,
+  );
+
+  final int containerId;
+  final String name;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final String content;
+  final int borderWidth;
+  final int borderColor;
+  final int borderRadius;
+  final int paddingLength;
+  final bool isEventCapture;
+}
+
+/// One firmware image container (Even Hub SDK `ImageContainerProperty`:
+/// position, size, container id, name). The SDK documents 20–288 ×
+/// 20–144 px, at most four per page, and ids and names unique per page.
+final class G2ImageContainer {
+  const G2ImageContainer({
+    required this.containerId,
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  final int containerId;
+  final String name;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+}
+
 final class G2Protocol {
   static const int fullPageTextX = 0;
   static const int fullPageTextY = 0;
@@ -1615,6 +1681,209 @@ final class G2Protocol {
 
   Uint8List evenHubHeartbeat() =>
       _evenHubMessage(command: 12, subField: 14, subMessage: Uint8List(0));
+
+  /// Firmware page limits (Even Hub SDK display docs): at most four image
+  /// containers and twelve containers in total per page.
+  static const int maximumPageImageContainers = 4;
+  static const int maximumPageContainers = 12;
+
+  /// Rebuilds the open Hub page from explicit text and image containers.
+  ///
+  /// Field 1 of the page message is the total container count, which the
+  /// single-image builders send as 2 or 3. Text containers go out as
+  /// repeated field 3 in the order given, image containers as repeated
+  /// field 4. With [G2TextContainer.eventCapture], one text container, and
+  /// one `img-10` image this produces the same bytes as
+  /// [rebuildPageWithImage]. Validates the SDK limits; image containers
+  /// start empty and are filled with [imageContainerFragments].
+  Uint8List rebuildMultiContainerPage({
+    required List<G2TextContainer> texts,
+    List<G2ImageContainer> images = const <G2ImageContainer>[],
+  }) {
+    _validatePageContainers(texts, images);
+    final page = ProtoWriter()..writeInt32(1, texts.length + images.length);
+    for (final text in texts) {
+      // An empty container (the event-capture box) stays empty on the wire,
+      // as in the proven builders; the sanitizer would turn it into '\n'.
+      final content = text.content.isEmpty
+          ? ''
+          : sanitizeG2DisplayText(text.content);
+      page.writeMessage(
+        3,
+        (ProtoWriter()
+              ..writeInt32(1, text.x)
+              ..writeInt32(2, text.y)
+              ..writeInt32(3, text.width)
+              ..writeInt32(4, text.height)
+              ..writeInt32(5, text.borderWidth)
+              ..writeInt32(6, text.borderColor)
+              ..writeInt32(7, text.borderRadius)
+              ..writeInt32(8, text.paddingLength)
+              ..writeInt32(9, text.containerId)
+              ..writeString(10, text.name)
+              ..writeInt32(11, text.isEventCapture ? 1 : 0)
+              ..writeString(12, content))
+            .takeBytes(),
+      );
+    }
+    for (final image in images) {
+      page.writeMessage(
+        4,
+        (ProtoWriter()
+              ..writeInt32(1, image.x)
+              ..writeInt32(2, image.y)
+              ..writeInt32(3, image.width)
+              ..writeInt32(4, image.height)
+              ..writeInt32(5, image.containerId)
+              ..writeString(6, image.name))
+            .takeBytes(),
+      );
+    }
+    return _evenHubMessage(
+      command: 7,
+      subField: 7,
+      subMessage: page.takeBytes(),
+    );
+  }
+
+  /// Image fragments for one named container. [updateImageFragments] is
+  /// this with `img-10`. Tries an LZ4 block (mode 2) and falls back to the
+  /// raw BMP when it does not shrink.
+  List<Uint8List> imageContainerFragments(
+    Uint8List bmp, {
+    required int containerId,
+    required String containerName,
+    int fragmentSize = maximumImageFragmentBytes,
+    bool compress = true,
+  }) {
+    G2Bitmap.validateG2Image(bmp);
+    if (fragmentSize <= 0) {
+      throw ArgumentError.value(fragmentSize, 'fragmentSize');
+    }
+    var payload = bmp;
+    var compressMode = g2ImageCompressModeRaw;
+    if (compress) {
+      final encoded = g2Lz4BlockEncode(bmp);
+      if (encoded.length < bmp.length) {
+        payload = encoded;
+        compressMode = g2ImageCompressModeLz4;
+      }
+    }
+    _imageSession = (_imageSession + 1) & 0xff;
+    final session = _imageSession;
+    final total = payload.length;
+    final fragmentCount = (total + fragmentSize - 1) ~/ fragmentSize;
+    return <Uint8List>[
+      for (var index = 0; index < fragmentCount; index++)
+        _imageFragmentPayload(
+          containerId: containerId,
+          containerName: containerName,
+          session: session,
+          totalSize: total,
+          fragmentIndex: index,
+          compressMode: compressMode,
+          fragment: Uint8List.sublistView(
+            payload,
+            index * fragmentSize,
+            total < (index + 1) * fragmentSize
+                ? total
+                : (index + 1) * fragmentSize,
+          ),
+        ),
+    ];
+  }
+
+  /// In-place text update for one container. [updateText] is this with
+  /// container id 1. Field 1 is the container id; the SDK also names the
+  /// container, but the proven single-container update omits the name, so
+  /// it is sent only when [containerName] is given.
+  Uint8List updateContainerText(
+    String content, {
+    required int containerId,
+    String? containerName,
+  }) {
+    content = sanitizeG2DisplayText(content);
+    final update = ProtoWriter()..writeInt32(1, containerId);
+    if (containerName != null) {
+      update.writeString(2, containerName);
+    }
+    update
+      ..writeInt32(3, 0)
+      ..writeInt32(4, utf8.encode(content).length)
+      ..writeString(5, content);
+    return _evenHubMessage(
+      command: 5,
+      subField: 9,
+      subMessage: update.takeBytes(),
+    );
+  }
+
+  static void _validatePageContainers(
+    List<G2TextContainer> texts,
+    List<G2ImageContainer> images,
+  ) {
+    if (texts.isEmpty) {
+      throw ArgumentError('A page needs at least one text container.');
+    }
+    if (images.length > maximumPageImageContainers) {
+      throw ArgumentError(
+        '${images.length} image containers; the firmware allows '
+        '$maximumPageImageContainers.',
+      );
+    }
+    if (texts.length + images.length > maximumPageContainers) {
+      throw ArgumentError(
+        '${texts.length + images.length} containers; the firmware allows '
+        '$maximumPageContainers.',
+      );
+    }
+    if (texts.where((text) => text.isEventCapture).length > 1) {
+      throw ArgumentError('A page has at most one event-capture container.');
+    }
+    final ids = <int>{};
+    final names = <String>{};
+    void claim(int id, String name) {
+      final nameBytes = utf8.encode(name).length;
+      if (nameBytes < 1 || nameBytes > 15) {
+        throw ArgumentError.value(name, 'name', 'must be 1–15 bytes');
+      }
+      if (!ids.add(id) || !names.add(name)) {
+        throw ArgumentError('Container id $id / name "$name" is not unique.');
+      }
+    }
+
+    for (final text in texts) {
+      claim(text.containerId, text.name);
+      if (text.x < 0 ||
+          text.y < 0 ||
+          text.width < 1 ||
+          text.height < 1 ||
+          text.x + text.width > 576 ||
+          text.y + text.height > 288) {
+        throw ArgumentError('Text container "${text.name}" leaves the canvas.');
+      }
+    }
+    for (final image in images) {
+      claim(image.containerId, image.name);
+      if (image.width < 20 ||
+          image.width > 288 ||
+          image.height < 20 ||
+          image.height > 144) {
+        throw ArgumentError(
+          'Image container "${image.name}" is ${image.width}x${image.height}; '
+          'the firmware allows 20–288 × 20–144.',
+        );
+      }
+      if (image.x < 0 ||
+          image.y < 0 ||
+          image.x + image.width > 576 ||
+          image.y + image.height > 288) {
+        throw ArgumentError(
+          'Image container "${image.name}" leaves the canvas.',
+        );
+      }
+    }
+  }
 
   Uint8List _evenHubMessage({
     required int command,

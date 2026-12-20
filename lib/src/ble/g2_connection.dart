@@ -92,6 +92,10 @@ final class G2Connection {
   // pulses for the duration of a probe send removes that race (the next
   // audio-analysis snapshot reschedules pulses automatically).
   bool _calibrationDisplayActive = false;
+  // Display generation that owns a multi-container page (C2). While it is
+  // current the visualizer pulse must not write `img-10`; any other display
+  // path starts a new generation and releases the hold automatically.
+  int? _multiContainerGeneration;
   bool _fullPageTextIndicatorActive = false;
   int _fullPageTextPageIndex = 0;
   int _fullPageTextPageCount = 1;
@@ -547,6 +551,11 @@ final class G2Connection {
 
   bool _isDisplayGenerationCurrent(int generation) =>
       generation == _displayGeneration;
+
+  bool get _multiContainerPageActive {
+    final generation = _multiContainerGeneration;
+    return generation != null && _isDisplayGenerationCurrent(generation);
+  }
 
   Future<void> _createPage(String content, {int? displayGeneration}) async {
     final generation =
@@ -1273,6 +1282,133 @@ final class G2Connection {
     } finally {
       _calibrationDisplayActive = false;
     }
+  }
+
+  /// Minimum gap between two image sends (Even Hub SDK display docs: each
+  /// image call holds the image path for 100 ms; never overlap sends).
+  static const Duration _imageSendFloor = Duration(milliseconds: 100);
+
+  /// C2: rebuilds the page from explicit containers, waits the documented
+  /// settle, then fills each image container in turn (LZ4, production
+  /// pacing, at least [_imageSendFloor] between images). The page takes a
+  /// new display generation that holds the visualizer pulse off every image
+  /// container until another display path takes over. Stops early when a
+  /// newer display generation starts. Returns each image's write time in
+  /// milliseconds, in order.
+  Future<List<int>> sendMultiContainerPage({
+    required List<G2TextContainer> texts,
+    List<(G2ImageContainer, Uint8List)> images =
+        const <(G2ImageContainer, Uint8List)>[],
+    required String label,
+    String owner = 'multi_container',
+  }) async {
+    _requireConnected();
+    final rebuild = _protocol.rebuildMultiContainerPage(
+      texts: texts,
+      images: <G2ImageContainer>[for (final (container, _) in images) container],
+    );
+    final generation = _beginDisplayGeneration(owner);
+    _multiContainerGeneration = generation;
+    _fullPageTextActive = false;
+    bool isCurrent() => _isDisplayGenerationCurrent(generation);
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      rebuild,
+      reserveFlag: true,
+      shouldContinue: isCurrent,
+    );
+    _pageCreated = true;
+    await Future<void>.delayed(const Duration(milliseconds: 750));
+    final times = <int>[];
+    for (var i = 0; i < images.length; i++) {
+      if (!isCurrent()) {
+        break;
+      }
+      final (container, bmp) = images[i];
+      times.add(await _sendContainerImage(container, bmp, isCurrent));
+      if (i < images.length - 1) {
+        await Future<void>.delayed(_imageSendFloor);
+      }
+    }
+    _log(
+      'G2 multi-container',
+      '$label • ${texts.length} text • ${images.length} image • '
+          'image write ms ${times.join('/')}',
+    );
+    return times;
+  }
+
+  /// C2: replaces one image container of the current multi-container page
+  /// without rebuilding it. Returns the write time in milliseconds.
+  Future<int> updateMultiContainerImage(
+    G2ImageContainer container,
+    Uint8List bmp, {
+    required String label,
+  }) async {
+    _requireConnected();
+    final generation = _multiContainerGeneration;
+    if (generation == null || !_isDisplayGenerationCurrent(generation)) {
+      throw StateError('No multi-container page is current.');
+    }
+    final ms = await _sendContainerImage(
+      container,
+      bmp,
+      () => _isDisplayGenerationCurrent(generation),
+    );
+    _log('G2 multi-container', '$label • image ${container.name} • $ms ms');
+    return ms;
+  }
+
+  /// C2: in-place text update of one container on the current
+  /// multi-container page.
+  Future<void> updateMultiContainerText(
+    int containerId,
+    String content, {
+    required String label,
+  }) async {
+    _requireConnected();
+    final generation = _multiContainerGeneration;
+    if (generation == null || !_isDisplayGenerationCurrent(generation)) {
+      throw StateError('No multi-container page is current.');
+    }
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      _protocol.updateContainerText(content, containerId: containerId),
+      reserveFlag: true,
+      priority: AsyncWritePriority.high,
+      shouldContinue: () => _isDisplayGenerationCurrent(generation),
+    );
+    _log('G2 multi-container', '$label • text $containerId updated');
+  }
+
+  Future<int> _sendContainerImage(
+    G2ImageContainer container,
+    Uint8List bmp,
+    bool Function() isCurrent,
+  ) async {
+    final fragments = _protocol.imageContainerFragments(
+      bmp,
+      containerId: container.containerId,
+      containerName: container.name,
+    );
+    final stopwatch = Stopwatch()..start();
+    for (var index = 0; index < fragments.length; index++) {
+      if (!isCurrent()) {
+        break;
+      }
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        fragments[index],
+        reserveFlag: true,
+        packetDelay: _imagePacketDelay,
+        shouldContinue: isCurrent,
+      );
+      if (index < fragments.length - 1) {
+        await Future<void>.delayed(_imageFragmentDelay);
+      }
+    }
+    stopwatch.stop();
+    return stopwatch.elapsedMilliseconds;
   }
 
   /// Production image-send pacing (owner decision 2026-12-18, backed by
@@ -2742,6 +2878,7 @@ final class G2Connection {
         _memoDisplayActive ||
         _fullPageTextActive ||
         _calibrationDisplayActive ||
+        _multiContainerPageActive ||
         terminalModeEnabled ||
         _pulseTimer != null) {
       return;
@@ -2782,6 +2919,7 @@ final class G2Connection {
         _memoDisplayActive ||
         _fullPageTextActive ||
         _calibrationDisplayActive ||
+        _multiContainerPageActive ||
         terminalModeEnabled ||
         (!audioEnabled && !force)) {
       return;

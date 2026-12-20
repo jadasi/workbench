@@ -399,6 +399,32 @@ abstract final class CalibrationProbe {
     );
   }
 
+  /// C2 probe P23 tile size: a 2×2 grid of these fills the body below a
+  /// 32 px header text container.
+  static const int multiContainerTileWidth = 288;
+  static const int multiContainerTileHeight = 128;
+
+  /// C2 probe P23: one image-container tile with a bordered frame and a big
+  /// [index], so the wearer can name which containers are standing. The
+  /// [updated] variant inverts the frame and adds `NEW`, to show that only
+  /// that one container changed.
+  static CalibrationImage multiContainerTile(int index, {bool updated = false}) {
+    const w = multiContainerTileWidth;
+    const h = multiContainerTileHeight;
+    final canvas = HudCanvas(width: w, height: h);
+    if (updated) {
+      canvas.fillRect(0, 0, w, h, 6);
+    }
+    canvas.strokeRect(4, 4, w - 8, h - 8, 15, thickness: 3);
+    canvas.text('$index', 24, 24, 15, scale: 8);
+    canvas.text(updated ? 'TILE $index NEW' : 'TILE $index', 110, 52, 15,
+        scale: 2);
+    return CalibrationImage(
+      label: 'p23-tile-$index${updated ? '-new' : ''}',
+      bitmap: _bitmapFromLevels(canvas.levels, w, h),
+    );
+  }
+
   /// P20: the two pre-rendered legibility pages (modern sans vs the 8x8 face,
   /// duotone icons, lit strokes, textures, focus indicators).
   static List<CalibrationImage> designLegibilityPages() => <CalibrationImage>[

@@ -242,4 +242,24 @@ void main() {
       expect(textInk, greaterThan(20), reason: '2345 stamp missing');
     });
   });
+
+  group('P23 multi-container tiles', () {
+    test('each tile is a valid 288x128 G2 bitmap and the variants differ', () {
+      final bitmaps = <Uint8List>[];
+      for (var i = 1; i <= 4; i++) {
+        for (final updated in <bool>[false, true]) {
+          final tile = CalibrationProbe.multiContainerTile(i, updated: updated);
+          final meta = G2Bitmap.validateG2Image(tile.bitmap);
+          expect(meta.width, CalibrationProbe.multiContainerTileWidth);
+          expect(meta.height, CalibrationProbe.multiContainerTileHeight);
+          bitmaps.add(tile.bitmap);
+        }
+      }
+      for (var a = 0; a < bitmaps.length; a++) {
+        for (var b = a + 1; b < bitmaps.length; b++) {
+          expect(bitmaps[a], isNot(bitmaps[b]), reason: 'tiles $a and $b');
+        }
+      }
+    });
+  });
 }

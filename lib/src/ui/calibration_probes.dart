@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../ble/g2_connection.dart';
 import '../glass/calibration_probe.dart';
+import '../protocol/g2_protocol.dart' show G2ImageContainer, G2TextContainer;
 
 /// B0b calibration probe runner (docs/glass-driver/PHASE_B_PLAN.md B0b).
 ///
@@ -595,6 +596,118 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
             await Future<void>.delayed(const Duration(seconds: 3));
           }
         },
+      ),
+      _buildProbe(
+        id: 'p23',
+        title: 'P23 - Multiple containers (C2)',
+        description:
+            'Turn Agent HUD off first. Five steps, 5 s apart, with a header '
+            'line naming each step: (1) header plus tiles 1-2; (2) header '
+            'plus tiles 1-4; (3) only the header text changes - do all four '
+            'tiles stay?; (4) only tile 3 is replaced with TILE 3 NEW - do '
+            'tiles 1, 2 and 4 stay?; (5) tap, swipe and hold on the page and '
+            'check the monitor below. Record which tiles showed at each step.',
+        buttonLabel: 'Send multi-container test',
+        body: (status) async {
+          _startGestureMonitor();
+          const header = G2TextContainer(
+            containerId: 1,
+            name: 'p23-head',
+            x: 0,
+            y: 0,
+            width: 576,
+            height: 32,
+          );
+          G2TextContainer headerSays(String text) => G2TextContainer(
+            containerId: header.containerId,
+            name: header.name,
+            x: header.x,
+            y: header.y,
+            width: header.width,
+            height: header.height,
+            content: text,
+          );
+          // Ids 11-14 stay clear of img-10, which the visualizer pulse and
+          // the page indicator use.
+          G2ImageContainer tile(int index) => G2ImageContainer(
+            containerId: 10 + index,
+            name: 'p23-img$index',
+            x: ((index - 1) % 2) * CalibrationProbe.multiContainerTileWidth,
+            y: 32 + ((index - 1) ~/ 2) * CalibrationProbe.multiContainerTileHeight,
+            width: CalibrationProbe.multiContainerTileWidth,
+            height: CalibrationProbe.multiContainerTileHeight,
+          );
+          (G2ImageContainer, Uint8List) tileImage(int index) =>
+              (tile(index), CalibrationProbe.multiContainerTile(index).bitmap);
+          final results = <String>[];
+          const pause = Duration(seconds: 5);
+
+          status('step 1: header + 2 tiles...');
+          final two = await widget.g2.sendMultiContainerPage(
+            texts: <G2TextContainer>[
+              G2TextContainer.eventCapture,
+              headerSays('P23 STEP 1 - TWO TILES'),
+            ],
+            images: <(G2ImageContainer, Uint8List)>[tileImage(1), tileImage(2)],
+            label: 'P23 step 1',
+          );
+          results.add('1: ${two.join('/')} ms');
+          status(results.join(' · '));
+          await Future<void>.delayed(pause);
+
+          status('step 2: header + 4 tiles...');
+          final four = await widget.g2.sendMultiContainerPage(
+            texts: <G2TextContainer>[
+              G2TextContainer.eventCapture,
+              headerSays('P23 STEP 2 - FOUR TILES'),
+            ],
+            images: <(G2ImageContainer, Uint8List)>[
+              for (var i = 1; i <= 4; i++) tileImage(i),
+            ],
+            label: 'P23 step 2',
+          );
+          results.add('2: ${four.join('/')} ms');
+          status(results.join(' · '));
+          await Future<void>.delayed(pause);
+
+          status('step 3: header text only...');
+          await widget.g2.updateMultiContainerText(
+            header.containerId,
+            'P23 STEP 3 - TEXT UPDATED',
+            label: 'P23 step 3',
+          );
+          results.add('3: text');
+          status(results.join(' · '));
+          await Future<void>.delayed(pause);
+
+          status('step 4: tile 3 only...');
+          await widget.g2.updateMultiContainerText(
+            header.containerId,
+            'P23 STEP 4 - TILE 3 REPLACED',
+            label: 'P23 step 4 header',
+          );
+          final one = await widget.g2.updateMultiContainerImage(
+            tile(3),
+            CalibrationProbe.multiContainerTile(3, updated: true).bitmap,
+            label: 'P23 step 4',
+          );
+          results.add('4: $one ms');
+          status(results.join(' · '));
+          await Future<void>.delayed(pause);
+
+          await widget.g2.updateMultiContainerText(
+            header.containerId,
+            'P23 STEP 5 - TAP SWIPE HOLD',
+            label: 'P23 step 5',
+          );
+          results.add('5: try gestures');
+          status(results.join(' · '));
+        },
+        liveStatus: _gestureStatus,
+        trailing: OutlinedButton(
+          onPressed: _busy ? null : _resetGestureMonitor,
+          child: const Text('Clear monitor'),
+        ),
       ),
     ];
 
