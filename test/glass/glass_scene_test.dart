@@ -245,14 +245,26 @@ void main() {
     });
 
     test('transfer time uses the measured throughput', () {
-      expect(SceneImage.transferMsFor(20854), (20854 * 1000) ~/ 7200);
+      expect(
+        SceneImage.transferMsFor(20854),
+        HudTokens.imageAckOverheadMs +
+            (20854 * 1000) ~/ HudTokens.imageBytesPerSecond,
+      );
     });
 
     test('images are costed as the LZ4 bytes production sends', () {
       final scene = sceneGalleryScene('tiles_overview');
       final cost = scene.cost();
       expect(cost.imageBytes, lessThan(cost.rawImageBytes ~/ 4));
-      expect(cost.imageMs, SceneImage.transferMsFor(cost.imageBytes));
+      // One acknowledged send per image: a round trip each plus the bytes.
+      final canvas = scene.render();
+      expect(
+        cost.imageMs,
+        scene.images.fold<int>(
+          0,
+          (sum, image) => sum + SceneImage.transferMsFor(image.sentBytes(canvas)),
+        ),
+      );
     });
 
     test('every gallery screen paints cold in about a second', () {

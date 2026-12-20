@@ -1,9 +1,10 @@
 # G2 HUD design system (SCREAMING_SNAKE_CASE)
 
-STATUS: v3.1 — owner-approved (2026-12-17), with the v3.1 gesture amendment:
-tap = select, hold = focus, double-tap = back. This is the spec the Phase B
-code follows. Field names and tokens marked PROVISIONAL are pinned only after
-the B0b calibration probe; everything else is normative now.
+STATUS: v3.3 draft — C3 token finalization (2026-12-20), awaiting the owner
+approval pass. v3.1 was owner-approved (2026-12-17) with the gesture
+amendment tap = select, hold = focus, double-tap = back; v3.2 added decision
+receipts and reachable focus. Every token is calibrated
+(`HudTokens.isProvisional = false`); nothing in this document is provisional.
 
 Scope: agent-driven UI on G2 (576×288 green-on-black HUD) rendered through
 `HudDocument` → `HudCompiler` → `DisplayArbiter` → `G2GlassDriver`. Phase B
@@ -21,12 +22,12 @@ stock-firmware BLE path and are probed in B0b.
 | Fact | Design consequence |
 |---|---|
 | 576×288 per eye; black = off = transparent; lit pixels glow over the world; no background/fill property | Brightness is the only emphasis channel. Outline, don't fill. Lit area costs see-through, comfort, and power. |
-| Images and borders: 16 levels (0–15). ⚠ Text `textColor` is 0–4 (SDK ≥0.0.14) and absent from workbench's `g2_protocol.dart` | Assume perhaps 4–5 perceptibly distinct levels. Text hierarchy may only come from position and borders if `textColor` isn't available. |
+| Images and borders: 16 levels (0–15). Text `textColor` (SDK ≥0.0.14, field 13) breaks the page on this firmware path (P3); firmware text renders at L8 (P12) | Sun keeps only L15/L11/L8/L6 apart (P1). Text hierarchy comes from position, grouping, and borders only. |
 | One proportional LVGL firmware font: no size, weight, or alignment; unsupported glyphs silently dropped. About 32 px rows (`g2_text_layout` history layout = 9 visible rows) | Large numbers, bold, true alignment, and multiple sizes need raster. Text components align columns via `g2_text_layout` glyph metrics plus space padding. Restrict text to the tested glyph allowlist. |
-| ≤12 containers: ≤8 text/list, ≤4 image; exactly one event-capture container (text/list only) | The compiler packs components into containers. Agents never count containers. |
-| Image container 20–288 × 20–144 px, 4 bpp (~20 KB at full size), sent sequentially at 0/40 ms pacing (owner-approved 2026-12-18), ⚠ 40 ms inter-fragment floor plus BLE transfer time | Four 288×144 images tile the full screen. Images are slow: ticking values go in text; figures refresh rarely. |
+| ≤12 containers: ≤8 text/list, ≤4 image; one event-capture container (text/list only). Verified on direct BLE (P23): four image containers render, ids and names unique per page, kept clear of `img-10` | The compiler and the G2 planner pack components into containers. Agents never count containers. |
+| Image container 20–288 × 20–144 px, 4 bpp, LZ4 (mode 2) at 0/40 ms pacing. Each image waits for its acknowledgement: about 80 ms plus 20 KB/s (measured, build 224). A rebuild clears every image (P17); a text update or one image update leaves the others standing (P23) | Four 288×144 images tile the full screen. Images cost a round trip each: ticking values go in text; a focus move or a countdown tick re-sends one small image; rebuilds are for screen changes. |
 | Borders (text/list only): width 0–5, colour 0–15, radius 0–10, padding 0–32 | Cards and focus rings are borders. Never filled panels. |
-| ⚠ `zOrderIndex` (SDK ≥0.0.12) | Do not depend on text-over-image overlap until verified. |
+| Images composite opaque over text (P4) | Text and image containers never overlap. |
 | List: ≤20 items × ≤64 bytes, firmware-scrolled, no in-place update | Good for choices and menus; bad for live data. |
 | Text limits: 1000 chars on create/rebuild, 2000 on update; ~400–500 fill the screen | Hard ceiling on prose density. `HudDocument.maximumTextBytes` = 2000 stays the gate. |
 
@@ -34,8 +35,8 @@ stock-firmware BLE path and are probed in B0b.
 
 Agents never send pixels, raw intensity numbers, fonts, or sizes — only
 tokens. The linter rejects raw values outside the canvas tier (§7, rung 6).
-All numeric values here live in exactly one file, `hud_tokens.dart`, marked
-PROVISIONAL until B0b.
+All numeric values here live in exactly one file, `hud_tokens.dart`, and are
+calibrated (B0b, the design probes P12–P22, and the C2 hardware runs).
 
 ### 2.1 Intensity (calibrated)
 
@@ -89,8 +90,10 @@ everything is bright has no hierarchy and blocks the world.
   Bars may be outlined or filled; prefer outlined when there are more than 6.
 - Anti-alias with the 16 levels. Never dither UI or figures: dither noise
   shimmers on a HUD. Floyd–Steinberg is allowed only for `image` (photos).
-- Lit-pixel budget: ≤ 15–20 % of screen area at `primary` or brighter
-  (PROVISIONAL). The linter computes this on the rendered preview.
+- Lit-pixel budget: warn above 15 % of screen area at `primary` or
+  brighter, error above 20 % (`litBudgetTarget`, `litBudgetHardCap`). The
+  reference gallery lights 0.7–7.5 %. The linter computes this on the
+  rendered preview.
 - No motion. Only the existing audio-activity pulse animates. Transitions are
   instant.
 
@@ -127,9 +130,30 @@ everything is bright has no hierarchy and blocks the world.
   behind bars and sparklines, 2 px ghost dots in unlit hero cells,
   viewfinder corner brackets on tiles with the focused tile at L15. P20:
   texture dots ≥ 2 px.
-- The original 16/24/32 px pixel-art set (`iconSizesPx`) belongs to the
-  firmware-text-era pipeline and stays until B0c convergence moves it onto
-  the atlas.
+- Sizes (tokens, pinned to the atlas by test): icons at 20, 24, and 32 px
+  (`iconSizesPx`); interaction glyphs at 16, 20, and 24 px
+  (`gestureGlyphSizesPx`). The original pixel-art set is retired.
+
+### 2.6 Raster type scale and transport timing (C3)
+
+| Token | Value | Use |
+|---|---|---|
+| `rasterLabelPx` | 11 | Tracked-caps labels: units, axis labels, provenance |
+| `rasterStatusPx` | 15 | Countdowns and readouts in the header status strip |
+| `rasterValuePx` | 24 | Figure values |
+| `rasterHeroPx` | 64 | The one big number: a stat hero, a decision's stakes |
+| `firmwareTextPreviewPx` | 20 | Preview of firmware text only; the firmware draws real text |
+| `imageAckOverheadMs` / `imageBytesPerSecond` | 80 ms / 20 KB/s | Cost of one acknowledged image send |
+| `rebuildSettleMs` | 750 | Settle after a page rebuild before its images |
+
+Transport rules the G2 connection enforces (C2 hardware): a page with
+image containers rebuilds at least 1 s after the previous rebuild; each
+image waits up to 1.5 s for its acknowledgement and a miss stops that page
+send; image sends never overlap and keep a 100 ms floor; a decision frame's
+countdown repaints once a second as one status image. One writer per
+container: no legacy writer (transcript status, gesture label, visualizer
+pulse) may touch a page the HUD or a probe built from containers; the
+right-lens hangs seen in C2 followed exactly such a write.
 
 ## 3. Document model and wire contract
 

@@ -111,8 +111,10 @@ final class SceneImage {
     return lz4 < raw.length ? lz4 : raw.length;
   }
 
-  /// Transfer time for [bytes] at the measured direct-BLE throughput.
+  /// Send time for one image of [bytes] on direct BLE: the acknowledgement
+  /// round trip plus the bytes at the measured rate (HudTokens).
   static int transferMsFor(int bytes) =>
+      HudTokens.imageAckOverheadMs +
       (bytes * 1000) ~/ HudTokens.imageBytesPerSecond;
 }
 
@@ -316,15 +318,18 @@ final class GlassScene {
     final canvas = rendered ?? render();
     var rawBytes = 0;
     var imageBytes = 0;
+    var imageMs = 0;
     for (final image in images) {
       rawBytes += image.bmpBytes;
-      imageBytes += image.sentBytes(canvas);
+      final sent = image.sentBytes(canvas);
+      imageBytes += sent;
+      // Each image is its own acknowledged send.
+      imageMs += SceneImage.transferMsFor(sent);
     }
     var textBytes = 0;
     for (final text in texts) {
       textBytes += text.text.length;
     }
-    final imageMs = SceneImage.transferMsFor(imageBytes);
     int? borderFocusMoveMs;
     int? cursorFocusMoveMs;
     if (interactive) {

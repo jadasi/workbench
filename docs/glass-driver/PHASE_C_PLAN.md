@@ -12,8 +12,8 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 |---|---|---|
 | C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
 | C1 hardware validation | Passed on 217 except the formal connect/disconnect preflight (item 1) | `CALIBRATION.md` § C1 |
-| C2 image path | Built (figures, pictures, decision frame); right-lens hang under repeated image updates is open, so G2 rasters are off pending the P25 soak | `g2_page_plan.dart`, `g2_decision_plan.dart`, CALIBRATION C2 sections |
-| C3 token finalization | Owner-gated; C1 findings are in | — |
+| C2 image path | Done: figures, pictures, and decision frames live on G2; the right-lens hang traced to legacy writers and closed (owner, 2026-12-20) | `g2_page_plan.dart`, `g2_decision_plan.dart`, CALIBRATION C2 sections |
+| C3 token finalization | Tokens finalized (type scale, icon and glyph sizes, measured image cost); design system v3.3 draft awaits the owner approval pass and golden review | `hud_tokens.dart`, `G2_HUD_DESIGN_SYSTEM.md` §2.6 |
 | C4a agent contract | Done; revision 7 adds `ui.rendered` status `queued` | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
 | C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |

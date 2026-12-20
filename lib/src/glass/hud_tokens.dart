@@ -137,25 +137,33 @@ abstract final class HudTokens {
 
   // --- Raster typography, figures only (calibrated: B0b probe 8) ---------------
 
-  /// B0b probe 8 verified the bundled 8x8 font is legible at 1x (8 px) on
-  /// the glass; these design ranges sit above that verified floor.
+  /// Raster type sizes (direction B, owner-chosen 2026-12-18): the Inter
+  /// atlas faces in `preview/hud_atlas.dart`, pinned to these values by
+  /// test. B0b probe 8 verified 8 px raster text is legible, so every size
+  /// sits above that floor. Raster text is for numerals, axis labels, and
+  /// short labels inside figures only (channel rule); prose is firmware
+  /// text.
+  /// `label`: 11 px semibold tracked caps (units, axis labels, provenance).
+  static const int rasterLabelPx = 11;
 
-  /// `label` size range, in pixels.
-  static const int rasterLabelMinPx = 12;
-  static const int rasterLabelMaxPx = 14;
+  /// `status`: 15 px semibold (countdowns and readouts in chrome).
+  static const int rasterStatusPx = 15;
 
-  /// `value` size range, in pixels.
-  static const int rasterValueMinPx = 20;
-  static const int rasterValueMaxPx = 24;
+  /// `value`: 24 px regular (figure values).
+  static const int rasterValuePx = 24;
 
-  /// `hero` size range, in pixels; numerals and a few symbols only.
-  static const int rasterHeroMinPx = 48;
-  static const int rasterHeroMaxPx = 64;
+  /// `hero`: 64 px light numerals (the one big number: a stat, the stakes).
+  static const int rasterHeroPx = 64;
 
-  // --- Icons --------------------------------------------------------------------
+  /// Preview face for firmware text: 20 px, matching the firmware font's
+  /// measured advances. Never drawn on the glass (the firmware draws text).
+  static const int firmwareTextPreviewPx = 20;
 
-  /// Icon sizes drawn at native pixel scale (no scaling), in pixels.
-  static const List<int> iconSizesPx = [16, 24, 32];
+  /// Phosphor duotone icon sizes in the atlas, in pixels (no scaling).
+  static const List<int> iconSizesPx = [20, 24, 32];
+
+  /// Interaction glyph sizes in the atlas (P21 approved 16, 20, and 24 px).
+  static const List<int> gestureGlyphSizesPx = [16, 20, 24];
 
   // --- Golden standard, direction B (owner-approved 2026-12-18) ---------------
   //
@@ -182,12 +190,13 @@ abstract final class HudTokens {
   /// legible; 2 px dots read).
   static const int textureDotMinPx = 2;
 
-  /// Measured direct-BLE image throughput (P5, P22): ~7.2 KB/s for the
-  /// bytes actually sent, raw or LZ4, at the old 8/40 ms pacing. A
-  /// conservative bound on transfer time since production image sends now
-  /// pace at 0/40 ms (owner decision 2026-12-18), which P22 measured
-  /// ~2.1x faster.
-  static const int imageBytesPerSecond = 7200;
+  /// Image send cost on direct BLE, measured on build 224 (P24): every
+  /// image waits for the glasses' acknowledgement before the next send
+  /// (Even Hub SDK), so one image costs a fixed round trip plus its bytes.
+  /// Fitted to acknowledged sends of 209–2202 LZ4 bytes at 0/40 ms pacing:
+  /// about 80 ms + bytes at 20 KB/s (209 B ≈ 90 ms, 2202 B ≈ 190 ms).
+  static const int imageAckOverheadMs = 80;
+  static const int imageBytesPerSecond = 20000;
 
   /// Header + 16-entry palette of the 4-bit BMP an image container carries.
   static const int imageBmpHeaderBytes = 118;

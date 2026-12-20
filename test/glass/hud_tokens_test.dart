@@ -1,4 +1,5 @@
 import 'package:even_g2_r1_poc/src/glass/hud_tokens.dart';
+import 'package:even_g2_r1_poc/src/glass/preview/hud_atlas.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -151,24 +152,40 @@ void main() {
 
   group('HudTokens raster typography', () {
     test('size ranges are ordered and internally consistent', () {
-      expect(HudTokens.rasterLabelMinPx,
-          lessThanOrEqualTo(HudTokens.rasterLabelMaxPx));
-      expect(HudTokens.rasterValueMinPx,
-          lessThanOrEqualTo(HudTokens.rasterValueMaxPx));
-      expect(HudTokens.rasterHeroMinPx,
-          lessThanOrEqualTo(HudTokens.rasterHeroMaxPx));
-      expect(HudTokens.rasterLabelMaxPx,
-          lessThan(HudTokens.rasterValueMinPx));
-      expect(HudTokens.rasterValueMaxPx,
-          lessThan(HudTokens.rasterHeroMinPx));
+      // The type scale ascends and every raster size is pinned to the atlas
+      // face that actually draws it.
+      expect(HudTokens.rasterLabelPx, lessThan(HudTokens.rasterStatusPx));
+      expect(HudTokens.rasterStatusPx, lessThan(HudTokens.rasterValuePx));
+      expect(HudTokens.rasterValuePx, lessThan(HudTokens.rasterHeroPx));
+      expect(atlasFaceLabel.size, HudTokens.rasterLabelPx);
+      expect(atlasFaceStatus.size, HudTokens.rasterStatusPx);
+      expect(atlasFaceValue.size, HudTokens.rasterValuePx);
+      expect(atlasFaceHero.size, HudTokens.rasterHeroPx);
+      expect(atlasFaceBody.size, HudTokens.firmwareTextPreviewPx);
+      final iconSizes = <int>{
+        for (final entry in atlasIcons.entries)
+          if (!entry.key.startsWith('gesture-')) entry.value.size,
+      };
+      expect(iconSizes, HudTokens.iconSizesPx.toSet());
+      final glyphSizes = <int>{
+        for (final entry in atlasIcons.entries)
+          if (entry.key.startsWith('gesture-')) entry.value.size,
+      };
+      expect(glyphSizes, HudTokens.gestureGlyphSizesPx.toSet());
     });
   });
 
   group('HudTokens icons', () {
-    test('icon sizes are native multiples of the base unit', () {
-      expect(HudTokens.iconSizesPx, [16, 24, 32]);
-      for (final size in HudTokens.iconSizesPx) {
-        expect(size % HudTokens.baseUnit, 0);
+    test('icons and glyphs are drawn at native, even pixel sizes', () {
+      // Direction B: Phosphor duotone at 20/24/32 and gesture glyphs at
+      // 16/20/24 (P21), drawn unscaled; the atlas pins them above.
+      expect(HudTokens.iconSizesPx, [20, 24, 32]);
+      expect(HudTokens.gestureGlyphSizesPx, [16, 20, 24]);
+      for (final size in <int>[
+        ...HudTokens.iconSizesPx,
+        ...HudTokens.gestureGlyphSizesPx,
+      ]) {
+        expect(size.isEven, isTrue);
       }
     });
   });

@@ -840,3 +840,13 @@ run: `img-10` control, container id 11, four containers, and raw (no LZ4).
   no right-lens crash fragment, no disconnect.
 - Still open: hold-wrap and high-risk arming through the HUD, a longer
   soak (the 300-update P25 bar was not recorded), and the `raw` P25 run.
+
+### C2 image-path stability: owner conclusion (2026-12-20)
+
+Owner observation: both right-lens hangs the wearer saw came just after they
+spoke, which is exactly when the legacy interface (Agent HUD off) would draw
+transcript status or the visible-gesture label. With those legacy writes
+blocked from multi-container pages (build 225), the hang has not recurred.
+The owner treats the bug as fixed and hold-to-arm and hold-wrap through the
+HUD as working; no further soak is required before relying on the image
+path. The single-writer rule is now part of the design system (§2.6).
