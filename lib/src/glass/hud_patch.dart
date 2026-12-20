@@ -199,6 +199,7 @@ HudPatchResult applyHudPatches({
       revision: revision ?? document.revision,
       dataModel: dataModel,
       binds: document.binds,
+      space: document.space,
     ),
     textUpdates: textUpdates,
     warnings: warnings,

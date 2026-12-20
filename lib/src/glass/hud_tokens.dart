@@ -204,4 +204,24 @@ abstract final class HudTokens {
   /// Settle after a page rebuild before image fragments. A rebuild clears
   /// every image (P17), so all images are re-sent after it.
   static const int rebuildSettleMs = 750;
+
+  // --- Shell: spaces and widgets (contract revision 8) -----------------------
+
+  /// A home-screen widget refreshes its own content at most this often
+  /// (owner, 2026-12-20). Faster updates coalesce to the latest one.
+  static const int widgetRefreshMinMs = 8000;
+
+  /// Widgets one endpoint may own on the home screen.
+  static const int widgetsPerEndpointMax = 8;
+
+  /// Components (counting nested ones) one widget may hold: about three
+  /// short lines under the seed's chrome.
+  static const int widgetMaxBlocks = 6;
+
+  /// Widgets across every endpoint.
+  static const int widgetsTotalMax = 24;
+
+  /// After the wearer dismisses a non-decision document, the same
+  /// `documentId` stays out of the display for this long (owner, 2026-12-20).
+  static const int dismissCooldownMs = 60000;
 }

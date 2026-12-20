@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:even_g2_r1_poc/src/glass/display_arbiter.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
-import 'package:even_g2_r1_poc/src/glass/hud_bridge_router.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_client.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_config.dart';

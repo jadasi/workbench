@@ -50,6 +50,9 @@ void main() {
       'components',
       'display',
       'limits',
+      'spaces',
+      'preferences',
+      'templates',
     });
   });
 }

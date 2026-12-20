@@ -274,6 +274,65 @@ Map<String, Object?> imageRenderJson({
   };
 }
 
+/// A home-screen widget (`space: glance`, contract revision 8): a title and
+/// one value line. The value line (`value`) is the refresh target.
+Map<String, Object?> widgetRenderJson({
+  required String documentId,
+  required String title,
+  required String value,
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'space': 'glance',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'title',
+          'type': 'text',
+          'props': {'text': title},
+        },
+        <String, Object>{
+          'id': 'value',
+          'type': 'text',
+          'props': {'text': value},
+        },
+      ],
+    },
+  };
+}
+
+/// An urgent non-decision alert (`space: interrupt`, contract revision 8).
+Map<String, Object?> alertRenderJson({
+  String documentId = 'alert-doc',
+  int revision = 1,
+  String text = 'Build failed on main',
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'space': 'interrupt',
+      'ttl': 60,
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'head',
+          'type': 'header',
+          'props': {'title': 'Alert'},
+        },
+        <String, Object>{'id': 'msg', 'type': 'text', 'props': {'text': text}},
+      ],
+    },
+  };
+}
+
 /// Releases a document's surface.
 Map<String, Object?> clearJson(String documentId) {
   return <String, Object?>{
@@ -316,6 +375,62 @@ List<HudScenarioStep>? hudScenarioScript(
       return <HudScenarioStep>[
         HudScenarioStep(0, cardRenderJson(revision: r + 1)),
         HudScenarioStep(1, statTickJson(revision: r + 2)),
+      ];
+    case 'home':
+      // Three widgets owned by one endpoint (widgets belong to projects),
+      // then refreshes of the first one faster than the 8 s widget refresh
+      // limit, so only the latest value lands. Swipe on the home screen to
+      // move between widgets.
+      return <HudScenarioStep>[
+        HudScenarioStep(
+          0,
+          widgetRenderJson(
+            documentId: 'widget-build',
+            title: 'Build',
+            value: 'passing, 41 tests',
+            revision: r + 1,
+          ),
+        ),
+        HudScenarioStep(
+          1,
+          widgetRenderJson(
+            documentId: 'widget-next',
+            title: 'Next',
+            value: 'standup in 20 min',
+            revision: r + 1,
+          ),
+        ),
+        HudScenarioStep(
+          2,
+          widgetRenderJson(
+            documentId: 'widget-queue',
+            title: 'Queue',
+            value: '3 jobs waiting',
+            revision: r + 1,
+          ),
+        ),
+        for (var i = 1; i <= liveTicks; i++)
+          HudScenarioStep(
+            2 + i,
+            <String, Object?>{
+              'type': 'ui.update',
+              'documentId': 'widget-build',
+              'revision': r + 1 + i,
+              'patches': <Map<String, Object>>[
+                <String, Object>{'id': 'value', 'text': 'run $i, passing'},
+              ],
+            },
+          ),
+      ];
+    case 'spaces':
+      // A focus surface, an urgent interrupt alert over it, the alert
+      // cleared (focus returns), then the focus surface cleared (home
+      // returns). Spread the steps with MOCK_HUD_STEP_MS=4000 to watch it.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, cardRenderJson(revision: r + 1)),
+        HudScenarioStep(1, alertRenderJson(revision: r + 1)),
+        HudScenarioStep(2, clearJson('alert-doc')),
+        HudScenarioStep(3, clearJson('status-card')),
       ];
     case 'decision':
       return <HudScenarioStep>[

@@ -66,6 +66,7 @@ final class HudSession {
 
   StreamSubscription<ArbiterDecision>? _decisionSub;
   StreamSubscription<ArbiterRender>? _renderSub;
+  StreamSubscription<ArbiterEvent>? _eventSub;
   bool _started = false;
   bool _disposed = false;
 
@@ -81,6 +82,7 @@ final class HudSession {
     _started = true;
     _decisionSub = _arbiter.decisions.listen(_onDecision);
     _renderSub = _arbiter.renders.listen(_onRender);
+    _eventSub = _arbiter.events.listen(_onEvent);
   }
 
   /// Cancels the session's subscriptions. The arbiter and driver belong to
@@ -90,8 +92,10 @@ final class HudSession {
     _started = false;
     await _decisionSub?.cancel();
     await _renderSub?.cancel();
+    await _eventSub?.cancel();
     _decisionSub = null;
     _renderSub = null;
+    _eventSub = null;
     _pendingFeedback.clear();
   }
 
@@ -176,6 +180,29 @@ final class HudSession {
               'cleared',
         ],
       ));
+    } else if (outcome == HudSubmitOutcome.deferred) {
+      // Contract revision 8: a space rule holds the document back. The
+      // pending entry stays, so `rendered` follows when it shows (a widget
+      // that reaches the home screen). A cool-down never shows it.
+      _send(hudRenderedJson(
+        documentId: documentId,
+        status: HudRenderStatus.deferred,
+        warnings: const <String>[
+          'deferred: a space rule holds this document back (a widget that '
+              'is not on the home screen, a refresh inside the widget '
+              'refresh limit, or a document the wearer just dismissed)',
+        ],
+      ));
+    } else if (outcome == HudSubmitOutcome.rejected) {
+      _pendingFeedback.remove(documentId);
+      _send(hudRenderedJson(
+        documentId: documentId,
+        status: HudRenderStatus.rejected,
+        warnings: const <String>[
+          'space-limit: the widget limit is reached, or the widget is too '
+              'large or uses a reserved "seed-" element id',
+        ],
+      ));
     } else if (outcome == HudSubmitOutcome.ignored) {
       _pendingFeedback.remove(documentId);
     }
@@ -190,6 +217,8 @@ final class HudSession {
     final outcome = await _arbiter.applyUpdate(message);
     final status = !outcome.applied
         ? HudRenderStatus.rejected
+        : outcome.deferred
+        ? HudRenderStatus.deferred
         : outcome.warnings.isEmpty
         ? HudRenderStatus.rendered
         : HudRenderStatus.degraded;
@@ -279,12 +308,36 @@ final class HudSession {
     );
   }
 
+  void _onEvent(ArbiterEvent event) {
+    if (_disposed) {
+      return;
+    }
+    _send(
+      hudEventJson(
+        documentId: event.documentId,
+        kind: event.kind,
+        elementId: event.elementId,
+      ),
+    );
+  }
+
   void _onRender(ArbiterRender render) {
     final document = render.document;
     if (document == null || !_pendingFeedback.remove(document.documentId)) {
       return;
     }
     if (_disposed) {
+      return;
+    }
+    if (render.reason == ArbiterRenderReason.widgetShown) {
+      // A widget reached the home screen: the layout is the seed's, so
+      // there is nothing to lint against; the agent just hears it showed.
+      _send(
+        hudRenderedJson(
+          documentId: document.documentId,
+          status: HudRenderStatus.rendered,
+        ),
+      );
       return;
     }
     final report = lintLayout(document, render.layout);

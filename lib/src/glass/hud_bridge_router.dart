@@ -35,11 +35,14 @@ import 'display_arbiter.dart';
 import 'glass_capabilities.dart';
 import 'hud_document.dart';
 import 'hud_session.dart';
+import 'hud_tokens.dart';
 import 'hud_wire.dart';
 
-/// Separator between the endpoint token and the agent's document id. Tokens
-/// never contain it, so scoped ids never collide.
-const String hudScopeSeparator = '␟';
+/// The separator between the endpoint token and the agent's document id
+/// (`h<n>␟docId`). Tokens never contain it, so scoped ids never collide.
+/// The arbiter owns the constant because it reads the token to keep one
+/// queue per endpoint.
+export 'display_arbiter.dart' show hudScopeSeparator;
 
 /// Decision lifetime used when neither the decision block nor its document
 /// sets a TTL. It bounds how long an unacknowledged `decision.response` may
@@ -95,6 +98,7 @@ final class HudBridgeRouter {
   DisplayArbiter? _arbiter;
   StreamSubscription<ArbiterRender>? _renderSub;
   StreamSubscription<ArbiterDecision>? _decisionSub;
+  StreamSubscription<ArbiterEvent>? _eventSub;
   bool _disposed = false;
 
   /// True while an arbiter is attached (slice mode on).
@@ -111,12 +115,15 @@ final class HudBridgeRouter {
     }
     unawaited(_renderSub?.cancel());
     unawaited(_decisionSub?.cancel());
+    unawaited(_eventSub?.cancel());
     _renderSub = null;
     _decisionSub = null;
+    _eventSub = null;
     _arbiter = arbiter;
     if (arbiter != null) {
       _renderSub = arbiter.renders.listen(_routeRender);
       _decisionSub = arbiter.decisions.listen(_routeDecision);
+      _eventSub = arbiter.events.listen(_routeEvent);
     }
     // A new surface starts every endpoint fresh: the previous arbiter's
     // documents are gone, so their revisions must not make a replay of the
@@ -172,6 +179,12 @@ final class HudBridgeRouter {
   /// that endpoint's client.
   void endpointDisconnected(String endpointId) {
     _readyEndpoints.remove(endpointId);
+    if (_readyEndpoints.isEmpty) {
+      // With every endpoint down no decision can be answered or delivered:
+      // show any pending decision as expired instead of leaving it up
+      // (shell contract §1).
+      _arbiter?.expirePendingDecisions();
+    }
   }
 
   /// Called when [endpointId] is removed or its configuration changes. That
@@ -317,7 +330,39 @@ final class HudBridgeRouter {
   void _sendCapabilities(String endpointId) {
     _outbound.sendFeedback(
       endpointId,
-      hudCapabilitiesJson(sliceMode: sliceMode, capabilities: _capabilities),
+      hudCapabilitiesJson(
+        sliceMode: sliceMode,
+        capabilities: _capabilities,
+        spaces: _spacesFor(endpointId),
+      ),
+    );
+  }
+
+  /// The space and widget picture `ui.capabilities` reports to one
+  /// endpoint: who holds each space (yours, other, or none) and how many
+  /// widgets this endpoint owns. A snapshot at send time.
+  HudSpacesReport? _spacesFor(String endpointId) {
+    final arbiter = _arbiter;
+    if (arbiter == null) {
+      return null;
+    }
+    final token = _tokens[endpointId];
+    String ownerOf(HudSpace space) {
+      final owner = arbiter.spaceOwners[space];
+      if (owner == null) {
+        return 'none';
+      }
+      return token != null && owner == token ? 'yours' : 'other';
+    }
+
+    return HudSpacesReport(
+      interrupt: ownerOf(HudSpace.interrupt),
+      focus: ownerOf(HudSpace.focus),
+      glance: ownerOf(HudSpace.glance),
+      widgetsOwned: token == null ? 0 : arbiter.widgetCountFor(token),
+      widgetsMaxPerEndpoint: HudTokens.widgetsPerEndpointMax,
+      widgetsMaxTotal: HudTokens.widgetsTotalMax,
+      widgetRefreshMinMs: HudTokens.widgetRefreshMinMs,
     );
   }
 
@@ -350,6 +395,10 @@ final class HudBridgeRouter {
       return;
     }
     _ownerOf(documentId)?.surface.deliverDecision(decision);
+  }
+
+  void _routeEvent(ArbiterEvent event) {
+    _ownerOf(event.documentId)?.surface.deliverEvent(event);
   }
 
   _EndpointHud? _ownerOf(String scopedDocumentId) {
@@ -397,6 +446,8 @@ final class _ScopedSurface implements HudSurface {
       StreamController<ArbiterRender>.broadcast();
   final StreamController<ArbiterDecision> _decisions =
       StreamController<ArbiterDecision>.broadcast();
+  final StreamController<ArbiterEvent> _events =
+      StreamController<ArbiterEvent>.broadcast();
 
   /// Scoped decision id → deadline for its `decision.response` retries.
   final Map<String, DateTime> _decisionDeadlines = <String, DateTime>{};
@@ -410,6 +461,9 @@ final class _ScopedSurface implements HudSurface {
 
   @override
   Stream<ArbiterDecision> get decisions => _decisions.stream;
+
+  @override
+  Stream<ArbiterEvent> get events => _events.stream;
 
   @override
   HudSubmitOutcome submit(HudDocument document) {
@@ -458,6 +512,19 @@ final class _ScopedSurface implements HudSurface {
         document: scopedDocument.withDocumentId(
           scopedDocument.documentId.substring(prefix.length),
         ),
+      ),
+    );
+  }
+
+  void deliverEvent(ArbiterEvent event) {
+    if (_events.isClosed) {
+      return;
+    }
+    _events.add(
+      ArbiterEvent(
+        documentId: event.documentId.substring(prefix.length),
+        kind: event.kind,
+        elementId: event.elementId,
       ),
     );
   }
@@ -528,5 +595,6 @@ final class _ScopedSurface implements HudSurface {
     _decisionDeadlines.clear();
     await _renders.close();
     await _decisions.close();
+    await _events.close();
   }
 }

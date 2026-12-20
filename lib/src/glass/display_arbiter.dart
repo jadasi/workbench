@@ -24,8 +24,22 @@ import 'glass_gesture.dart';
 import 'hud_compiler.dart';
 import 'hud_document.dart';
 import 'hud_patch.dart';
+import 'hud_tokens.dart';
 import 'hud_wire.dart';
 import 'page_layout.dart';
+import 'seed.dart';
+
+/// Separator between an endpoint token and the agent's document id inside
+/// the arbiter. The bridge router writes it; the arbiter only reads it, to
+/// keep one queue per endpoint without ever learning an endpoint's name.
+const String hudScopeSeparator = '␟';
+
+/// The endpoint token of a scoped document id, or the empty string for an
+/// unscoped id (the phone's own documents).
+String hudEndpointOf(String scopedDocumentId) {
+  final index = scopedDocumentId.indexOf(hudScopeSeparator);
+  return index < 0 ? '' : scopedDocumentId.substring(0, index);
+}
 
 /// Why the arbiter produced a render.
 enum ArbiterRenderReason {
@@ -49,6 +63,28 @@ enum ArbiterRenderReason {
 
   /// An answer receipt replaced an answered decision.
   receipt,
+
+  /// A home-screen widget reached the glasses (contract revision 8). The
+  /// layout is the seed's; the document is the widget's own.
+  widgetShown,
+}
+
+/// A wearer action that is not a decision, reported to the owning endpoint
+/// as `ui.event` (contract revision 8).
+final class ArbiterEvent {
+  const ArbiterEvent({
+    required this.documentId,
+    required this.kind,
+    this.elementId,
+  });
+
+  /// The document the action happened on (scoped until the router strips
+  /// the endpoint token).
+  final String documentId;
+
+  /// `open`, `page`, `dismiss`, or `widget_focus`.
+  final String kind;
+  final String? elementId;
 }
 
 /// A compiled layout the arbiter pushed to the driver.
@@ -119,11 +155,24 @@ enum HudSubmitOutcome {
 
   /// It was not accepted: a duplicate nonce, or the surface is not running.
   ignored,
+
+  /// It is valid but a space rule holds it back for now: a widget that is
+  /// not the one on the home screen, a widget refresh coalesced under the
+  /// refresh limit, or a document inside the wearer's dismiss cool-down
+  /// (contract revision 8, `ui.rendered` status `deferred`).
+  deferred,
+
+  /// It was refused for a space limit (too many widgets, a widget that is
+  /// too large or uses a reserved id).
+  rejected,
 }
 
 abstract interface class HudSurface {
   Stream<ArbiterRender> get renders;
   Stream<ArbiterDecision> get decisions;
+
+  /// Wearer actions that are not decisions (`ui.event`).
+  Stream<ArbiterEvent> get events;
   HudSubmitOutcome submit(HudDocument document);
   Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message);
   void dismiss(String documentId);
@@ -139,7 +188,12 @@ final class HudUpdateOutcome {
     required this.applied,
     required this.textUpdates,
     required this.warnings,
+    this.deferred = false,
   });
+
+  /// True when the update was accepted but a space rule holds it back (a
+  /// widget refresh coalesced under the refresh limit).
+  final bool deferred;
 
   final bool applied;
   final List<HudTextUpdate> textUpdates;
@@ -153,6 +207,31 @@ final class _QueuedDocument {
   final DateTime submittedAt;
 }
 
+/// One home-screen widget (the `glance` space).
+final class _Widget {
+  _Widget(this.document, this.lastApplied);
+
+  HudDocument document;
+
+  /// When this widget's content last reached the home screen; the refresh
+  /// limit counts from here.
+  DateTime lastApplied;
+
+  /// The latest coalesced refresh waiting for the refresh limit.
+  HudDocument? pending;
+  Timer? timer;
+  DateTime? expiresAt;
+
+  /// True once the current content has been reported as shown.
+  bool announced = false;
+}
+
+/// Builds the home document (the seed) for the widget currently selected,
+/// or null when there is none. [pendingDecisions] counts unanswered
+/// decisions on the glasses or waiting behind the current document.
+typedef HomeBuilder =
+    HudDocument Function(SeedWidgetView? widget, int pendingDecisions);
+
 /// Arbitrates HUD documents above the glass drivers.
 final class DisplayArbiter implements HudSurface {
   DisplayArbiter({
@@ -163,6 +242,7 @@ final class DisplayArbiter implements HudSurface {
     this.renewInterval = const Duration(seconds: 10),
     this.maxQueued = 8,
     this.fallbackDocument,
+    this.homeBuilder,
     this.onWarning,
     this.receiptHold = const Duration(seconds: 2),
     DateTime Function()? now,
@@ -175,12 +255,18 @@ final class DisplayArbiter implements HudSurface {
   final Duration leaseDuration;
   final Duration renewInterval;
 
-  /// Maximum pending documents. Oldest-lowest-priority entries are dropped.
+  /// Maximum pending documents per endpoint. The oldest lowest-priority
+  /// entry of that endpoint is dropped; one endpoint never evicts another's.
   final int maxQueued;
 
   /// Shown when the current document expires or is dismissed. Null means
   /// "clear the page".
   final HudDocument? fallbackDocument;
+
+  /// Builds the home screen (the seed) from the current widget selection.
+  /// When set it replaces [fallbackDocument]: whenever nothing else holds
+  /// the glasses, the arbiter shows what this builds.
+  final HomeBuilder? homeBuilder;
 
   /// Non-fatal policy warnings (lease rejection, render rejection, dropped
   /// duplicates). Wire to structured logging above; never contains document
@@ -198,7 +284,24 @@ final class DisplayArbiter implements HudSurface {
       StreamController<ArbiterRender>.broadcast();
   final StreamController<ArbiterDecision> _decisions =
       StreamController<ArbiterDecision>.broadcast();
-  final List<_QueuedDocument> _queue = <_QueuedDocument>[];
+  /// One queue per endpoint token (shell contract §2): no ordering exists
+  /// across endpoints, only the display's own pick of what shows next.
+  final Map<String, List<_QueuedDocument>> _queues =
+      <String, List<_QueuedDocument>>{};
+
+  /// Home-screen widgets in arrival order, keyed by scoped document id.
+  final Map<String, _Widget> _widgets = <String, _Widget>{};
+  String? _selectedWidgetId;
+
+  /// The endpoint the wearer last acted on (a gesture on its document or
+  /// widget). It wins ties inside a space.
+  String? _lastInteractedEndpoint;
+
+  /// Scoped document ids the wearer dismissed, with the time the cool-down
+  /// ends. A cooled document cannot reclaim the display.
+  final Map<String, DateTime> _dismissedUntil = <String, DateTime>{};
+  final StreamController<ArbiterEvent> _events =
+      StreamController<ArbiterEvent>.broadcast();
   final List<String> _recentNonceKeys = <String>[];
   final DateTime Function() _now;
 
@@ -241,7 +344,59 @@ final class DisplayArbiter implements HudSurface {
   HudDocument? get currentDocument => _currentDocument;
   GlassLease? get lease => _lease;
   int get visiblePageIndex => _visiblePageIndex;
-  int get queuedCount => _queue.length;
+  int get queuedCount =>
+      _queues.values.fold<int>(0, (sum, queue) => sum + queue.length);
+
+  /// Number of home-screen widgets, across endpoints.
+  int get widgetCount => _widgets.length;
+
+  /// The widget the home screen shows now, or null.
+  String? get selectedWidgetId => _selectedWidget?.key;
+
+  /// The endpoint the wearer last interacted with, or null.
+  String? get lastInteractedEndpoint => _lastInteractedEndpoint;
+
+  /// Unanswered decisions: the one on the glasses and any waiting.
+  int get pendingDecisionCount {
+    var count = _currentDocument?.hasDecision == true ? 1 : 0;
+    for (final queue in _queues.values) {
+      count += queue.where((entry) => entry.document.hasDecision).length;
+    }
+    return count;
+  }
+
+  /// The endpoint token that owns each space right now, or null for a free
+  /// space. `glance` is owned by the widget on the home screen.
+  Map<HudSpace, String?> get spaceOwners {
+    final current = _currentDocument;
+    String? owner(HudSpace space) {
+      if (current == null ||
+          current.documentId == seedDocumentId ||
+          _receipt?.documentId == current.documentId) {
+        return null;
+      }
+      return current.effectiveSpace == space
+          ? hudEndpointOf(current.documentId)
+          : null;
+    }
+
+    final shown =
+        current?.documentId == seedDocumentId ? _selectedWidget : null;
+    return <HudSpace, String?>{
+      HudSpace.interrupt: owner(HudSpace.interrupt),
+      HudSpace.focus: owner(HudSpace.focus),
+      HudSpace.glance: shown == null ? null : hudEndpointOf(shown.key),
+    };
+  }
+
+  /// Widgets owned by [endpoint].
+  int widgetCountFor(String endpoint) => _widgets.keys
+      .where((id) => hudEndpointOf(id) == endpoint)
+      .length;
+
+  /// Wearer actions that are not decisions, for `ui.event`.
+  @override
+  Stream<ArbiterEvent> get events => _events.stream;
 
   /// Starts lease management, driver event listening, and the renew/expiry
   /// ticker. Idempotent.
@@ -274,16 +429,29 @@ final class DisplayArbiter implements HudSurface {
     stop();
     _receipt?.cancel();
     _receipt = null;
+    for (final widget in _widgets.values) {
+      widget.timer?.cancel();
+    }
     _disposed = true;
     await _renders.close();
     await _decisions.close();
+    await _events.close();
   }
 
   // --- Submissions -----------------------------------------------------------
 
   /// Submits a document for display. Validation happens in the constructor;
-  /// this method applies dedupe, priority, and queue policy, then renders
-  /// (immediately or via the queue).
+  /// this method applies the space rules, dedupe, priority, and queue
+  /// policy, then renders (immediately or via the queue).
+  ///
+  /// Spaces (shell contract §2), strongest first: `interrupt` (decisions
+  /// and urgent alerts), `focus`, `glance` (home-screen widgets, never a
+  /// page of their own), and the seed underneath. A document of a stronger
+  /// space preempts the current one. Within a space, a document replaces
+  /// the current one only for the same id, or when it comes from the
+  /// endpoint the wearer last interacted with and the current one belongs
+  /// to another endpoint (and is not a decision); everything else waits in
+  /// its own endpoint's queue.
   @override
   HudSubmitOutcome submit(HudDocument document) {
     if (_disposed) {
@@ -292,6 +460,16 @@ final class DisplayArbiter implements HudSurface {
     if (!_started) {
       onWarning?.call('submit before start: ${document.documentId}');
       return HudSubmitOutcome.ignored;
+    }
+    final isSeed = document.documentId == seedDocumentId;
+    if (!isSeed && document.space == HudSpace.glance) {
+      return _submitWidget(document);
+    }
+    if (!isSeed && _inCooldown(document)) {
+      onWarning?.call(
+        'document inside the dismiss cool-down: ${document.documentId}',
+      );
+      return HudSubmitOutcome.deferred;
     }
 
     // Replay protection applies only to documents that carry a nonce.
@@ -316,11 +494,30 @@ final class DisplayArbiter implements HudSurface {
       unawaited(_render(document, ArbiterRenderReason.initial));
       return HudSubmitOutcome.rendering;
     }
-    if (document.priority.index < current.priority.index) {
-      // Higher priority (lower enum index) preempts.
-      _queue.removeWhere(
-        (queued) => queued.document.documentId == document.documentId,
-      );
+    if (current.documentId == seedDocumentId) {
+      // The seed is the lowest space: anything an agent shows preempts it.
+      final reason = isSeed
+          ? ArbiterRenderReason.replacement
+          : ArbiterRenderReason.preemption;
+      _removeQueued(document.documentId);
+      unawaited(_render(document, reason));
+      return HudSubmitOutcome.rendering;
+    }
+    if (isSeed) {
+      // The seed never displaces an agent surface; it returns by itself.
+      return HudSubmitOutcome.deferred;
+    }
+    final incoming = _effectivePriority(document);
+    final held = _effectivePriority(current);
+    if (incoming.index < held.index) {
+      // Stronger tier (lower enum index) preempts. The displaced document
+      // waits in its own endpoint's queue and returns when this one ends
+      // (an alert over a focus surface does not destroy it).
+      _removeQueued(document.documentId);
+      if (current.documentId != document.documentId &&
+          _receipt?.documentId != current.documentId) {
+        _enqueue(current, front: true);
+      }
       unawaited(_render(document, ArbiterRenderReason.preemption));
       return HudSubmitOutcome.rendering;
     }
@@ -329,25 +526,139 @@ final class DisplayArbiter implements HudSurface {
       unawaited(_render(document, ArbiterRenderReason.replacement));
       return HudSubmitOutcome.rendering;
     }
+    if (incoming == held && _winsTie(document, current)) {
+      // The wearer is working with this endpoint: its newest request takes
+      // the space. The displaced document keeps its place in its own
+      // endpoint's queue and returns when this one ends.
+      _removeQueued(document.documentId);
+      _enqueue(current, front: true);
+      unawaited(_render(document, ArbiterRenderReason.preemption));
+      return HudSubmitOutcome.rendering;
+    }
     _enqueue(document);
     // Queue overflow may have dropped it straight away.
-    return _queue.any((q) => identical(q.document, document))
+    final queue = _queues[hudEndpointOf(document.documentId)];
+    return queue != null && queue.any((q) => identical(q.document, document))
         ? HudSubmitOutcome.queued
         : HudSubmitOutcome.ignored;
   }
 
-  void _enqueue(HudDocument document) {
-    _queue.removeWhere(
-      (queued) => queued.document.documentId == document.documentId,
-    );
-    _queue.add(_QueuedDocument(document, _now()));
-    _queue.sort(
-      (a, b) => a.document.priority.index.compareTo(b.document.priority.index),
-    );
-    while (_queue.length > maxQueued) {
-      _queue.removeLast();
+  /// The arbiter priority a document holds inside its space: an interrupt
+  /// is at least `p1`, a focus document at most `p2`, so the two spaces
+  /// never overlap. `p0` stays above `p1` inside `interrupt`.
+  HudPriority _effectivePriority(HudDocument document) {
+    if (document.documentId == seedDocumentId) {
+      return HudPriority.p3Ambient;
+    }
+    final priority = document.priority;
+    return switch (document.effectiveSpace) {
+      HudSpace.interrupt =>
+        priority.index <= HudPriority.p1Urgent.index
+            ? priority
+            : HudPriority.p1Urgent,
+      HudSpace.focus || HudSpace.glance =>
+        priority.index >= HudPriority.p2Standard.index
+            ? priority
+            : HudPriority.p2Standard,
+    };
+  }
+
+  bool _winsTie(HudDocument incoming, HudDocument current) {
+    final endpoint = hudEndpointOf(incoming.documentId);
+    return _lastInteractedEndpoint != null &&
+        endpoint == _lastInteractedEndpoint &&
+        hudEndpointOf(current.documentId) != endpoint &&
+        !current.hasDecision &&
+        _receipt?.documentId != current.documentId;
+  }
+
+  bool _inCooldown(HudDocument document) {
+    if (document.hasDecision) {
+      return false;
+    }
+    final until = _dismissedUntil[document.documentId];
+    if (until == null) {
+      return false;
+    }
+    if (_now().isBefore(until)) {
+      return true;
+    }
+    _dismissedUntil.remove(document.documentId);
+    return false;
+  }
+
+  void _removeQueued(String documentId) {
+    final queue = _queues[hudEndpointOf(documentId)];
+    queue?.removeWhere((queued) => queued.document.documentId == documentId);
+    if (queue != null && queue.isEmpty) {
+      _queues.remove(hudEndpointOf(documentId));
+    }
+  }
+
+  void _enqueue(HudDocument document, {bool front = false}) {
+    final endpoint = hudEndpointOf(document.documentId);
+    _removeQueued(document.documentId);
+    final queue = _queues.putIfAbsent(endpoint, () => <_QueuedDocument>[]);
+    final entry = _QueuedDocument(document, _now());
+    final tier = _effectivePriority(document).index;
+    // Stable: behind equal or stronger tiers, ahead of weaker ones. A
+    // displaced document goes ahead of its equals so it returns first.
+    var at = queue.length;
+    for (var i = 0; i < queue.length; i++) {
+      final other = _effectivePriority(queue[i].document).index;
+      if (front ? other >= tier : other > tier) {
+        at = i;
+        break;
+      }
+    }
+    queue.insert(at, entry);
+    while (queue.length > maxQueued) {
+      queue.removeLast();
       onWarning?.call('queue overflow: dropped lowest-priority document');
     }
+  }
+
+  /// Takes the document that shows next. Each endpoint's queue is FIFO
+  /// inside a tier; across endpoints the display picks the strongest tier,
+  /// then the endpoint the wearer last interacted with, then the oldest.
+  _QueuedDocument? _takeNextQueued(DateTime now) {
+    _QueuedDocument? best;
+    for (final queue in _queues.values) {
+      queue.removeWhere((entry) => _queuedExpired(entry, now));
+      if (queue.isEmpty) {
+        continue;
+      }
+      final head = queue.first;
+      if (best == null || _betterQueued(head, best)) {
+        best = head;
+      }
+    }
+    if (best == null) {
+      return null;
+    }
+    _removeQueued(best.document.documentId);
+    return best;
+  }
+
+  bool _queuedExpired(_QueuedDocument entry, DateTime now) {
+    final ttl = entry.document.ttl;
+    return ttl != null && !now.isBefore(entry.submittedAt.add(ttl));
+  }
+
+  bool _betterQueued(_QueuedDocument a, _QueuedDocument b) {
+    final tierA = _effectivePriority(a.document).index;
+    final tierB = _effectivePriority(b.document).index;
+    if (tierA != tierB) {
+      return tierA < tierB;
+    }
+    final lastA =
+        hudEndpointOf(a.document.documentId) == _lastInteractedEndpoint;
+    final lastB =
+        hudEndpointOf(b.document.documentId) == _lastInteractedEndpoint;
+    if (lastA != lastB) {
+      return lastA;
+    }
+    return a.submittedAt.isBefore(b.submittedAt);
   }
 
   // --- ui.update patches --------------------------------------------------------
@@ -370,6 +681,10 @@ final class DisplayArbiter implements HudSurface {
         textUpdates: [],
         warnings: [],
       );
+    }
+    final widget = _widgets[message.documentId];
+    if (widget != null) {
+      return _updateWidget(widget, message);
     }
     final current = _currentDocument;
     if (current == null || current.documentId != message.documentId) {
@@ -446,7 +761,18 @@ final class DisplayArbiter implements HudSurface {
     if (_disposed) {
       return;
     }
+    if (_widgets.containsKey(documentId)) {
+      _removeWidget(documentId);
+      return;
+    }
     if (_currentDocument?.documentId != documentId) {
+      // A queued document is cleared silently; only an unknown id warns.
+      final queue = _queues[hudEndpointOf(documentId)];
+      if (queue != null &&
+          queue.any((queued) => queued.document.documentId == documentId)) {
+        _removeQueued(documentId);
+        return;
+      }
       onWarning?.call('ui.clear for non-current document: $documentId');
       return;
     }
@@ -468,10 +794,19 @@ final class DisplayArbiter implements HudSurface {
     if (_disposed) {
       return;
     }
-    _queue.removeWhere((queued) => test(queued.document.documentId));
+    for (final queue in _queues.values) {
+      queue.removeWhere((queued) => test(queued.document.documentId));
+    }
+    _queues.removeWhere((_, queue) => queue.isEmpty);
+    _dismissedUntil.removeWhere((id, _) => test(id));
+    for (final id in _widgets.keys.where(test).toList()) {
+      _removeWidget(id, refresh: false);
+    }
     final current = _currentDocument;
     if (current != null && test(current.documentId)) {
       dismiss(current.documentId);
+    } else if (_currentDocument?.documentId == seedDocumentId) {
+      refreshHome();
     }
   }
 
@@ -497,34 +832,33 @@ final class DisplayArbiter implements HudSurface {
         return;
       }
     }
-    _queue.removeWhere((queued) {
-      final ttl = queued.document.ttl;
-      if (ttl == null) {
-        return false;
-      }
-      return !now.isBefore(queued.submittedAt.add(ttl));
-    });
+    for (final queue in _queues.values) {
+      queue.removeWhere((queued) => _queuedExpired(queued, now));
+    }
+    _queues.removeWhere((_, queue) => queue.isEmpty);
+    _dismissedUntil.removeWhere((_, until) => !now.isBefore(until));
+    _expireWidgets(now);
   }
 
   void _advanceAfterExpiry(DateTime now) {
-    final fallback = fallbackDocument;
+    final next = _takeNextQueued(now);
+    if (next != null) {
+      unawaited(_render(next.document, ArbiterRenderReason.queueAdvance));
+      return;
+    }
+    final fallback = _homeDocument() ?? fallbackDocument;
     if (fallback != null) {
       unawaited(_render(fallback, ArbiterRenderReason.expiryFallback));
       return;
     }
-    if (_queue.isEmpty) {
-      unawaited(
-        driver.clearPage(leaseId: _lease?.leaseId).then((result) {
-          if (!result.isApplied &&
-              result.status != GlassOperationStatus.unsupported) {
-            onWarning?.call('clear after expiry rejected: ${result.status}');
-          }
-        }),
-      );
-      return;
-    }
-    final next = _queue.removeAt(0);
-    unawaited(_render(next.document, ArbiterRenderReason.queueAdvance));
+    unawaited(
+      driver.clearPage(leaseId: _lease?.leaseId).then((result) {
+        if (!result.isApplied &&
+            result.status != GlassOperationStatus.unsupported) {
+          onWarning?.call('clear after expiry rejected: ${result.status}');
+        }
+      }),
+    );
   }
 
   // --- Rendering ----------------------------------------------------------------
@@ -579,6 +913,9 @@ final class DisplayArbiter implements HudSurface {
         ArbiterRender(layout: layout, reason: reason, document: document),
       );
     }
+    if (document.documentId == seedDocumentId) {
+      _announceWidget();
+    }
   }
 
   // --- Gestures ------------------------------------------------------------------
@@ -591,6 +928,9 @@ final class DisplayArbiter implements HudSurface {
     if (_disposed) {
       return;
     }
+    if (_handleHomeGesture(event)) {
+      return;
+    }
     final layout = _currentLayout;
     if (layout == null) {
       return;
@@ -599,6 +939,7 @@ final class DisplayArbiter implements HudSurface {
     if (!resolution.isResolved) {
       return;
     }
+    _noteInteraction();
     switch (resolution.action) {
       case LayoutAction.moveSelectionUp:
         _countFocusSwipe();
@@ -616,9 +957,10 @@ final class DisplayArbiter implements HudSurface {
         _selectFocused(layout, resolution);
       case LayoutAction.dismiss:
         _consecutiveFocusSwipes = 0;
-        _dismiss();
+        _wearerDismiss();
       case LayoutAction.nextPage:
         _consecutiveFocusSwipes = 0;
+        final pagedDocument = _currentDocument?.documentId;
         unawaited(
           driver
               .showPage(
@@ -628,11 +970,13 @@ final class DisplayArbiter implements HudSurface {
               .then((result) {
                 if (result.isApplied) {
                   _visiblePageIndex += 1;
+                  _emitEvent(pagedDocument, 'page');
                 }
               }),
         );
       case LayoutAction.previousPage:
         _consecutiveFocusSwipes = 0;
+        final pagedDocument = _currentDocument?.documentId;
         unawaited(
           driver
               .showPage(
@@ -642,6 +986,7 @@ final class DisplayArbiter implements HudSurface {
               .then((result) {
                 if (result.isApplied && _visiblePageIndex > 0) {
                   _visiblePageIndex -= 1;
+                  _emitEvent(pagedDocument, 'page');
                 }
               }),
         );
@@ -773,8 +1118,12 @@ final class DisplayArbiter implements HudSurface {
     final choiceId = interactive.focusItemId;
     final decisionId = interactive.decisionId;
     if (choiceId == null || decisionId == null) {
-      // Lists have no decision yet (detail views arrive with the shell);
-      // selection taps are no-ops above the driver.
+      // A list row has no decision: tell the owning endpoint the wearer
+      // opened it (`ui.event`, contract revision 8) and let the agent
+      // decide what that means.
+      if (choiceId != null) {
+        _emitEvent(_currentDocument?.documentId, 'open', elementId: choiceId);
+      }
       return;
     }
     var confirmed = false;
@@ -928,6 +1277,478 @@ final class DisplayArbiter implements HudSurface {
     _currentDocument = null;
     _currentLayout = null;
     _advanceAfterExpiry(_now());
+  }
+
+  /// The wearer dismissed the current document (double-tap). Unless it is a
+  /// decision, its id cannot reclaim the display for the cool-down, and the
+  /// owning endpoint hears `ui.event dismiss`.
+  void _wearerDismiss() {
+    final document = _currentDocument;
+    if (document != null &&
+        document.documentId != seedDocumentId &&
+        !document.hasDecision &&
+        _receipt?.documentId != document.documentId) {
+      _dismissedUntil[document.documentId] = _now().add(
+        const Duration(milliseconds: HudTokens.dismissCooldownMs),
+      );
+      while (_dismissedUntil.length > 64) {
+        _dismissedUntil.remove(_dismissedUntil.keys.first);
+      }
+      _emitEvent(document.documentId, 'dismiss');
+    }
+    _dismiss();
+  }
+
+  void _noteInteraction() {
+    final document = _currentDocument;
+    if (document == null ||
+        document.documentId == seedDocumentId ||
+        _receipt?.documentId == document.documentId) {
+      return;
+    }
+    _lastInteractedEndpoint = hudEndpointOf(document.documentId);
+  }
+
+  void _emitEvent(String? documentId, String kind, {String? elementId}) {
+    if (documentId == null || _events.isClosed) {
+      return;
+    }
+    _events.add(
+      ArbiterEvent(documentId: documentId, kind: kind, elementId: elementId),
+    );
+  }
+
+  // --- Home screen and widgets -----------------------------------------------
+  //
+  // The seed is the arbiter's home. It shows one widget at a time beneath
+  // its chrome; the wearer swipes between widgets; nothing rotates by
+  // itself (owner, 2026-12-20). Widgets show only here.
+
+  MapEntry<String, _Widget>? get _selectedWidget {
+    if (_widgets.isEmpty) {
+      return null;
+    }
+    final id = _selectedWidgetId;
+    final selected = id == null ? null : _widgets[id];
+    if (id != null && selected != null) {
+      return MapEntry<String, _Widget>(id, selected);
+    }
+    final first = _widgets.entries.first;
+    _selectedWidgetId = first.key;
+    return first;
+  }
+
+  bool _widgetVisible(String id) =>
+      _currentDocument?.documentId == seedDocumentId &&
+      _selectedWidget?.key == id;
+
+  HudDocument? _homeDocument() {
+    final builder = homeBuilder;
+    if (builder == null) {
+      return null;
+    }
+    final shown = _selectedWidget;
+    final pending = pendingDecisionCount;
+    if (shown != null) {
+      try {
+        return builder(
+          SeedWidgetView(
+            document: shown.value.document,
+            position: _widgets.keys.toList().indexOf(shown.key) + 1,
+            total: _widgets.length,
+          ),
+          pending,
+        );
+      } on HudValidationException catch (error) {
+        onWarning?.call(
+          'widget does not fit the home screen: ${error.message}',
+        );
+      }
+    }
+    return builder(null, pending);
+  }
+
+  /// Rebuilds the home screen from the current state. A clock tick, a link
+  /// or capture change, or a refresh of the visible widget arrives here:
+  /// when only text changed it reaches the glasses as in-place updates, and
+  /// the page is rebuilt only when the structure changed. Does nothing
+  /// while an agent surface holds the glasses.
+  void refreshHome() {
+    if (_disposed || !_started) {
+      return;
+    }
+    final next = _homeDocument();
+    if (next == null) {
+      return;
+    }
+    final current = _currentDocument;
+    if (current == null) {
+      unawaited(_render(next, ArbiterRenderReason.initial));
+      return;
+    }
+    if (current.documentId != seedDocumentId) {
+      return;
+    }
+    final updates = _textDiff(current.blocks, next.blocks);
+    if (updates == null) {
+      unawaited(_render(next, ArbiterRenderReason.replacement));
+      return;
+    }
+    unawaited(_applyHomeUpdates(next, updates));
+  }
+
+  Future<void> _applyHomeUpdates(
+    HudDocument next,
+    List<HudTextUpdate> updates,
+  ) async {
+    _currentDocument = next;
+    for (final update in updates) {
+      final result = await driver.updateText(
+        update.elementId,
+        update.text,
+        leaseId: _lease?.leaseId,
+      );
+      if (_disposed || !identical(_currentDocument, next)) {
+        return;
+      }
+      if (!result.isApplied) {
+        // The text no longer fits its element (or the driver cannot patch
+        // in place): rebuild once instead of leaving stale text up.
+        await _render(next, ArbiterRenderReason.replacement);
+        return;
+      }
+    }
+    _announceWidget();
+  }
+
+  /// The text changes that turn [from] into [to] when nothing else differs,
+  /// or null when the structure changed and the page must be rebuilt.
+  static List<HudTextUpdate>? _textDiff(
+    List<HudBlock> from,
+    List<HudBlock> to,
+  ) {
+    if (from.length != to.length) {
+      return null;
+    }
+    final updates = <HudTextUpdate>[];
+    for (var i = 0; i < from.length; i++) {
+      final a = from[i];
+      final b = to[i];
+      if (identical(a, b)) {
+        continue;
+      }
+      if (a is HudTextBlock && b is HudTextBlock) {
+        if (a.elementId.value != b.elementId.value ||
+            a.style != b.style ||
+            a.emphasis != b.emphasis) {
+          return null;
+        }
+        if (a.text != b.text) {
+          updates.add(
+            HudTextUpdate(elementId: a.elementId.value, text: b.text),
+          );
+        }
+        continue;
+      }
+      final aKids = _childrenOf(a);
+      final bKids = _childrenOf(b);
+      if (aKids != null &&
+          bKids != null &&
+          a.runtimeType == b.runtimeType &&
+          a.elementId.value == b.elementId.value) {
+        final nested = _textDiff(aKids, bKids);
+        if (nested == null) {
+          return null;
+        }
+        updates.addAll(nested);
+        continue;
+      }
+      return null;
+    }
+    return updates;
+  }
+
+  static List<HudBlock>? _childrenOf(HudBlock block) => switch (block) {
+    HudStackBlock() => block.children,
+    HudRowBlock() => block.children,
+    HudTilesBlock() => block.children,
+    HudCardBlock() => block.children,
+    _ => null,
+  };
+
+  /// Tells the selected widget's owner it reached the glasses, once per
+  /// content. The session turns it into `ui.rendered`.
+  void _announceWidget() {
+    final shown = _selectedWidget;
+    final layout = _currentLayout;
+    if (shown == null ||
+        shown.value.announced ||
+        layout == null ||
+        _currentDocument?.documentId != seedDocumentId ||
+        _renders.isClosed) {
+      return;
+    }
+    shown.value.announced = true;
+    _renders.add(
+      ArbiterRender(
+        layout: layout,
+        reason: ArbiterRenderReason.widgetShown,
+        document: shown.value.document,
+      ),
+    );
+  }
+
+  static const Duration _widgetRefreshMin = Duration(
+    milliseconds: HudTokens.widgetRefreshMinMs,
+  );
+
+  HudSubmitOutcome _submitWidget(HudDocument document) {
+    final id = document.documentId;
+    final reason = _widgetRejection(document);
+    if (reason != null) {
+      onWarning?.call('widget rejected ($reason): $id');
+      return HudSubmitOutcome.rejected;
+    }
+    final now = _now();
+    final existing = _widgets[id];
+    if (existing == null) {
+      final endpoint = hudEndpointOf(id);
+      if (widgetCountFor(endpoint) >= HudTokens.widgetsPerEndpointMax ||
+          _widgets.length >= HudTokens.widgetsTotalMax) {
+        onWarning?.call('widget rejected (limit): $id');
+        return HudSubmitOutcome.rejected;
+      }
+      final widget = _Widget(document, now);
+      widget.expiresAt = _widgetExpiry(document, now);
+      _widgets[id] = widget;
+      if (_selectedWidgetId == null || _widgets.length == 1) {
+        _selectedWidgetId = id;
+      }
+      if (_currentDocument?.documentId == seedDocumentId) {
+        refreshHome();
+      }
+      return _widgetVisible(id)
+          ? HudSubmitOutcome.rendering
+          : HudSubmitOutcome.deferred;
+    }
+    if (now.difference(existing.lastApplied) < _widgetRefreshMin) {
+      // Faster than the refresh limit: keep only the latest and apply it
+      // when the limit allows.
+      existing.pending = document;
+      _scheduleWidgetFlush(id, existing);
+      return HudSubmitOutcome.deferred;
+    }
+    _applyWidget(id, existing, document, now);
+    return _widgetVisible(id)
+        ? HudSubmitOutcome.rendering
+        : HudSubmitOutcome.deferred;
+  }
+
+  /// Why a glance document cannot be a widget, or null when it can.
+  String? _widgetRejection(HudDocument document) {
+    final ids = <String>[];
+    var blocks = 0;
+    void visit(List<HudBlock> list) {
+      for (final block in list) {
+        blocks += 1;
+        ids.add(block.elementId.value);
+        final children = _childrenOf(block);
+        if (children != null) {
+          visit(children);
+        }
+      }
+    }
+
+    visit(document.blocks);
+    if (blocks > HudTokens.widgetMaxBlocks) {
+      return 'too-many-blocks';
+    }
+    if (ids.any((id) => id.startsWith(seedElementPrefix))) {
+      return 'reserved-id';
+    }
+    final builder = homeBuilder;
+    if (builder != null) {
+      try {
+        builder(
+          SeedWidgetView(document: document, position: 1, total: 1),
+          0,
+        );
+      } on HudValidationException {
+        return 'too-large';
+      }
+    }
+    return null;
+  }
+
+  DateTime? _widgetExpiry(HudDocument document, DateTime now) =>
+      document.ttl == null ? null : now.add(document.ttl!);
+
+  void _applyWidget(
+    String id,
+    _Widget widget,
+    HudDocument document,
+    DateTime now,
+  ) {
+    widget.timer?.cancel();
+    widget.timer = null;
+    widget.document = document;
+    widget.pending = null;
+    widget.lastApplied = now;
+    widget.announced = false;
+    widget.expiresAt = _widgetExpiry(document, now);
+    if (_widgetVisible(id)) {
+      refreshHome();
+    }
+  }
+
+  void _scheduleWidgetFlush(String id, _Widget widget) {
+    widget.timer?.cancel();
+    final wait = widget.lastApplied.add(_widgetRefreshMin).difference(_now());
+    widget.timer = Timer(wait.isNegative ? Duration.zero : wait, () {
+      widget.timer = null;
+      flushWidgets(_now());
+    });
+  }
+
+  /// Applies every coalesced widget refresh whose refresh limit has passed
+  /// at [now]. Called by each widget's timer; public for deterministic
+  /// tests.
+  void flushWidgets(DateTime now) {
+    if (_disposed) {
+      return;
+    }
+    for (final entry in _widgets.entries.toList()) {
+      final widget = entry.value;
+      final pending = widget.pending;
+      if (pending != null &&
+          now.difference(widget.lastApplied) >= _widgetRefreshMin) {
+        _applyWidget(entry.key, widget, pending, now);
+      }
+    }
+  }
+
+  HudUpdateOutcome _updateWidget(_Widget widget, UiUpdateMessage message) {
+    final id = message.documentId;
+    final result = applyHudPatches(
+      document: widget.pending ?? widget.document,
+      patches: message.patches,
+      revision: message.revision,
+    );
+    for (final warning in result.warnings) {
+      onWarning?.call(warning.message);
+    }
+    final now = _now();
+    if (now.difference(widget.lastApplied) < _widgetRefreshMin) {
+      widget.pending = result.document;
+      _scheduleWidgetFlush(id, widget);
+      return HudUpdateOutcome(
+        applied: true,
+        textUpdates: const <HudTextUpdate>[],
+        warnings: result.warnings,
+        deferred: true,
+      );
+    }
+    _applyWidget(id, widget, result.document, now);
+    return HudUpdateOutcome(
+      applied: true,
+      textUpdates: result.textUpdates,
+      warnings: result.warnings,
+    );
+  }
+
+  void _removeWidget(String id, {bool refresh = true}) {
+    final widget = _widgets.remove(id);
+    widget?.timer?.cancel();
+    if (_selectedWidgetId == id) {
+      _selectedWidgetId = null;
+    }
+    if (refresh && _currentDocument?.documentId == seedDocumentId) {
+      refreshHome();
+    }
+  }
+
+  void _expireWidgets(DateTime now) {
+    final expired = <String>[
+      for (final entry in _widgets.entries)
+        if (entry.value.expiresAt != null &&
+            !now.isBefore(entry.value.expiresAt!))
+          entry.key,
+    ];
+    for (final id in expired) {
+      _removeWidget(id);
+    }
+  }
+
+  /// Home-screen gestures (shell contract §2, owner 2026-12-20): swipe
+  /// moves between widgets, tap opens the shown widget on its owner's
+  /// side, and double-tap keeps its grammar (it is already home). Returns
+  /// true when the gesture was consumed.
+  bool _handleHomeGesture(InputEvent event) {
+    if (_currentDocument?.documentId != seedDocumentId) {
+      return false;
+    }
+    switch (event.kind) {
+      case GestureKind.swipeUp:
+      case GestureKind.swipeDown:
+        final ids = _widgets.keys.toList();
+        if (ids.length > 1) {
+          final index = ids.indexOf(_selectedWidget!.key);
+          final step = event.kind == GestureKind.swipeDown ? 1 : -1;
+          final next = ids[(index + step) % ids.length];
+          _selectedWidgetId = next;
+          _lastInteractedEndpoint = hudEndpointOf(next);
+          _emitEvent(next, 'widget_focus');
+          refreshHome();
+        }
+        return true;
+      case GestureKind.singleTap:
+        final shown = _selectedWidget;
+        if (shown == null) {
+          return false;
+        }
+        _lastInteractedEndpoint = hudEndpointOf(shown.key);
+        _emitEvent(shown.key, 'open');
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// Every endpoint is down: a decision on the glasses or waiting can no
+  /// longer be answered, so it is shown as expired instead of silently
+  /// staying up (shell contract §1).
+  void expirePendingDecisions() {
+    if (_disposed) {
+      return;
+    }
+    for (final queue in _queues.values) {
+      queue.removeWhere((queued) => queued.document.hasDecision);
+    }
+    _queues.removeWhere((_, queue) => queue.isEmpty);
+    final current = _currentDocument;
+    if (current == null || !current.hasDecision) {
+      return;
+    }
+    _receipt?.cancel();
+    final receipt = _DecisionReceipt(
+      documentId: current.documentId,
+      decisionId: 'expired',
+      label: 'Decision',
+      priority: current.priority,
+    )..settled = true;
+    _receipt = receipt;
+    unawaited(
+      _render(receipt.document('expired'), ArbiterRenderReason.receipt),
+    );
+    receipt.timer = Timer(receiptHold, () {
+      if (!identical(_receipt, receipt)) {
+        return;
+      }
+      _receipt = null;
+      if (_currentDocument?.documentId == receipt.documentId) {
+        _dismiss();
+      }
+    });
   }
 
   /// Finds the block with the given element id anywhere in the tree,

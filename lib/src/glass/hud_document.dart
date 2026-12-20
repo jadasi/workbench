@@ -21,6 +21,18 @@ enum HudPriority {
   p3Ambient,
 }
 
+/// The shared display space a document asks for (shell contract §2).
+///
+/// `interrupt` holds decisions and urgent alerts, `focus` the surface the
+/// wearer is working in, and `glance` a home-screen widget that shows only
+/// on the seed. The seed itself is the phone's own space and is not
+/// selectable by an agent.
+enum HudSpace {
+  interrupt,
+  focus,
+  glance,
+}
+
 /// Semantic state of a [HudStatusBlock]. Rendering maps it to shape/pattern
 /// plus a text label, never color alone.
 enum HudStatusState {
@@ -543,6 +555,7 @@ final class HudDocument {
     this.revision,
     this.dataModel,
     this.binds,
+    this.space,
   }) {
     validate();
   }
@@ -583,6 +596,35 @@ final class HudDocument {
   /// layer resolves bound text from [dataModel] at parse time; `ui.update`
   /// re-resolves it when a data patch lands.
   final Map<String, String>? binds;
+
+  /// The space the agent asked for (contract revision 8), or null when it
+  /// did not say. Read [effectiveSpace] for the resolved value.
+  final HudSpace? space;
+
+  /// The space this document lives in: always `interrupt` for a decision,
+  /// else the requested one, else `interrupt` for a `p0`/`p1` priority,
+  /// else `focus`.
+  HudSpace get effectiveSpace {
+    if (hasDecision) {
+      return HudSpace.interrupt;
+    }
+    return space ??
+        (priority.index <= HudPriority.p1Urgent.index
+            ? HudSpace.interrupt
+            : HudSpace.focus);
+  }
+
+  /// True when any block (at any depth) is a choice or confirm decision.
+  bool get hasDecision => blocks.any(_blockHasDecision);
+
+  static bool _blockHasDecision(HudBlock block) => switch (block) {
+    HudChoiceBlock() || HudConfirmBlock() => true,
+    HudStackBlock(:final children) ||
+    HudRowBlock(:final children) ||
+    HudTilesBlock(:final children) ||
+    HudCardBlock(:final children) => children.any(_blockHasDecision),
+    _ => false,
+  };
 
   /// Maximum total UTF-8 text bytes across all blocks. Mirrors the G2
   /// full-page text limit (`g2MaximumTextPageUtf8Bytes`) so a document that
@@ -639,6 +681,11 @@ final class HudDocument {
     }
     if (ttl != null && ttl! < const Duration(seconds: 1)) {
       throw const HudValidationException('ttl must be at least 1 second.');
+    }
+    if (space == HudSpace.glance && hasDecision) {
+      throw const HudValidationException(
+        'A glance widget cannot hold a decision; decisions are interrupts.',
+      );
     }
 
     final imageBlocks = _countImages(blocks);
@@ -1236,6 +1283,7 @@ final class HudDocument {
       revision: revision,
       dataModel: dataModel,
       binds: binds,
+      space: space,
     );
   }
 
@@ -1251,6 +1299,7 @@ final class HudDocument {
     revision: revision,
     dataModel: dataModel,
     binds: binds,
+    space: space,
   );
 
   /// Returns [block] with [rebuild] applied to its children when it is a

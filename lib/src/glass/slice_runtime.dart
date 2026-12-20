@@ -3,8 +3,8 @@
 ///
 /// The runtime owns nothing the controller already owns — it wraps a
 /// [GlassDriver] (in production a [G2GlassDriver] over the BLE
-/// connection's page sink), an ambient status document that holds the lease
-/// as the fallback surface, and gesture forwarding for the controller's
+/// connection's page sink), the seed (home screen) that holds the lease as
+/// the fallback surface, and gesture forwarding for the controller's
 /// early `_handleG2Gesture` branch. Slice mode off disposes everything and
 /// returns the channel to the legacy writers immediately.
 ///
@@ -17,80 +17,62 @@ import '../protocol/g2_protocol.dart';
 import 'display_arbiter.dart';
 import 'glass_driver.dart';
 import 'hud_document.dart';
+import 'seed.dart';
 
-/// The document id of the ambient status surface.
-const String ambientStatusDocumentId = 'ambient-status';
+/// What the phone knows about its links, capture, and agents, for the seed.
+/// Counts and flags only; the runtime adds the clock and the decision count.
+final class SeedStatus {
+  const SeedStatus({
+    required this.glassesConnected,
+    this.batteryLevel,
+    this.ringConnected = false,
+    this.phoneReady = true,
+    this.capturing = false,
+    this.agentsConnected = 0,
+    this.wakePhrase,
+  });
 
-/// Connection + battery snapshot the ambient document renders from.
-typedef AmbientStatusSnapshot = ({
-  bool connected,
-  int? batteryLevel,
-  bool? charging,
-});
-
-/// Builds the ambient status document: link state plus battery level.
-///
-/// p3 ambient priority and a fresh [nonce] per refresh so the arbiter's
-/// submission-dedupe window never drops a legitimate status update.
-HudDocument ambientStatusDocument({
-  required AmbientStatusSnapshot status,
-  String nonce = 'ambient',
-}) {
-  final batteryText = switch (status.batteryLevel) {
-    final int level =>
-      '$level%${status.charging == true ? ' · charging' : ''}',
-    null => 'battery unknown',
-  };
-  return HudDocument(
-    documentId: ambientStatusDocumentId,
-    title: 'G2',
-    priority: HudPriority.p3Ambient,
-    nonce: nonce,
-    blocks: <HudBlock>[
-      HudStatusBlock(
-        elementId: HudElementId.parse('link'),
-        label: 'G2 link',
-        state: status.connected
-            ? HudStatusState.active
-            : HudStatusState.neutral,
-      ),
-      HudTextBlock(
-        elementId: HudElementId.parse('battery'),
-        text: batteryText,
-      ),
-    ],
-  );
+  final bool glassesConnected;
+  final int? batteryLevel;
+  final bool ringConnected;
+  final bool phoneReady;
+  final bool capturing;
+  final int agentsConnected;
+  final String? wakePhrase;
 }
 
 /// Owns the glass channel while slice mode is on.
 ///
 /// Lifecycle: [activate] connects the driver, starts the arbiter, and
-/// submits the ambient document; [deactivate] tears both down so the
+/// shows the seed (shell contract §1); [deactivate] tears both down so the
 /// legacy writers can resume. [feedGesture] forwards raw G2 gestures to the
-/// driver's translation seam; [refreshAmbient] re-submits the ambient
-/// document on connection/battery changes, but never over a HUD document
-/// from a bridge session (those own the surface while they are current).
+/// driver's translation seam; [refreshSeed] rebuilds the seed on a clock,
+/// link, capture, or agent-count change (in place when only text changed),
+/// but never over a HUD document from a bridge session (those own the
+/// surface while they are current). The clock ticks once a minute on its
+/// own timer.
 final class GlassSliceRuntime {
   GlassSliceRuntime({
     required GlassDriver driver,
     required bool Function(G2GestureEvent event) handleGesture,
-    required AmbientStatusSnapshot Function() ambientStatus,
+    required SeedStatus Function() seedStatus,
     required void Function(String message) log,
     DateTime Function()? clock,
   }) : _driver = driver,
        _handleGesture = handleGesture,
-       _ambientStatus = ambientStatus,
+       _seedStatus = seedStatus,
        _log = log,
        _clock = clock ?? DateTime.now;
 
   final GlassDriver _driver;
   final bool Function(G2GestureEvent event) _handleGesture;
-  final AmbientStatusSnapshot Function() _ambientStatus;
+  final SeedStatus Function() _seedStatus;
   final void Function(String message) _log;
   final DateTime Function() _clock;
 
   DisplayArbiter? _arbiter;
-  int _ambientRevision = 0;
+  int _seedRevision = 0;
+  Timer? _minuteTimer;
   bool _active = false;
   bool _disposed = false;
 
@@ -109,10 +91,7 @@ final class GlassSliceRuntime {
     }
     final arbiter = DisplayArbiter(
       driver: _driver,
-      fallbackDocument: ambientStatusDocument(
-        status: _ambientStatus(),
-        nonce: 'ambient-fallback',
-      ),
+      homeBuilder: _buildSeed,
       onWarning: _log,
       now: _clock,
     );
@@ -120,7 +99,8 @@ final class GlassSliceRuntime {
     await _driver.connect(GlassTarget(driverId: _driver.driverId));
     arbiter.start();
     _active = true;
-    _submitAmbient();
+    arbiter.refreshHome();
+    _scheduleMinuteTick();
     _log('[WorkBench][SliceMode] state=runtime_active');
   }
 
@@ -131,6 +111,8 @@ final class GlassSliceRuntime {
       return;
     }
     _active = false;
+    _minuteTimer?.cancel();
+    _minuteTimer = null;
     final arbiter = _arbiter;
     _arbiter = null;
     await arbiter?.dispose();
@@ -147,30 +129,53 @@ final class GlassSliceRuntime {
     return _handleGesture(event);
   }
 
-  /// Re-submits the ambient document after a connection or battery change.
-  ///
-  /// A HUD document from a bridge session owns the surface while it is
-  /// current, so ambient refreshes never replace it; the ambient document
-  /// returns only when nothing else holds the surface.
-  void refreshAmbient() {
+  /// Rebuilds the seed after a clock, connection, battery, capture, or
+  /// agent-count change. A HUD document from a bridge session owns the
+  /// surface while it is current, so the seed returns only when nothing
+  /// else holds it; it always picks up the latest state when it returns.
+  void refreshSeed() {
     if (!_active || _disposed) {
       return;
     }
-    final current = _arbiter?.currentDocument;
-    if (current != null && current.documentId != ambientStatusDocumentId) {
-      return;
-    }
-    _submitAmbient();
+    _arbiter?.refreshHome();
   }
 
-  void _submitAmbient() {
-    _ambientRevision += 1;
-    _arbiter?.submit(
-      ambientStatusDocument(
-        status: _ambientStatus(),
-        nonce: 'ambient-$_ambientRevision',
+  HudDocument _buildSeed(SeedWidgetView? widget, int decisionsQueued) {
+    _seedRevision += 1;
+    final status = _seedStatus();
+    return seedDocument(
+      snapshot: SeedSnapshot(
+        now: _clock(),
+        glassesConnected: status.glassesConnected,
+        ringConnected: status.ringConnected,
+        phoneReady: status.phoneReady,
+        capturing: status.capturing,
+        agentsConnected: status.agentsConnected,
+        decisionsQueued: decisionsQueued,
+        glassesBatteryLevel: status.batteryLevel,
+        wakePhrase: status.wakePhrase,
       ),
+      widget: widget,
+      nonce: 'seed-$_seedRevision',
     );
+  }
+
+  /// Ticks the seed's clock at each minute boundary. The tick is a normal
+  /// refresh, so the time reaches the glasses as one in-place text update.
+  void _scheduleMinuteTick() {
+    _minuteTimer?.cancel();
+    final now = _clock();
+    final untilNextMinute = Duration(
+      seconds: 60 - now.second,
+      milliseconds: -now.millisecond,
+    );
+    _minuteTimer = Timer(untilNextMinute, () {
+      if (!_active || _disposed) {
+        return;
+      }
+      refreshSeed();
+      _scheduleMinuteTick();
+    });
   }
 
   /// Disposes the runtime; equivalent to [deactivate] plus a terminal flag.

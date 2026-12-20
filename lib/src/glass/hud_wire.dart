@@ -21,6 +21,7 @@ import 'glass_capabilities.dart';
 import 'hud_document.dart';
 import 'hud_image_source.dart';
 import 'hud_lint.dart';
+import 'hud_tokens.dart';
 
 /// Render outcome carried by `ui.rendered` (design system §3).
 enum HudRenderStatus {
@@ -38,6 +39,19 @@ enum HudRenderStatus {
   /// `rendered`/`degraded` for the same id follows when it shows; a queued
   /// document may also expire or be dropped without ever showing.
   queued,
+
+  /// The document is valid and a space rule holds it back for now (contract
+  /// revision 8): a widget that is not the one on the home screen, a widget
+  /// refresh coalesced under the refresh limit, or a document inside the
+  /// wearer's dismiss cool-down. A widget later reports `rendered` when it
+  /// shows.
+  deferred,
+
+  /// The wearer's preferences for this endpoint hide the document (contract
+  /// revision 8). Reserved: phone preferences (Phase D4) produce it; no
+  /// current rule does. The agent is told only the effect, never the
+  /// preference itself.
+  muted,
 }
 
 /// Machine-readable rejection codes for malformed HUD wire payloads. The
@@ -419,6 +433,7 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       revision: revision,
       dataModel: resolvedDataModel,
       binds: binds.isEmpty ? null : Map<String, String>.unmodifiable(binds),
+      space: json['space'] == null ? null : _parseSpace(json['space']),
     );
   } on HudValidationException catch (error) {
     throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
@@ -494,6 +509,7 @@ const Set<String> _documentKeys = {
   'title',
   'revision',
   'dataModel',
+  'space',
 };
 
 /// Parses one component `{id, type, props, bind?}`, recording every `bind`
@@ -1053,6 +1069,16 @@ HudBarEntry _parseBarEntry(Map<String, dynamic> entry) {
   );
 }
 
+HudSpace _parseSpace(Object? value) => switch (value) {
+  'interrupt' => HudSpace.interrupt,
+  'focus' => HudSpace.focus,
+  'glance' => HudSpace.glance,
+  _ => throw const HudWireException(
+    HudWireErrorCode.malformed,
+    '"space" must be one of interrupt, focus, glance.',
+  ),
+};
+
 HudPriority _parsePriority(Object? value) {
   if (value is! String) {
     throw const HudWireException(
@@ -1233,6 +1259,7 @@ Map<String, dynamic> hudDocumentToJson(HudDocument document) {
     if (document.title != null) 'title': document.title,
     if (document.revision != null) 'revision': document.revision,
     if (document.dataModel != null) 'dataModel': document.dataModel,
+    if (document.space != null) 'space': document.space!.name,
   };
 }
 
@@ -1589,7 +1616,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 7;
+const int hudContractRevision = 8;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1632,6 +1659,7 @@ const List<String> hudWireComponentTypes = <String>[
 Map<String, dynamic> hudCapabilitiesJson({
   required bool sliceMode,
   required GlassCapabilities capabilities,
+  HudSpacesReport? spaces,
 }) => {
   'type': 'ui.capabilities',
   'contractRevision': hudContractRevision,
@@ -1660,6 +1688,77 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxImagePixels': hudImageMaxPixels,
     'maxImageSidePx': hudImageMaxSide,
   },
+  'spaces': (spaces ?? const HudSpacesReport.unavailable()).toJson(),
+  // Placeholders (D2): the wearer's preference effect for this endpoint
+  // (Phase D4) and the templates it owns (Phase D3). Shapes are fixed now
+  // so agents can already read them.
+  'preferences': <String, Object>{
+    'effect': 'none',
+    'allowedSpaces': <String>['interrupt', 'focus', 'glance'],
+  },
+  'templates': <String, Object>{'owned': <String>[], 'maxPerEndpoint': 32},
+};
+
+/// What `ui.capabilities.spaces` tells one endpoint (contract revision 8).
+///
+/// Each space owner is `yours`, `other`, or `none`; an endpoint never learns
+/// which other endpoint holds a space. [widgetsOwned] counts this endpoint's
+/// own widgets only.
+final class HudSpacesReport {
+  const HudSpacesReport({
+    required this.interrupt,
+    required this.focus,
+    required this.glance,
+    required this.widgetsOwned,
+    required this.widgetsMaxPerEndpoint,
+    required this.widgetsMaxTotal,
+    required this.widgetRefreshMinMs,
+  });
+
+  /// Reported while slice mode is off: nothing owns any space.
+  const HudSpacesReport.unavailable()
+    : interrupt = 'none',
+      focus = 'none',
+      glance = 'none',
+      widgetsOwned = 0,
+      widgetsMaxPerEndpoint = HudTokens.widgetsPerEndpointMax,
+      widgetsMaxTotal = HudTokens.widgetsTotalMax,
+      widgetRefreshMinMs = HudTokens.widgetRefreshMinMs;
+
+  final String interrupt;
+  final String focus;
+  final String glance;
+  final int widgetsOwned;
+  final int widgetsMaxPerEndpoint;
+  final int widgetsMaxTotal;
+  final int widgetRefreshMinMs;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'interrupt': <String, Object>{'owner': interrupt},
+    'focus': <String, Object>{'owner': focus},
+    'glance': <String, Object>{
+      'owner': glance,
+      'widgetsOwned': widgetsOwned,
+      'maxWidgetsPerEndpoint': widgetsMaxPerEndpoint,
+      'maxWidgetsTotal': widgetsMaxTotal,
+      'widgetRefreshMinMs': widgetRefreshMinMs,
+    },
+  };
+}
+
+/// Builds the outbound `ui.event {documentId, kind, elementId?}` envelope
+/// (contract revision 8): a wearer action that is not a decision, sent only
+/// to the endpoint that owns [documentId]. [kind] is `open`, `page`,
+/// `dismiss`, or `widget_focus`. It carries no content.
+Map<String, dynamic> hudEventJson({
+  required String documentId,
+  required String kind,
+  String? elementId,
+}) => {
+  'type': 'ui.event',
+  'documentId': documentId,
+  'kind': kind,
+  'elementId': ?elementId,
 };
 
 // --- C4b compositions -------------------------------------------------------

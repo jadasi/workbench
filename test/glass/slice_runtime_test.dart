@@ -4,6 +4,7 @@
 import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/seed.dart';
 import 'package:even_g2_r1_poc/src/glass/slice_runtime.dart';
 import 'package:even_g2_r1_poc/src/protocol/g2_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,21 +15,22 @@ void main() {
   late GlassSliceRuntime runtime;
   late List<G2GestureEvent> gestures;
   late List<String> logs;
-  late AmbientStatusSnapshot Function() status;
+  late SeedStatus Function() status;
 
   setUp(() {
     clock = DateTime.utc(2026, 1, 1, 12);
-    driver = MockGlassDriver(clock: () => clock);
+    driver = MockGlassDriver(clock: () => DateTime.utc(2026, 1, 1, 12));
     gestures = <G2GestureEvent>[];
     logs = <String>[];
-    status = () => (connected: true, batteryLevel: 42, charging: false);
+    status = () =>
+        const SeedStatus(glassesConnected: true, batteryLevel: 42);
     runtime = GlassSliceRuntime(
       driver: driver,
       handleGesture: (event) {
         gestures.add(event);
         return true;
       },
-      ambientStatus: () => status(),
+      seedStatus: () => status(),
       log: logs.add,
       clock: () => clock,
     );
@@ -39,38 +41,81 @@ void main() {
     await driver.dispose();
   });
 
-  group('ambient status document', () {
-    test('renders link state and battery level', () {
-      final document = ambientStatusDocument(
-        status: (connected: true, batteryLevel: 42, charging: true),
+  group('seed document', () {
+    SeedSnapshot snapshot({
+      bool glasses = true,
+      bool ring = false,
+      bool capturing = true,
+      int agents = 2,
+      int queued = 1,
+      int? battery = 42,
+      String? wake,
+    }) => SeedSnapshot(
+      now: DateTime(2026, 1, 1, 9, 5),
+      glassesConnected: glasses,
+      ringConnected: ring,
+      phoneReady: true,
+      capturing: capturing,
+      agentsConnected: agents,
+      decisionsQueued: queued,
+      glassesBatteryLevel: battery,
+      wakePhrase: wake,
+    );
+
+    String text(HudDocument document, String id) => document.blocks
+        .whereType<HudTextBlock>()
+        .firstWhere((block) => block.elementId.value == id)
+        .text;
+
+    test('shows time, links, capture, agent counts, and a reach hint', () {
+      final document = seedDocument(
+        snapshot: snapshot(wake: 'Hey Bench'),
+        nonce: 'n',
       );
-      expect(document.documentId, ambientStatusDocumentId);
+      expect(document.documentId, seedDocumentId);
       expect(document.priority, HudPriority.p3Ambient);
-      final text = document.blocks
-          .whereType<HudTextBlock>()
-          .single;
-      expect(text.text, '42% · charging');
-      final link = document.blocks.whereType<HudStatusBlock>().single;
-      expect(link.state, HudStatusState.active);
+      expect(text(document, 'seed-time'), '09:05');
+      expect(
+        text(document, 'seed-links'),
+        'Glasses on 42% · Ring off · Phone on',
+      );
+      expect(text(document, 'seed-capture'), 'Mics streaming');
+      expect(text(document, 'seed-agents'), '2 connected · 1 queued');
+      expect(text(document, 'seed-reach'), 'Say "Hey Bench"');
     });
 
-    test('unknown battery and disconnected link degrade, never crash', () {
-      final document = ambientStatusDocument(
-        status: (connected: false, batteryLevel: null, charging: null),
+    test('every state carries a text label', () {
+      final document = seedDocument(
+        snapshot: snapshot(
+          glasses: false,
+          capturing: false,
+          agents: 0,
+          queued: 0,
+          battery: null,
+        ),
+        nonce: 'n',
       );
-      expect(
-        document.blocks.whereType<HudTextBlock>().single.text,
-        'battery unknown',
-      );
-      expect(
-        document.blocks.whereType<HudStatusBlock>().single.state,
-        HudStatusState.neutral,
-      );
+      expect(text(document, 'seed-links'), contains('Glasses off'));
+      expect(text(document, 'seed-capture'), 'Mics off');
+      expect(text(document, 'seed-agents'), '0 connected · 0 queued');
+      expect(text(document, 'seed-reach'), seedGenericReachHint);
+    });
+
+    test('the clock text has a fixed width so a tick never reflows', () {
+      expect(seedTimeText(DateTime(2026, 1, 1, 0, 0)), '00:00');
+      expect(seedTimeText(DateTime(2026, 1, 1, 23, 59)), '23:59');
+    });
+
+    test('every chrome id is reserved under the seed prefix', () {
+      final document = seedDocument(snapshot: snapshot(), nonce: 'n');
+      for (final block in document.blocks) {
+        expect(block.elementId.value, startsWith(seedElementPrefix));
+      }
     });
   });
 
   group('runtime lifecycle', () {
-    test('activate connects the driver and holds the lease with ambient',
+    test('activate connects the driver and holds the lease with the seed',
         () async {
       await runtime.activate();
 
@@ -81,14 +126,14 @@ void main() {
         isNotNull,
       );
       final document = runtime.arbiter!.currentDocument!;
-      expect(document.documentId, ambientStatusDocumentId);
+      expect(document.documentId, seedDocumentId);
       // The first render waits for the asynchronous lease grant.
       await pumpEventQueue();
       expect(
         driver.lastOperationOfType(MockDriverOperationKind.renderPage),
         isNotNull,
       );
-      // Regression (C1 hardware, build 213): the ambient render raced the
+      // Regression (C1 hardware, build 213): the seed render raced the
       // lease and was rejected with no retry, leaving the glasses blank.
       expect(
         logs.where((line) => line.contains('render rejected')),
@@ -130,18 +175,51 @@ void main() {
     });
   });
 
-  group('ambient refresh rules', () {
-    test('refresh re-submits ambient with a fresh nonce', () async {
+  group('seed refresh rules', () {
+    test('a link change updates the seed in place', () async {
       await runtime.activate();
-      final first = runtime.arbiter!.currentDocument!.nonce;
-      status = () => (connected: true, batteryLevel: 77, charging: false);
-      runtime.refreshAmbient();
+      await pumpEventQueue();
+      final renders = driver.operations
+          .where((op) => op.kind == MockDriverOperationKind.renderPage)
+          .length;
+      status = () => const SeedStatus(
+        glassesConnected: true,
+        batteryLevel: 77,
+        ringConnected: true,
+        capturing: true,
+        agentsConnected: 3,
+      );
+      runtime.refreshSeed();
+      await pumpEventQueue();
 
-      final current = runtime.arbiter!.currentDocument!;
-      expect(current.nonce, isNot(first));
+      final texts = runtime.arbiter!.currentDocument!.blocks
+          .whereType<HudTextBlock>()
+          .map((block) => block.text)
+          .join('|');
+      expect(texts, contains('Glasses on 77% · Ring on'));
+      expect(texts, contains('3 connected'));
       expect(
-        current.blocks.whereType<HudTextBlock>().single.text,
-        '77%',
+        driver.operations
+            .where((op) => op.kind == MockDriverOperationKind.renderPage)
+            .length,
+        renders,
+        reason: 'text-only changes never rebuild the page',
+      );
+    });
+
+    test('the clock ticks in place when the minute changes', () async {
+      await runtime.activate();
+      await pumpEventQueue();
+      clock = clock.add(const Duration(minutes: 1));
+      runtime.refreshSeed();
+      await pumpEventQueue();
+      final time = runtime.arbiter!.currentDocument!.blocks
+          .whereType<HudTextBlock>()
+          .firstWhere((block) => block.elementId.value == 'seed-time');
+      expect(time.text, seedTimeText(clock));
+      expect(
+        driver.lastOperationOfType(MockDriverOperationKind.updateText),
+        isNotNull,
       );
     });
 
@@ -162,13 +240,13 @@ void main() {
         ),
       );
       final before = runtime.arbiter!.currentDocument!.documentId;
-      runtime.refreshAmbient();
+      runtime.refreshSeed();
       expect(runtime.arbiter!.currentDocument!.documentId, before);
       expect(before, 'bridge-doc');
     });
 
     test('refresh is inert before activation', () {
-      runtime.refreshAmbient();
+      runtime.refreshSeed();
       expect(runtime.arbiter, isNull);
       expect(logs.where((line) => line.contains('runtime_active')), isEmpty);
     });

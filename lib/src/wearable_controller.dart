@@ -85,6 +85,10 @@ G2GestureEvent simulatedR1GestureEvent(int type) {
 
 const int simulatedAgentSelectorFixtureCount = 4;
 
+/// SharedPreferences key for the Agent HUD choice. Default on; the stored
+/// value persists the wearer's last toggle across restarts.
+const String agentHudPreferenceKey = 'agent_hud_enabled';
+
 @visibleForTesting
 void openSimulatedAgentSelectorFixture(G2AgentHistoryState state, int fixture) {
   if (fixture < 0 || fixture >= simulatedAgentSelectorFixtureCount) {
@@ -1057,6 +1061,10 @@ base class WearableController extends ChangeNotifier
     final preferences = await SharedPreferences.getInstance();
     rememberedG2Serial = preferences.getString('remembered_g2_serial');
     rememberedR1Id = preferences.getString('remembered_r1_id');
+    // Agent HUD defaults on and persists (Phase D1); the toggle turns it off.
+    if (preferences.getBool(agentHudPreferenceKey) ?? true) {
+      setSliceModeEnabled(true, persist: false);
+    }
     await preferences.remove('r1_direct_input_mode');
     _statusSubscription = _ble.statusStream.listen((status) {
       bleStatus = status;
@@ -2022,9 +2030,9 @@ base class WearableController extends ChangeNotifier
     _safeNotify();
     _glassesStatusQueue.connectionChanged();
     if (_sliceModeEnabled) {
-      // Connection and battery changes refresh the ambient fallback
-      // document while slice mode owns the channel.
-      _sliceRuntime?.refreshAmbient();
+      // Link, battery, and capture changes refresh the seed in place while
+      // slice mode owns the channel.
+      _sliceRuntime?.refreshSeed();
     }
     _queueMemoDisplaySync();
     final active = _hasWearableSession;
@@ -2039,6 +2047,10 @@ base class WearableController extends ChangeNotifier
   }
 
   void _voiceWebSocketChanged() {
+    if (_sliceModeEnabled) {
+      // The seed shows how many agents are connected.
+      _sliceRuntime?.refreshSeed();
+    }
     final selectedAgent = _agentHistory.selected?.label;
     final selectedStatus = selectedAgent == null
         ? null
@@ -2178,13 +2190,16 @@ base class WearableController extends ChangeNotifier
   /// Toggles B3 slice mode. On: the glass runtime owns the glasses channel
   /// (legacy page writes suspended, gestures forwarded to the arbiter,
   /// ambient status document holding the lease). Off: legacy behavior
-  /// resumes immediately. Per-session flag; no persistence without explicit
-  /// opt-in.
-  void setSliceModeEnabled(bool enabled) {
+  /// resumes immediately. The choice persists across restarts (default on,
+  /// Phase D1); [persist] is false only for the startup restore.
+  void setSliceModeEnabled(bool enabled, {bool persist = true}) {
     if (_disposed || _sliceModeEnabled == enabled) {
       return;
     }
     _sliceModeEnabled = enabled;
+    if (persist) {
+      unawaited(_persistAgentHud(enabled));
+    }
     _safeNotify();
     addLog(
       'Glass HUD',
@@ -2202,10 +2217,15 @@ base class WearableController extends ChangeNotifier
       final runtime = GlassSliceRuntime(
         driver: driver,
         handleGesture: driver.handleGesture,
-        ambientStatus: () => (
-          connected: g2.isConnected,
+        seedStatus: () => SeedStatus(
+          glassesConnected: g2.isConnected,
           batteryLevel: g2.batteryLevel,
-          charging: g2.batteryCharging,
+          ringConnected: r1.isConnected,
+          phoneReady: bleStatus == BleStatus.ready,
+          capturing: g2.audioEnabled || microphoneActive,
+          agentsConnected: _voiceWebSocket.endpointStates
+              .where((state) => state.status == VoiceWebSocketStatus.ready)
+              .length,
         ),
         log: (message) => addLog('Glass HUD', message),
       );
@@ -2222,6 +2242,19 @@ base class WearableController extends ChangeNotifier
       final runtime = _sliceRuntime;
       _sliceRuntime = null;
       unawaited(_restoreLegacyDisplay(runtime));
+    }
+  }
+
+  Future<void> _persistAgentHud(bool enabled) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(agentHudPreferenceKey, enabled);
+    } on Object catch (error) {
+      addLog(
+        'Glass HUD',
+        '[WorkBench][SliceMode] state=persist_failed error=${_oneLine(error)}',
+        isError: true,
+      );
     }
   }
 

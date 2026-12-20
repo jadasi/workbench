@@ -59,6 +59,11 @@ Map<String, Object?> _inputSchema(
         'type': 'string',
         'enum': ['p0', 'p1', 'p2', 'p3'],
       },
+    if (full)
+      'space': {
+        'type': 'string',
+        'enum': ['interrupt', 'focus', 'glance'],
+      },
     if (full) 'ttl': {'type': 'integer', 'minimum': 0},
     if (full) 'dataModel': {'type': 'object'},
     'root': {
@@ -136,6 +141,12 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'focus element, each status once, no decorative containers, no '
           'chart for a single value. Every render needs a larger revision; '
           'change a ticking value with hud_update instead of re-rendering. '
+          'space says where it lives: focus (default) is the surface the '
+          'wearer is working in; interrupt is for an urgent alert that '
+          'must break in (decisions always interrupt); glance makes a '
+          'home-screen widget (at most 6 small components, shown only on '
+          'the home screen, refreshed at most every 8 seconds, ids must not '
+          'start with seed-). ' 
           'Read the ui.rendered reply and apply each lint fix.',
       render,
       full: true,

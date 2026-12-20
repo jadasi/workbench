@@ -48,6 +48,7 @@ const Set<String> _envelopeKeys = {
   'revision',
   'title',
   'priority',
+  'space',
   'ttl',
   'nonce',
   'decisionId',
