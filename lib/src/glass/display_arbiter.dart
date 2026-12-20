@@ -71,6 +71,10 @@ enum ArbiterRenderReason {
   /// The hold menu opened or its focus moved (contract revision 12). The
   /// document is the shell's menu, never an agent's.
   menu,
+
+  /// The current document drawn again because the glasses did not show
+  /// it: the lenses reconnected or the last render was rejected.
+  repaint,
 }
 
 /// Document id of the shell-owned hold menu.
@@ -365,6 +369,14 @@ final class DisplayArbiter implements HudSurface {
 
   /// True while the hold menu is on the glasses.
   bool get menuOpen => _menu != null;
+
+  /// True when the last page render was rejected, so the glasses may not
+  /// show [currentDocument]. A gesture then only repaints: the wearer can
+  /// never answer or open something they cannot see.
+  bool _displayStale = false;
+
+  /// True when the glasses may not show the current document.
+  bool get displayStale => _displayStale;
 
   /// The endpoint the wearer last acted on (a gesture on its document or
   /// widget). It wins ties inside a space.
@@ -1059,7 +1071,8 @@ final class DisplayArbiter implements HudSurface {
     HudDocument document,
     ArbiterRenderReason reason,
   ) async {
-    if (reason != ArbiterRenderReason.selectionMove) {
+    if (reason != ArbiterRenderReason.selectionMove &&
+        reason != ArbiterRenderReason.repaint) {
       // A document change ends the previous decision's focus session: the
       // hold-to-focus claim and the degraded swipe streak do not carry over
       // (design system §6 v3.1).
@@ -1068,6 +1081,7 @@ final class DisplayArbiter implements HudSurface {
     }
     if (reason != ArbiterRenderReason.receipt &&
         reason != ArbiterRenderReason.selectionMove &&
+        reason != ArbiterRenderReason.repaint &&
         _receipt?.documentId == document.documentId) {
       // A real document reuses the answered id: the old receipt's timers
       // must never repaint or dismiss it.
@@ -1117,6 +1131,9 @@ final class DisplayArbiter implements HudSurface {
       layout,
       leaseId: _lease?.leaseId,
     );
+    if (identical(_currentDocument, document) && _menu == null) {
+      _displayStale = !result.isApplied;
+    }
     if (!result.isApplied) {
       onWarning?.call(
         'render rejected (${result.status}) for ${document.documentId}: '
@@ -1141,6 +1158,13 @@ final class DisplayArbiter implements HudSurface {
   /// gate), dismiss, and paging.
   void onGesture(InputEvent event) {
     if (_disposed) {
+      return;
+    }
+    if (_displayStale) {
+      // The glasses may be blank or showing something else: draw what the
+      // wearer is acting on first, and drop this gesture.
+      onWarning?.call('gesture ignored: display stale, repainting');
+      repaint();
       return;
     }
     if (_menu != null) {
@@ -1605,6 +1629,30 @@ final class DisplayArbiter implements HudSurface {
   /// The wearer dismissed the current document (double-tap). Unless it is a
   /// decision, its id cannot reclaim the display for the cool-down, and the
   /// owning endpoint hears `ui.event dismiss`.
+  /// Draws the current surface again (the hold menu when it is open): the
+  /// lenses reconnected, or a render was rejected. State is unchanged; a
+  /// decision keeps its countdown and an answer receipt stays a receipt.
+  void repaint() {
+    if (_disposed || !_started) {
+      return;
+    }
+    if (_menu != null) {
+      unawaited(_renderMenu());
+      return;
+    }
+    final current = _currentDocument;
+    if (current == null || current.documentId == seedDocumentId) {
+      // The home screen is rebuilt whole: its status may have changed while
+      // the glasses were away, and in-place updates need a page to patch.
+      final home = _homeDocument();
+      if (home != null) {
+        unawaited(_render(home, ArbiterRenderReason.repaint));
+      }
+      return;
+    }
+    unawaited(_render(current, ArbiterRenderReason.repaint));
+  }
+
   // --- Hold menu (contract revision 12, D7) ------------------------------------
 
   /// Hold opens the menu (on `hold_start`). Nothing happens during a
@@ -1767,6 +1815,7 @@ final class DisplayArbiter implements HudSurface {
     if (!identical(_menu, menu)) {
       return;
     }
+    _displayStale = !result.isApplied;
     if (!result.isApplied) {
       onWarning?.call('hold menu render rejected (${result.status})');
     }

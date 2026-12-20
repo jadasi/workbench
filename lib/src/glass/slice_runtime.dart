@@ -136,6 +136,15 @@ final class GlassSliceRuntime {
   /// agent-count change. A HUD document from a bridge session owns the
   /// surface while it is current, so the seed returns only when nothing
   /// else holds it; it always picks up the latest state when it returns.
+  /// Draws the current surface again after the lenses reconnect: a page
+  /// rendered while they were down never reached the glasses.
+  void repaint() {
+    if (!_active || _disposed) {
+      return;
+    }
+    _arbiter?.repaint();
+  }
+
   void refreshSeed() {
     if (!_active || _disposed) {
       return;

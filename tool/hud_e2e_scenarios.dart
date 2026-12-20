@@ -781,6 +781,52 @@ List<HudScenarioStep>? hudScenarioScript(
           ),
         ),
       ];
+    case 'contend-a':
+      // Two-endpoint contention, endpoint A (run with contend-b on a second
+      // endpoint, same MOCK_HUD_STEP_MS): a focus card and a widget at once.
+      return <HudScenarioStep>[
+        HudScenarioStep(
+          0,
+          cardRenderJson(revision: r + 1, statText: 'Alpha card'),
+        ),
+        HudScenarioStep(
+          0,
+          widgetRenderJson(
+            documentId: 'alpha-widget',
+            title: 'Alpha',
+            value: '2 tasks open',
+            revision: r + 1,
+          ),
+        ),
+      ];
+    case 'contend-b':
+      // Endpoint B, one step behind A: its own focus card and widget, then
+      // a decision over everything, then it clears its card so A's returns.
+      return <HudScenarioStep>[
+        HudScenarioStep(
+          1,
+          cardRenderJson(revision: r + 1, statText: 'Beta card'),
+        ),
+        HudScenarioStep(
+          1,
+          widgetRenderJson(
+            documentId: 'beta-widget',
+            title: 'Beta',
+            value: '1 alert',
+            revision: r + 1,
+          ),
+        ),
+        HudScenarioStep(
+          2,
+          decisionRequestJson(
+            revision: r + 1,
+            nonce: 'nonce-contend-${r + 1}',
+            ttlSeconds: decisionTtlSeconds,
+            prompt: 'Beta: deploy?',
+          ),
+        ),
+        HudScenarioStep(4, clearJson('status-card')),
+      ];
     case 'menu':
       // Contract revision 12: a card with hold-menu items. Hold, pick
       // Snooze (sent at once) or Rerun build (confirm first).

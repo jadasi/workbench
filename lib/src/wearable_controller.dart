@@ -202,6 +202,7 @@ base class WearableController extends ChangeNotifier
   late final AppRuntimeCoordinator _runtime;
   late final VoiceWebSocketConnections _voiceWebSocket;
   late final VoiceWebSocketHudBridge _hudBridge;
+  bool _g2WasConnected = false;
   final PhoneLinkNotifier _phoneLinks = const PhoneLinkNotifier();
   late final HudShellState _hudShell;
   late final ConversationAnalysisService _conversationAnalysis;
@@ -1634,6 +1635,8 @@ base class WearableController extends ChangeNotifier
 
   void _connectionChanged() {
     final g2Connected = g2.isConnected;
+    final g2JustConnected = g2Connected && !_g2WasConnected;
+    _g2WasConnected = g2Connected;
     if (_g2UnexpectedlyDisconnected && g2Connected) {
       _g2UnexpectedlyDisconnected = false;
       _audioPipeline.handleWearableReconnect();
@@ -1642,7 +1645,13 @@ base class WearableController extends ChangeNotifier
     if (_sliceModeEnabled) {
       // Link, battery, and capture changes refresh the seed in place while
       // slice mode owns the channel.
-      _sliceRuntime?.refreshSeed();
+      if (g2JustConnected) {
+        // Pages rendered while the lenses were down never arrived: draw the
+        // current surface whole instead of patching it.
+        _sliceRuntime?.repaint();
+      } else {
+        _sliceRuntime?.refreshSeed();
+      }
     }
     final active = _hasWearableSession;
     if (_runtimeSessionActive != active) {
