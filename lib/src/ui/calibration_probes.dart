@@ -634,8 +634,7 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
             height: header.height,
             content: text,
           );
-          // Ids 11-14 stay clear of img-10, which the visualizer pulse and
-          // the page indicator use.
+          // Ids 11-14 stay clear of img-10, which the page indicator uses.
           G2ImageContainer tile(int index) => G2ImageContainer(
             containerId: 10 + index,
             name: 'p23-img$index',
@@ -863,8 +862,8 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
             'Unattended: one page rebuild, then one image update per second '
             'until the right lens fails or 300 updates pass (about 5 min). '
             'Pick one setting per run; run each two or three times. Agent HUD '
-            'can stay off: legacy text waits while the probe page is up. '
-            'Settings: img-10 (control, the container the audio pulse uses), '
+            'can stay off. '
+            'Settings: img-10 (control, the former audio pulse container), '
             'id 11 (our container id), 4 images (rotating), id 11 raw (no '
             'LZ4). The status line reports updates to failure.',
         buttonLabel: 'Start image soak',

@@ -71,12 +71,16 @@ repository, including in an ignored working-tree directory.
 interaction interface change. Work Bench is building the framework and seed
 for a generative, ephemeral, agent-owned wearable interface, not a fixed app.
 
-- The interface inherited from the fork belongs to a different vision. It is
-  fallback only and must never be extended or used as a pattern. It covers
-  the Hub soft-kiosk pulse page, the `_handleG2Gesture` policies in
-  `wearable_controller.dart`, the legacy direct `G2Connection` writers, and
-  the phone `home_page.dart` and `home_history_panel.dart`. A legacy behavior
-  returns only when it is re-expressed as a generic seed capability.
+- The interface inherited from the fork belonged to a different vision and
+  its glasses side was removed in Phase D6: the Hub soft-kiosk pulse page, the
+  agent-history selector, memo paging, queued-transcript tap actions, the
+  `Saved:`/`Sent:`/`Received:` status pages, and the legacy direct
+  `G2Connection` writers. The Agent HUD is the only glasses interface, and
+  with it off the glasses show nothing from Work Bench. Never reintroduce a
+  glasses screen outside the HUD driver and `G2HudPageSink`. The phone
+  `home_page.dart` and `home_history_panel.dart` remain legacy presentation:
+  do not extend them or use them as a pattern. A removed behavior returns
+  only when it is re-expressed as a generic seed capability.
 - The communication, transcription, and utility layers are the foundation.
   This covers BLE and protocol, audio, VAD, STT, correction, conversation
   analysis, the WebSocket bridge, and storage.
@@ -163,6 +167,10 @@ it fails. If startup temporarily disables the button, wait for the current
 pipeline-ready marker and retry the same visible button; accept late fresh
 audio during that wait. Never treat an old connection or streaming marker as
 readiness, and never use phone/app playback.
+
+Acoustic validation never asserts glasses display text; the Agent HUD is the
+only glasses interface. Record whether Agent HUD was on (seed shown) or off
+(blank page) for each run.
 
 Use a fresh output directory for every trial. Preserve the WAV, SHA-256
 manifest, device log, and JSON report for passes and failures. Never rerun until
@@ -338,9 +346,11 @@ STT, correction, file export, or access to the original transcript.
 - Never route a transcription or correction job restored after app or process
   restart. A restored job may finish its local files, but only a transcript
   captured and corrected live in the current process may send a command.
-- Require the matching `message.accepted` response before changing the G2
-  transcript prefix from `Saved:` to `Sent:`. Every outgoing agent message uses
-  this acknowledgement contract.
+- Require the matching `message.accepted` response before marking a transcript
+  sent in the Messages tab (`Sent` replaces `Saved`/`Sending`). Every outgoing
+  agent message uses this acknowledgement contract. The glasses do not render
+  transcript or delivery status; a delivery confirmation on the glasses must be
+  an agent-owned HUD document, never a legacy page.
 - Keep an acknowledgement timeout or connection loss in the bounded live FIFO
   and reuse its request ID across ambiguous retries. Only a positive
   acknowledgement, explicit non-busy rejection, queue expiry, configuration
@@ -355,8 +365,9 @@ STT, correction, file export, or access to the original transcript.
   `payload` envelope. Save every acknowledged outbound message and every
   readable inbound message atomically in app-private storage, encode direction
   with the reserved `.sent.message.txt` or `.received.message.txt` suffix, and
-  export both to the selected shared folder. Keep message persistence and G2
-  display independent so a failure in either consumer cannot block the other.
+  export both to the selected shared folder. Keep message persistence
+  independent of every display consumer (the Messages tab and the Agent HUD)
+  so a failure in one cannot block the other.
 - Treat the live app-private SQLite history database only as a performance
   index. Keep the atomic app-private records and shared Files-visible WAV/TXT
   files as authoritative durable sources. Also rotate two validated SQLite
@@ -368,9 +379,10 @@ STT, correction, file export, or access to the original transcript.
   explicit user refresh and cache recovery. Keep export fingerprints
   app-private and skip an unchanged indexed file during recovery sync; never
   make a bulk export block a cached history read.
-- Keep every G2 BLE write bounded. Transcript and inbound-message text uses
-  high priority, visual waveform writes use low priority, and a stalled write
-  must time out so later FIFO statuses can still reach and clear from G2.
+- Keep every G2 BLE write bounded. HUD page writes use high priority, any
+  low-priority write must yield to control and page traffic, and a stalled
+  write must time out so later HUD documents can still reach and clear from
+  G2.
 - Plain `ws://` sends the secret and transcript without transport encryption.
   Document that it is restricted to a trusted local connection. On Android,
   `127.0.0.1` addresses the phone itself; use an explicit development bridge

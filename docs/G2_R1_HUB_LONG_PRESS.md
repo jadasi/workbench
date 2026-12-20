@@ -89,11 +89,9 @@ Remain in Daily/Hub mode and use tap, double press, and swipe only for
 application interaction. These events work with the normal Hub page, are
 attributable to G2 or R1, and do not depend on timing heuristics.
 
-The current POC keeps microphone streaming active, treats tap as a display-only
-event, and uses double-tap for application interaction. Outside memo mode,
-double-tap requests a read-only progress update from the last agent that
-successfully received a WebSocket command. During memo mode it finishes the
-memo. Raw BLE audio is logged as LC3. The public EvenHub SDK performs host-side
+The current POC keeps microphone streaming active and feeds typed gestures to
+the Agent HUD only; the earlier double-tap agent update and memo finish were
+retired in Phase D6. Raw BLE audio is logged as LC3. The public EvenHub SDK performs host-side
 conversion and exposes 16 kHz mono PCM, as shown in Even's
 [Device APIs audio section][device-apis-audio] and official
 [ASR template][asr-template].
@@ -116,7 +114,7 @@ operating-mode switch and does not flash or modify firmware. Its tradeoff is
 that the Terminal UI owns the foreground instead of the Hub page.
 
 The protocol implementation remains available for diagnostics, but the
-soft-kiosk visualizer locks the active profile to Daily/Hub mode because
+soft-kiosk page locks the active profile to Daily/Hub mode because
 Terminal and Hub cannot own the foreground together.
 
 ## Approaches ruled out on the tested hardware

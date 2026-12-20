@@ -180,23 +180,26 @@ The catalog grows from use, not guesswork.
 
 ## 6. Legacy retirement
 
-Each inherited interaction is either re-expressed as a generic seed
-capability or retired. Until D removes a branch, it stays as the
-slice-mode-off fallback and is not extended.
+STATUS: removed on the glasses (Phase D6, 2026-12-20, owner request). The
+Agent HUD is the only glasses interface; with it off the glasses show nothing
+from Work Bench. There is no slice-mode-off fallback.
 
-| Legacy behavior | Decision | Replacement |
+| Legacy behavior | Decision | Outcome |
 |---|---|---|
-| Hub soft-kiosk pulse page | Retire | The seed (section 1) shows capture state as text; a voice-level indicator, if wanted, becomes a `glance` item |
-| R1 gesture display beside the pulse | Retire | Not part of the interface; diagnostics stay in the phone log |
-| Agent-history selector and detail | Re-express | An agent-composed `focus` surface over the history index, offered as a built-in template; selection uses `list`/`choice` |
-| Memo paging | Retire | Compiler paging already covers long text |
-| Queued-transcript tap actions | Re-express | Real decisions become `decision.request`; the rest retire |
-| Double-tap "agent update" | Retire | Double-tap stays back (owner, 2026-12-20). An agent that wants a refresh action offers it as a tap target in its own surface |
-| Legacy direct `G2Connection` writers | Retire | Every write goes through the driver and arbiter |
+| Hub soft-kiosk pulse page | Retire | Removed. The seed (section 1) shows capture state as text; a voice-level indicator, if wanted, becomes a `glance` item |
+| R1 gesture display beside the pulse | Retire | Removed. Diagnostics stay in the phone log |
+| Agent-history selector and detail | Re-express | Removed. The history stays on the phone (Messages tab). An agent-composed `focus` surface over the history index, offered as a built-in template, is a follow-up; selection would use `list`/`choice` |
+| Memo paging | Retire | Removed. Compiler paging covers long text |
+| Queued-transcript tap actions | Re-express | Removed. Real decisions use `decision.request`; the rest retired, including the tap that prioritized a queued correction |
+| Double-tap "agent update" | Retire | Removed. Double-tap stays back (owner, 2026-12-20). An agent that wants a refresh action offers it as a tap target in its own surface |
+| Legacy direct `G2Connection` writers | Retire | Removed. Every write goes through the driver and arbiter (`G2HudPageSink`); the calibration probes keep their own explicit methods |
 
-Fallback needs until removal: slice mode off must keep today's behavior
-byte-for-byte, so the Kokoro audio validation and C1 comparisons stay
-meaningful.
+Not part of the retirement (still present, phone side): `home_page.dart` and
+`home_history_panel.dart`. Their reduction is a later slice.
+
+The Kokoro audio validation and the C1 comparisons never asserted glasses
+display text. Their baseline is the shell: Agent HUD on shows the seed, off is
+a blank page; the audio test records which of the two was active.
 
 ## 7. New wire surface Phase D needs
 
@@ -228,6 +231,6 @@ All additive, behind a contract revision bump:
    widgets; nothing auto-rotates between them. A widget may refresh its own
    content at most every 8 s (the widget refresh token).
 8. Agent HUD becomes the default and persists across restarts once the
-   shell's spaces land (D1), and the legacy interface is removed (D6).
+   shell's spaces land (D1), and the legacy interface is removed (D6, done).
 9. The hold menu is designed as one gesture covering both a contextual
    menu and a global quick menu, together (D7).

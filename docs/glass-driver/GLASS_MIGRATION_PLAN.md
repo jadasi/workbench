@@ -16,9 +16,9 @@ except the items below:
   required for the driver layer).
 - B2 HUD wire: pinned codec (`hud_wire.dart`), revision registry, `ui.update`
   patch application, decision TTL folding.
-- B3 slice-mode gate: `GlassSliceRuntime` + minimal controller diff; legacy
-  writers suspended while slice mode owns the channel; ambient status fallback
-  document.
+- B3 slice-mode gate: `GlassSliceRuntime` + minimal controller diff; ambient
+  status fallback document. (The legacy writers it suspended were removed in
+  D6; slice mode is now the Agent HUD on/off switch.)
 - B4 hardware-free E2E: `HudSession` + in-process scenario suite +
   env-gated mock-server HUD rehearsal.
 - C0 bridge wiring: `HudSession` is attached to the live voice bridge, one
@@ -74,34 +74,27 @@ Route one render path — the agent-driven HUD slice — through
 - Agent pushes a `HudDocument` (status, choice/confirm decisions, history
   list) instead of direct `G2Connection` page calls.
 - Arbiter owns lease, priority, TTL, dedupe; gestures flow driver → arbiter.
-- Keep the legacy path as fallback behind the same flag until the slice is
-  stable.
+- (The legacy fallback this once kept behind the flag was removed in D6.)
 
 Verify on Pixel-class hardware: connect/disconnect cycle per the repo's
 audio-test preflight rules, decision taps acknowledged, TTL fallback shown,
 no capture/VAD/STT regression (the glass path must stay strictly downstream
 of the durable speech pipeline).
 
-## Step 3 — Legacy interface retirement (rescoped 2026-12-19)
+## Step 3 — Legacy interface retirement (done in D6, 2026-12-20)
 
-`INTERFACE_CHARTER.md` governs this step. The inherited glass interactions
-belong to a different interface vision, so they are **not ported as
-screens**. For each one, C5 (`PHASE_C_PLAN.md`) decides whether it is
-re-expressed as a generic seed capability or retired. Phase D carries out
-that decision, one state-machine branch at a time, with the smallest
-possible diffs to `wearable_controller.dart`:
+`INTERFACE_CHARTER.md` governed this step. The inherited glass interactions
+belonged to a different interface vision, so they were **not ported as
+screens**. Phase D6 removed them from the glasses:
 
-1. Memo paging: the compiler's generic multi-page paging already covers it.
-   Retire the memo-specific branch.
-2. Agent-history selector and detail: candidate for an agent-composed
-   surface on the D shell. Do not port it as a fixed list screen.
-3. Queued-transcript tap actions: re-express any real decision through Tier 3
-   `decision.request`; retire the rest.
-4. Remove `_handleG2Gesture` policy branches as each is retired. The
-   controller keeps only wiring (target resolution, flag checks, lifecycle).
-
-Until then, the legacy branches stay as the slice-mode-off fallback and are
-not extended.
+1. Memo paging: retired; the compiler's generic multi-page paging covers it.
+2. Agent-history selector and detail: removed. The agent-composed `focus`
+   surface over the history index stays a follow-up.
+3. Queued-transcript tap actions: removed; real decisions use Tier 3
+   `decision.request`.
+4. `_handleG2Gesture` now only forwards gestures to the HUD runtime; the
+   controller keeps wiring (target resolution, flag checks, lifecycle).
+5. Agent HUD off blanks the glasses; there is no legacy fallback.
 
 Each branch lands with its own test and, where rendering changes, a refreshed
 golden. Upstream rebases stay feasible because controller edits are deleted

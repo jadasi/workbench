@@ -26,7 +26,8 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D3 — agent templates | Done in code (2026-12-20) | Wire revision 9: `ui.template.save`/`delete`/`result`, `{type: "template"}` render form; registry, persistence, shared mirror, tools, eval, mock scenario `templates` |
 | D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
 | D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
-| D6 to D8 | Not started | |
+| D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
+| D7 to D8 | D7 design proposed; D8 not started | |
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
@@ -80,7 +81,8 @@ Each slice names the fixed-floor contract it extends (charter rule).
     up leaves them alone.
 12. **Agent HUD** is on by default and persists (`agent_hud_enabled`). At
     startup it comes up even before the glasses connect; the seed appears
-    when the link does. The legacy branches stay for slice mode off (D6).
+    when the link does. (The legacy branches this once referred to were removed
+    in D6.)
 13. **Eval.** Seven new golden cases (widgets, spaces, decision-not-widget);
     the scorer checks the requested space and widget limits.
 
@@ -226,26 +228,76 @@ Promotions bump the contract revision and add goldens.
 
 ### D6 — legacy retirement (contract: shell §6)
 
-Remove each inherited branch once its replacement ships:
+STATUS: done in code (2026-12-20), by explicit owner request ("please remove
+legacy UI"). Each inherited glasses branch was removed:
 
-| Legacy | Replacement |
+| Legacy | Outcome |
 |---|---|
-| Hub soft-kiosk pulse page | The seed's capture label; a voice-level glance item if wanted |
-| R1 gesture display beside the pulse | None (phone log only) |
-| Agent-history selector and detail | A built-in `focus` template over the history index |
-| Memo paging | Compiler paging |
-| Queued-transcript tap actions | `decision.request` for real decisions; the rest retire |
-| Double-tap "agent update" | Retired; agents offer refresh as a tap target |
-| Direct `G2Connection` writers | Driver and arbiter only |
+| Hub soft-kiosk pulse page | Removed (pulse writer, visualizer page, gesture label). The seed carries capture state |
+| R1 gesture display beside the pulse | Removed; gesture input still feeds the HUD |
+| Agent-history selector and detail | Removed with check-ins and selected-agent Listen Mode. History stays on the phone; a built-in `focus` template is a follow-up |
+| Memo paging and memo page | Removed. Memo finishes by five-second silence only (see follow-ups) |
+| Queued-transcript tap actions | Removed, including tap-to-prioritize correction |
+| Double-tap "agent update" | Removed |
+| `Saved:`/`Sent:`/`Received:` glasses status pages (`GlassesStatusQueue`) | Removed. Acknowledgement contract unchanged; status shows in the Messages tab |
+| Direct `G2Connection` writers (`sendText`, `clearText`, `showMemo`, test drawing, test detail thumb) | Removed with their encoders and tests |
 
-Gate: slice mode off must stay byte-for-byte until the Kokoro audio
-validation and the C1 comparisons have a replacement baseline on the
-shell. Agent HUD already became the default and persists across restarts
-(D1, owner decision 2026-12-20), so Kokoro audio runs now start with Agent
-HUD on unless it is toggled off first; the audio test must toggle it off or
-record the seed as part of its baseline.
-Retirement of the audio pulse waits for the audio migration
-(`GLASS_MIGRATION_PLAN.md`, LAST).
+#### Decisions made during D6 (owner asleep; review on return)
+
+1. **The old gate is superseded.** The D6 plan said slice mode off must stay
+   byte-for-byte until the Kokoro audio validation and the C1 comparisons had a
+   shell baseline. The owner's explicit removal request overrides it. The new
+   baseline: Agent HUD on shows the seed (and agent documents), off is a blank
+   page. The Kokoro skill never asserted glasses display text, so its pass
+   criteria did not change; the audio test records which state was active.
+2. **Agent HUD off means blank.** The switch (Tools, Glasses display) stays,
+   default on and persisted. Off tears down the runtime and leaves the
+   glasses on a blank full-height text page (built with the rebuild command,
+   because the startup create is accepted once per page session). It does not
+   leave the EvenHub page: an app page session is what the audio stream and
+   page recovery were built around. Hardware confirmation that audio streams
+   with the blank page (rather than the old pulse page) is pending; the HUD's
+   own full-page pages already run with audio on.
+3. **The resting page is blank, not the pulse page.** Page exit, startup,
+   restore after a firmware exit, and HUD off all land on it.
+4. **Retained but unreachable foundation.** The Voice WebSocket client keeps
+   `routeTranscriptToSelectedAgent`, `requestAgentSummary`,
+   `requestLastSentAgentSummary`, and the audio pipeline keeps its
+   collected-transcript and selected-agent VAD-mode hooks. The glasses controls
+   that drove them are gone, so nothing in the app calls them now; they and
+   their tests stay because they live in the foundation layers. Remove or
+   re-expose them when an agent-owned surface needs them.
+5. **Kokoro stress case re-based.** The `continuous_agent_menu_stress` case
+   opened the removed selector. It is now `continuous_five_minute_stress`:
+   same five-minute speech, requiring continued G2 audio and capture markers
+   after playback starts and no Android crash marker. The debug intents that
+   opened the selector and sending fixtures were removed from the Android
+   activity; the gesture-simulation intent that feeds the HUD stays.
+6. **Messages-tab status, not glasses.** `Sending`/`Sent`/`Saved` still follow
+   the acknowledgement contract (`TranscriptPreviewStatus`); only the glasses
+   rendering of them is gone. AGENTS.md was rewritten to match.
+7. **Phone legacy panels stay.** `home_page.dart` and
+   `home_history_panel.dart` are untouched except for removing the manual
+   text box and test buttons from the glasses-display tools card and
+   renaming the diagnostics line (`Glasses page`, no pulse count).
+
+#### Follow-ups from D6
+
+- A built-in `focus` template over the history index (the re-expressed
+  agent-history selector).
+- A minimal "Sent" confirmation as an agent/seed widget. It was not added: a
+  seed hint needs a wire-visible acknowledgement signal and a new design
+  decision, and the owner did not ask for one.
+- A manual memo finish (phone button or agent-owned HUD action); the glasses
+  double-tap finish is gone.
+- A HUD-driven stress action for the Kokoro suite (for example a mock-server
+  document pushed 15 s into playback).
+- Remove the now-unreachable selected-agent and summary-request hooks listed
+  above, or re-expose them as agent capabilities.
+- Retire or shrink the phone-side `home_history_panel.dart` and related
+  `home_page.dart` presentation.
+- Physical validation: blank-page resting state with audio streaming, HUD
+  off/on cycling, reconnect, and firmware page-exit recovery.
 
 ### D7 — the hold menu (contract: design system §6 v3.4, shell §4)
 
@@ -277,8 +329,8 @@ gesture.
 ## Order
 
 D0 → D1 → D2 (with D3's wire messages) → D3 → D4 → D5, with D7's design
-work in parallel from the start. D6 retires each legacy branch as its
-replacement lands, ending with Agent HUD as the default. D8 slots in where
+work in parallel from the start. D6 retired the legacy glasses interface (the
+Agent HUD is the default and the only glasses UI). D8 slots in where
 the catalog needs it.
 
 ## Owner decisions (2026-12-20)

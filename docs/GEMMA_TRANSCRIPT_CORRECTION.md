@@ -29,8 +29,8 @@ parallel engines to catch up. If Android kills the service for memory pressure,
 delays are capped at 30 seconds and do not consume the three-attempt ceiling.
 The replacement service processes queued jobs serially after rebinding.
 Non-transient invalid output or inference failures still stop after three
-attempts; the raw transcript remains durable and an active G2 detail changes
-from `Sending:` to `Saved:` instead of remaining indefinitely in progress.
+attempts; the raw transcript remains durable and its delivery status changes
+from sending to saved instead of remaining indefinitely in progress.
 The optional conversation-analysis worker yields its independent native model
 allocations while a live correction is pending, then resumes its durable WAV
 queue afterward.

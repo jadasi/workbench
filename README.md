@@ -60,17 +60,21 @@ it, changes it, and grows it as needs change. This repository builds the
 See the [interface charter](docs/glass-driver/INTERFACE_CHARTER.md) and the
 [G2 HUD design system](docs/glass-driver/G2_HUD_DESIGN_SYSTEM.md).
 
-The interface inherited from this project's fork, including the Hub
-soft-kiosk page below, belonged to a different vision. It remains only as a
-fallback until the agent-driven shell replaces it. The communication,
-transcription, and utility layers are the foundation that work builds on.
+The interface inherited from this project's fork (the Hub soft-kiosk pulse
+page, the agent-history selector, memo paging, and the `Saved:`/`Sent:` status
+pages) belonged to a different vision and was removed in Phase D6. The Agent
+HUD is now the only glasses interface; with it off, the glasses show nothing
+from Work Bench. The communication, transcription, and utility layers are the
+foundation that work builds on.
 
-## Legacy Hub soft-kiosk (fallback)
+## Glasses display
 
-This is the inherited interface. It is kept as a working fallback and is not
-extended (see [Interface direction](#interface-direction)). This build keeps a custom EvenHub page active with continuous microphone
-streaming. The page starts without text, shows a voice-responsive grayscale
-pulse, and displays R1 gestures to its right.
+Work Bench keeps an app page session standing on the glasses with continuous
+microphone streaming. The resting page is blank. The Agent HUD (**Tools →
+Glasses display**) puts the seed and agent-owned documents on it; turning the
+HUD off returns the glasses to the blank page. Nothing else draws on the
+glasses, and transcripts and inbound agent messages are read in the Messages
+tab on the phone.
 
 It is a best-effort **soft kiosk**, not a firmware-level locked mode. The app
 can restore its page and audio stream after recoverable interruptions, but the
@@ -82,9 +86,8 @@ G2 operating system still owns the global Menu and other system surfaces.
 | --- | --- |
 | Stay in Daily/Hub mode | Yes; `MODE_DAILY` is reasserted after connection |
 | Start and maintain microphone streaming | Yes; starts automatically and restarts after recovery |
-| Keep tap and double-tap from stopping audio | Yes; tap commits a queued display item, opens history, or checks in on the selected agent, and double-tap requests the last sent agent's update |
-| Show tap and swipe; use double-tap for an agent update | Yes |
-| Show long press | Inferred from R1 activity and Hub lifecycle evidence |
+| Keep tap and double-tap from stopping audio | Yes; gestures feed the Agent HUD and never stop audio |
+| Detect long press | Inferred from R1 activity and Hub lifecycle evidence |
 | Receive real long-press down/up in Hub | Unverified over direct BLE on newer firmware. The original test saw both events only in Terminal. |
 | Disable the native global Menu | Work Bench cannot disable it on stock firmware. |
 | Guarantee the Hub page never exits | No; native system UI has priority |
@@ -104,12 +107,12 @@ gesture checks, custom firmware options and recovery limits.
 | Layer | Status |
 | --- | --- |
 | G2/R1 discovery, connection, protocol, and diagnostics | Implemented |
-| Continuous LC3 stream, audio pulse, gestures, and Hub recovery | Implemented |
+| Continuous LC3 stream, gesture input, and page recovery | Implemented |
 | Android foreground operation and iOS background-central support | Implemented within platform limits |
 | Durable LC3 capture, VAD, and selectable local Whisper, Parakeet and Cohere STT | Implemented on Android |
 | Optional independent speaker diarization and conversation history | Implemented on Android; enabled by default |
 | Gemma 4 post-STT correction with separate original/corrected files | Implemented on Android; GPU-qualified on the representative RedMagic phone |
-| Local `Hey Memo` iterative voice notes with G2 double-tap finish | Implemented on Android |
+| Local `Hey Memo` iterative voice notes | Implemented on Android; finishes after five seconds of silence |
 | On-device intent, task context, and approval policy | Planned |
 | Authenticated WebSocket bridge to the user's computer | Implemented; local `ws://` transport |
 | Claude Code and Codex terminal adapters | Planned |
@@ -124,9 +127,7 @@ gesture checks, custom firmware options and recovery limits.
   two-second pre-roll, and transcribes locally with a Tools-selectable local
   model. In the default flow, a turn closes only after VAD remains inactive for
   1.5 seconds (about two seconds of acoustic silence including Silero's 500 ms
-  qualification). Selected-agent Listen Mode uses its separate one-second
-  VAD-inactive endpoint for each STT audio chunk while its manual session stays
-  open. [Cohere Transcribe 2 Nano](#install-cohere-transcribe-2-nano) is the
+  qualification). [Cohere Transcribe 2 Nano](#install-cohere-transcribe-2-nano) is the
   default on Android arm64. Other choices include Parakeet 0.6B, Parakeet
   110M and Tiny Whisper. Work Bench remembers your selection across updates.
 - Lets Android users choose a shared device folder for Files-visible speech
@@ -162,9 +163,7 @@ gesture checks, custom firmware options and recovery limits.
   correction of plausible acoustic variants, and consumes the following live
   turns without sending them to the agent WebSocket. Gemma revises the
   app-private memo after each corrected utterance. The Conversation tab shows
-  the live and saved note, five seconds of total silence finalizes it, and the
-  G2 page keeps `Double Tap to finish` above the bounded live draft and lets
-  swipe down/up page forward/back through longer notes.
+  the live and saved note, and five seconds of total silence finalizes it.
 - Saves up to eight authenticated agent servers under **Tools → Agent
   connection**. Every server entry has a different IPv4 address plus its own
   port, authentication secret, upgrade-header mode, status, FIFO, retry
@@ -172,15 +171,11 @@ gesture checks, custom firmware options and recovery limits.
   Settings. Agent names uniquely select their server; one failed socket never
   blocks another. Gemma uses
   all names as correction vocabulary, and only the corrected live transcript
-  is matched and sent after that endpoint's `connection.ready`. Each G2 status
-  follows one FIFO lifecycle:
-  `Queued:` while awaiting input, `Sending:` after a leading-`Hey` queued item
-  is tapped, then `Saved:` or acknowledged `Sent:` for two seconds before
-  clearing. Transcript statuses and inbound server messages replace the
-  compact two-row visualizer slot with the full-height G2 text page, allowing
-  long text to use the complete viewport and firmware scrolling. Inbound
-  messages appear as serialized `Received:` items, are saved to the selected
-  Files folder, and clear from the glasses after two seconds.
+  is matched and sent after that endpoint's `connection.ready`. Transcript delivery
+  follows one FIFO lifecycle that the Messages tab shows as saved, sending,
+  and acknowledged. Inbound server messages are saved to the selected Files
+  folder and appear in the Messages tab; the glasses draw only Agent HUD
+  documents.
 
 ### Multiple agent servers
 
@@ -198,94 +193,9 @@ Use **Add server** to create another card, **Remove server** to delete one, and
 that server's WebSocket; unchanged servers remain connected. Each server IP
 produces exactly one status dot on the main screen. The names beneath that
 server become routing buttons in the Messages tab.
-- Gives a visible `Queued:` transcript priority over the single-tap history
-  selector. Tap immediately resolves a transcript without leading `Hey` to
-  `Saved:`; a leading-`Hey` tap immediately changes the item to `Sending:` and
-  moves its durable Gemma job ahead of other ready correction work, then the
-  normal configured-agent, acknowledgement, send, and archive rules apply.
-  With no queued transcript, tap opens history.
-- Uses an ordinary G2/R1 double tap to request a read-only progress summary from
-  the last agent that successfully received a live command. The returned
-  `summary.result` follows the same durable `Received:` path. During a voice
-  memo, double tap retains its higher-priority finish action.
-- Implements the fallback single-tap agent history selector with `Dismiss`
-  selected first, a window over every configured agent, and the local Memo
-  option last.
-  Each agent option starts with `[Agent] content` and may use one aligned
-  continuation row; elapsed time is not displayed. Agents with received
-  history are ordered by newest inbound message, while never-received agents
-  follow in configuration order. Carriage returns, newlines, and repeated
-  whitespace are collapsed to spaces before width measurement, and overflow
-  after the second row is ellipsized. Every rendered row reserves the
-  same fixed 25-pixel pointer gutter, including two spaces after `>`, so content
-  remains at the same horizontal position while selection moves. Complete
-  one- or two-row entries are adaptively windowed inside an eight-row selector,
-  leaving the ninth physical row unused so firmware scrolling cannot claim a
-  swipe.
-  Each agent preview uses its newest
-  durable message by timestamp, whether that message was sent or received.
-  Agent detail pages rebuild the same durable newest-message-first sent and
-  received list as the phone agent tab, shown as `[HH:mm] Message`. Saving the
-  socket configuration does not clear this history, and startup reindexes its
-  durable message files if the performance index is missing. Selecting an agent
-  also checks in on it: one bounded `summary.request` is sent without being
-  awaited, the agent's name carries ` · Checking in` in both its selector row
-  and its detail title while the request is outstanding, and the returned
-  summary clears that annotation as it appears as an ordinary `[HH:mm]` row.
-  An unavailable endpoint shows ` · Unavailable` and thirty unanswered seconds
-  show ` · No update`, each briefly. Agent details
-  open with `   [Flux] - Swipe to Navigate` and
-  ` >  • Listen Mode - Tap to start`; opening the agent
-  does not target audio. A second tap changes the Listen arrow from `>` to `<`
-  and enables targeting. Swipe up stops Listen Mode and moves the active `<`
-  control to the Flux title; tapping there returns to the selector. Swipe down
-  returns focus to Listen Mode. While it is active, a down swipe pages the
-  transcript directly.
-  Exiting Listen Mode clears its temporary
-  listening overlay, restores the message page that was visible before speech,
-  and immediately re-enables history paging. Memo details
-  continue paging immediately. The prior page's final
-  content row is repeated first on the next page. History uses a borderless
-  576×288 viewport with a stable four-pixel inset on every selector and detail
-  page; inactive agent details retain seven body rows beneath two fixed
-  lines, active sessions also retain seven beneath two fixed lines, Memo
-  details retain eight, and all show only a proportional
-  right-edge scroll thumb. Detail pages are pre-paginated, keep a fixed
-  scrollbar image container, and use serialized in-place updates while
-  scrolling instead of rebuilding the page on every swipe. A render-safety
-  guard validates the complete UTF-8 frame, suppresses an identical frame,
-  and defers any page replacement requested during a swipe until the settled
-  recovery path can recreate it. The tap that
-  activates Listen Mode snapshots that configured agent and starts a manual
-  transcript session without requiring a spoken `Hey` or agent name. Otherwise
-  audio follows the ordinary transcription and wake-word route. The title
-  remains `[Flux] - Swipe to Navigate`, while the selected control becomes
-  ` <  • Send transcript - Tap`. Preview Correction is always enabled
-  and has no selectable row or toggle. Each full second
-  with VAD inactive closes only an audio chunk and queues it in the persistent STT FIFO;
-  it never exits Listen Mode or sends. As STT chunks finish, only their
-  accumulated transcript text appears in the body. Later speech continues
-  appending regardless of earlier VAD
-  endpoints. Every completed STT append automatically refreshes one serialized
-  correction preview. The second row continues to show the available tap
-  action. Sending waits for and reuses the current preview, so it never invokes
-  Gemma a second time. During that work the fixed title remains unchanged and
-  the action row becomes ` <  • Sending - Wait`; repeated taps are consumed
-  without changing the page while delivery is in flight. New speech after
-  Listen Mode exit is no longer targeted to the previously
-  selected agent. Selected-agent correction enters ahead of pending normal
-  corrections while any already-running Gemma inference finishes safely.
-  Every indexed matching-agent socket response refreshes page 1 immediately;
-  other-agent responses remain durable without interrupting the open detail.
-  Dismiss and Memo never enable this endpoint override. See
-  [`docs/G2_AGENT_HISTORY_SELECTOR.md`](docs/G2_AGENT_HISTORY_SELECTOR.md).
-- Draws a dim-to-bright pulsing dot in the upper-left using LC3 global gain and
-  an adaptive silence floor.
-- Displays `Tap`, `Swipe up`, `Swipe down`, and `Long press (inferred)`;
-  double tap displays the requested agent update instead of a gesture label.
 - Shows one live audio summary plus concise connection, gesture, and lifecycle
   events without flooding the Home screen with raw packets.
-- Keeps manual display commands and raw G2 diagnostics behind the upper-right
+- Keeps the glasses display switch, calibration probes, and raw G2 diagnostics behind the upper-right
   **Tools** icon.
 - Uses an Android foreground service and declares iOS
   `bluetooth-central` background support.
@@ -330,14 +240,9 @@ observed event ID after an unexpected reconnect. The HTTP upgrade and ready
 handshake each have a ten-second bound, so a stalled connection attempt cannot
 hold an accepted Messages-tab queue item indefinitely.
 
-After a successful agent delivery, an ordinary G2/R1 double tap sends a
-`summary.request` for that same agent. Changing connection configuration clears
-the in-memory last-agent selection.
-
 Agent progress and completion replies arrive as `message.progress` and
 `message.completed`. Work Bench reads their concise text from
-`payload.summary` or `payload.completion_message`, queues it on the G2 with a
-  `Received:` prefix, and saves an atomic app-private
+`payload.summary` or `payload.completion_message` and saves an atomic app-private
   `workbench-websocket-<timestamp>-<sequence>.received.message.txt` record.
 Acknowledged outgoing commands are saved with the matching
 `.sent.message.txt` suffix. When a shared File storage folder is selected,
@@ -895,7 +800,7 @@ Then:
    or **Events** for the 30 most recent in-app events.
 4. Tap **Connect devices**. Work Bench scans for the G2 pair and R1, connects
    them, and releases the temporary R1 setup link after Tri-Sync handoff.
-5. Speak to pulse the dot and use the ring to display gestures.
+5. Speak; the Agent HUD seed on the glasses shows when capture is active.
 6. Tap **Disconnect** to reset the complete wearable connection.
 
 Android's system folder picker gives Work Bench a persistent, scoped read/write

@@ -1,28 +1,26 @@
 # Voice WebSocket bridge
 
 Work Bench can forward finalized local transcripts to an authenticated agent
-server and return server messages to the G2 display. The bridge is optional and
-downstream of durable capture, VAD, STT, raw transcript persistence, shared
-folder export, and Gemma correction.
+server and save the server's messages. The bridge is optional and downstream of
+durable capture, VAD, STT, raw transcript persistence, shared folder export,
+and Gemma correction. The glasses show only Agent HUD documents (Phase D6
+removed the legacy `Queued:`/`Sending:`/`Sent:`/`Saved:`/`Received:` pages); the
+same lifecycle is shown on the phone in the Messages tab.
 
 ```text
 G2 audio → durable capture → VAD → final raw transcript
                                       ├→ raw transcript file
-                                      ├→ G2 "Queued: …"
                                       └→ Gemma correction
                                              ├→ corrected transcript file
                                              └→ configured agent match
                                                         ↓
                                              authenticated WebSocket
                                                         ↓
-                                  ┌─ message.accepted → G2 "Sent: …"
-                                  └─ retry window expires → G2 "Saved: …"
-                                                           ↓ 2 seconds
-                                                        clear display
+                                  ┌─ message.accepted → transcript marked sent
+                                  └─ retry window expires → stays saved
 
 Acknowledged send → durable `.sent.message.txt`
 WebSocket inbound event → durable `.received.message.txt`
-                        → FIFO → G2 "Received: …" → clear after 2 seconds
 ```
 
 ## Configuration
@@ -108,9 +106,6 @@ queued message** action that removes only that endpoint's item. Deletion is
 best-effort if a prior write reached the server but its acknowledgement was
 lost.
 
-The G2 agent selector uses the same complete agent list and windows through all
-configured names instead of dropping names beyond its first visible page.
-
 ## Docker mock validation
 
 The checked-in validation builds a temporary mock-server executable and Docker
@@ -139,18 +134,17 @@ The modern message envelope is:
 }
 ```
 
-`Sent:` is displayed only after a matching version-1 `message.accepted` with
-`ok: true` and no negative `result.sent`. An explicit non-busy rejection,
+A transcript is marked sent only after a matching version-1 `message.accepted`
+with `ok: true` and no negative `result.sent`. An explicit non-busy rejection,
 missing agent match, unavailable configuration, canceled queue, or exhausted
-retry window resolves the queued display to `Saved:`. A corrected default-flow
-route changes from `Queued:` to `Sending:` before it waits for the
-acknowledgement.
+retry window leaves it saved. A corrected default-flow route shows as sending
+before it waits for the acknowledgement.
 
 For a live Gemma-corrected command, the durable raw STT transcript must begin
 with the complete word `Hey`. Gemma may then recover the canonical configured
 agent from a mispronounced or poorly recognized following word. A bare agent
 alias, a mid-sentence `hey`, or a larger word such as `heyday` is never
-activation evidence and resolves to `Saved:` without a WebSocket send.
+activation evidence and stays saved without a WebSocket send.
 
 If the connection closes, Work Bench reconnects and resends the modern request
 with the exact same `request_id`. An acknowledgement timeout resends on the
@@ -167,7 +161,7 @@ command in a 32-item, app-process-only FIFO. The head retries after bounded 2,
 `agent_busy` head early. Later commands cannot pass the head, preserving spoken
 order. Each explicit busy rejection starts a new request ID, while a retry for
 an unknown acknowledgement reuses the original request ID. A command expires
-after five minutes and resolves to `Saved:` so the queue cannot remain stuck
+after five minutes and resolves to saved so the queue cannot remain stuck
 forever. Changing configuration, disconnecting, closing the client, restarting
 the app, or explicitly deleting a row from the Messages tab cancels that item;
 queued commands are never restored or surprisingly delivered in a later
@@ -188,132 +182,15 @@ sync retain the durable app-private file as their source.
 
 ## Summary requests
 
-Work Bench asks an agent for a fresh summary in two places: a G2/R1 double tap
-outside an active voice memo targets the last successfully sent agent, and
-selecting an agent in the single-tap history selector targets that agent. Both
-send the same envelope and share the same correlation and persistence rules.
+The client still implements the read-only `summary.request` envelope (a direct
+control write that never enters the `message.send` FIFO), and a returned
+`summary.result` follows the ordinary atomic `.received.message.txt` and
+Messages-tab path. Phase D6 retired the glasses controls that issued it (the
+double-tap agent update and the selection check-in); an agent that wants a
+refresh offers it as a tap target in its own HUD surface.
 
-### Double-tap progress request
+## Phone Messages agent filter and direct send
 
-After a command receives a positive `message.accepted`, Work Bench
-retains that command's canonical agent name in app-process memory. A G2/R1
-double tap outside an active voice memo sends:
-
-```json
-{
-  "type": "summary.request",
-  "request_id": "<unique-request-id>",
-  "agent": "Agent One"
-}
-```
-
-The request is a direct, read-only control write and does not enter, reorder, or
-block the normal `message.send` FIFO. A failed or rejected command never
-replaces the last successful agent. Changing the connection configuration
-clears the in-memory selection so a request cannot cross server
-configurations. Disconnect and reconnect retain it for the same configuration;
-an app restart does not restore it.
-
-If no command has been sent, the glasses show `Update: Send a command first`.
-If the server is unavailable, they show `Update: Unavailable`. Otherwise they
-show the transient state `Update: Requesting`; the server's `summary.result`
-supersedes it when received. Its `result.summary`, `result.detail`, or
-`result.detail_lines` text follows the same atomic `.received.message.txt`,
-shared-folder export, Messages-tab, and G2 `Received:` path as other readable
-inbound events. Voice memo finalization retains priority over this action.
-
-### Selection check-in
-
-Tapping an agent row in the single-tap selector sends the same `summary.request`
-for that agent, whether or not it has ever been sent a command. The request is
-issued without being awaited, so it never delays the page. While it is
-outstanding the agent's name carries ` · Checking in` in both its selector row
-and its detail title; a correlated `summary.result` clears the annotation and
-appears as an ordinary `[HH:mm]` history row. An unavailable endpoint shows
-` · Unavailable` and thirty seconds without a correlated response shows
-` · No update`, each for two seconds. One check-in per agent may be outstanding,
-and a configuration change clears every pending check-in.
-
-## Single-tap history selector
-
-When no transcript is visibly `Queued:`, the single-tap interaction expands
-progress lookup into a gesture-controlled selector with `Dismiss` selected
-first, a moving window over all configured agent rows, and the local Memo row
-last. Tapping an agent loads every exchange retained for it in the bounded ledger and lists each
-message as `[HH:mm] Message`; swipe up/down pages through the complete content
-without a network request. Only the initial selection issues the bounded
-summary request described above; paging and swiping never do.
-Every successfully indexed inbound response for that open agent reloads the
-durable newest-first list and rebuilds page 1 immediately. Responses for other
-agents remain saved without interrupting the current detail.
-Request-ID correlation prevents an arbitrary recent response from the same
-agent from replacing a saved result. The complete state machine, data model,
-failure behavior, implementation, and physical-device acceptance flow are documented in
-[`G2_AGENT_HISTORY_SELECTOR.md`](G2_AGENT_HISTORY_SELECTOR.md).
-
-Only Listen Mode explicitly activated from an agent's detail page snapshots
-that canonical configured agent at the first tap. Merely highlighting an agent
-row or opening its detail keeps the default wake-word flow. While Listen Mode
-is active, each VAD-bounded STT result appends to the visible manual transcript
-and cannot invoke delivery. Preview Correction defaults Off. In that state the
-second tap flushes current audio, waits for every registered STT result, and
-makes the complete aggregate Gemma-eligible without requiring a spoken `Hey` or
-agent name. When Preview Correction is On, each STT append instead refreshes a
-serialized automatic correction preview. The second tap waits for the newest
-preview and offers that cached result to the selected agent without another LLM
-call. Only a corrected aggregate is offered to the selected agent;
-correction-unavailable fallback retains the durable raw text.
-The agent detail title ends `- Swipe to navigate` and contains the single
-lifecycle/preview status beside the agent name. Its dot blinks while STT is
-pending and the title reports Listening, preview queued, correcting, update
-pending, current, Sending, Sent, or Saved.
-The body contains only the accumulated raw or corrected transcript, without a
-second lifecycle label. Swipe down from Send focuses Preview Correction; tap
-toggles it, and swipe up returns focus to Send. This explicit gesture
-selection is the only attention-gate bypass. Dismiss, Memo, a selection removed by a configuration
-change, and speech that began before the agent was selected do not bypass
-ordinary routing. The snapshot remains stable while queued STT completes.
-Collection sessions and final routing ownership are in-memory only and are
-never restored after a process restart.
-
-Tap cannot accidentally dismiss an active targeted session. While the title
-shows `Listening`, it stops capture, acknowledges the current VAD
-flush, and waits for queued STT. Preview Off then corrects and delivers the full
-transcript once. Preview On reuses the current automatic preview and never
-corrects again at Send. During `Sending:` tap dismisses the detail while that
-delivery continues.
-Tap starts a new manual session after the detail reaches terminal `Sent:` or
-`Saved:` state.
-
-Agent-detail rendering is asynchronous with respect to delivery. Full-page G2
-BLE updates retain their ordered, coalesced queue, but the app never waits for
-`Sending:` or terminal text to finish rendering before queuing Gemma, sending
-the corrected command, or saving an acknowledged message.
-
-After selected-agent Gemma correction completes, the modern client places that
-command in the same bounded outbound FIFO with its own correlated request ID.
-The selected detail changes to `Sent:` only after the matching positive
-`message.accepted` response and remains `Sending:` through bounded busy,
-timeout, or connection-loss retries. An explicit rejection, queue expiry, or
-cancellation resolves it to `Saved:`. Wake-word and other unselected routes use
-the same acknowledgement-safe FIFO while deriving their target from the
-corrected spoken invocation instead of the Listen Mode snapshot.
-
-The client tracks the latest non-negative top-level `event_id`. After an
-unexpected disconnect, it reconnects with bounded backoff, waits for the next
-`connection.ready`, then sends:
-
-```json
-{
-  "type": "connection.resume",
-  "resume_after_event_id": 42
-}
-```
-
-Changing the saved configuration clears the in-memory resume cursor so an
-event ID from one server is never sent to another.
-
-### Phone Messages agent filter and direct send
 
 The phone **Messages** tab shows an **All** chip followed by the saved
 configured agent names in one horizontally scrollable grayscale row. **All**
@@ -326,8 +203,7 @@ submits the message. **All** clears focus and dismisses the composer and
 keyboard.
 The filtered history comes from the bounded exchange ledger, so it remains
 available without requiring a shared folder and does not infer an agent from
-private free-form text. The G2 selected-agent detail calls this same retained
-message loader and keeps the same newest-message-first ordering. Selecting
+private free-form text. Selecting
 **All**, or deselecting the active agent, restores the ordinary combined view
 and dismisses the message field.
 Both views initially render 20 retained entries and append the next 20-row page
@@ -344,13 +220,13 @@ history.
 
 A typed message uses the chip as explicit routing intent: it does not require
 `Hey` or the agent name in the field. Modern delivery uses the same direct,
-single-attempt acknowledgement path as selected-agent G2 speech. Only a
+single-attempt acknowledgement path. Only a
 matching positive `message.accepted` result clears the draft, shows success,
 and archives/indexes the sent message. Rejection, busy, timeout, or connection
 loss leaves the draft editable and shows an inline retryable failure. Message
 text and configured agent names remain excluded from logs.
 
-## Routing and G2 display
+## Routing and delivery status
 
 Configured names match as complete phrases, not substrings. Matching is
 case-insensitive and the earliest match wins; a longer configured name wins a
@@ -358,65 +234,41 @@ tie. A leading spoken invocation such as `Agent One, pull the latest changes`
 routes `pull the latest changes`. When the agent name appears later, the full
 corrected transcript is preserved as the outgoing message.
 
-The atomic raw transcript creates one G2 FIFO item as `Queued:` without
-waiting for Gemma or the network. The segment ID follows that same item through
-correction and routing, so the corrected result does not create a duplicate
-display entry. Every `Queued:`, `Sending:`, `Sent:`, `Saved:`, and `Received:`
-status renders in the full-height 576×288 text page instead of the compact
-two-row visualizer slot. Long ordinary statuses therefore use the complete
-vertical viewport and the firmware's full-page scrolling behavior.
+The atomic raw transcript is saved without waiting for Gemma or the network.
+The segment ID follows that item through correction and routing, and the
+Messages tab shows it as saved, sending, or sent. Nothing about it is drawn on
+the glasses.
 The default live turn closes after VAD remains inactive for 1.5 seconds, or
 about two seconds of acoustic silence including Silero qualification. Duration
 chunks may enter the persistent STT FIFO earlier, but they only extend the
 durable continuous transcript. Correction and routing occur once, using the
-full transcript after the final endpoint. A single tap while this item is still
-`Queued:` is consumed before the history selector. If the raw transcript starts
-with the complete word `Hey`, its durable correction job moves ahead of other
-ready Gemma work; an already-running inference remains ahead and is never
-interrupted. The item
-immediately changes to `Sending:` so a second tap cannot submit it again.
-Otherwise the item resolves to `Saved:` immediately without invoking Gemma or
-sending a WebSocket message. A later asynchronous raw fallback is idempotent and cannot
-send that non-`Hey` transcript. When correction is enabled, saved agent names
+full transcript after the final endpoint. A transcript whose raw text does not
+start with the complete word `Hey` stays saved without invoking Gemma or
+sending a WebSocket message, and a later asynchronous raw fallback is
+idempotent and cannot send it. When correction is enabled, saved agent names
 are added to the validated correction instructions as local command
 vocabulary; only the corrected result is eligible for agent matching and
 WebSocket routing. Known configured agent names also receive conservative
 acoustic alias guidance for leading command invocations. Routing independently
 requires the complete word `Hey` at the start of the durable raw transcript and
-the canonical agent phrase in the corrected transcript unless a G2 selector
-row explicitly targeted that still-configured agent when speech began. A bare
+the canonical agent phrase in the corrected transcript. A bare
 acoustic variant, a mid-sentence `hey`, or a larger word such as `heyday` is not
 activation evidence. Gemma may repair a
 misheard agent name and command body only after the raw leading attention word
 is present. The raw and corrected files remain separate. Explicitly disabling
 correction permits the live raw transcript to route as a documented fallback.
 
-The item resolves to `Sent:` only after a positive acknowledgement.
-Every other outcome resolves to `Saved:`. The terminal state remains visible
-for two seconds, exits the full-height page back to the visualizer, and then
-yields to the latest deferred inbound item. If an inbound event arrives before the
-acknowledgement, the latest transcript's `Sent:` or `Saved:` state restores the
-terminal display instead of being discarded as superseded. If an inbound event
-arrives during the terminal hold, only the newest inbound item waits. The
-active item plus that one deferred item are the complete in-memory display
-bound. This visual scheduler is independent of the durable transcription and
-correction ledgers, so display timing cannot block or discard audio, files,
-correction, or WebSocket routing.
-
-After a positive acknowledgement, Work Bench starts the G2 `Sent:` update and
-the app-private message save/shared-folder export concurrently. The message is
-never archived as sent before acknowledgement, while shared-storage latency no
-longer delays the terminal G2 update.
+The transcript is marked sent only after a positive acknowledgement; every
+other outcome leaves it saved. After a positive acknowledgement, the message
+save and shared-folder export run concurrently with the status update. The
+message is never archived as sent before acknowledgement.
 
 The agent server's `message.progress` and `message.completed` events carry
 their concise user-facing text under `payload.summary` or
 `payload.completion_message`. Work Bench also accepts `summary.result` text
 under `result`, generic `message`, `text`, or `content` fields, nested `data`,
-and non-JSON text frames. Connection and acknowledgement frames are not echoed
-to the glasses. A top-level inbound agent name is shown before the message.
-Inbound `Received:` items share the display FIFO and clear after two seconds,
-so they cannot overwrite an active transcript status. They use the same
-full-height page and restore the compact visualizer after clearing.
+and non-JSON text frames. Connection and acknowledgement frames are not saved as
+messages. Inbound text is saved and shown in the Messages tab only.
 
 Every acknowledged outgoing command and readable inbound message is written
 through a `.part` file and atomic rename in app-private support storage. The
@@ -432,17 +284,8 @@ indexes; two rotating, integrity-checked SQLite recovery snapshots are also
 saved in the selected shared folder after index updates. Reselecting the folder
 after reinstall can seed the private index from the newest valid snapshot, and
 the explicit refresh action reconciles the authoritative external WAV/TXT
-files. A persistence, snapshot, or export failure never blocks the G2 display
-or WebSocket receive loop.
-
-If G2 is temporarily disconnected, Work Bench retains the FIFO. A terminal
-two-second hold starts only after that terminal state was written successfully.
-If the hold elapsed while disconnected, Work Bench clears the stale state
-before advancing after reconnection. Display and socket operations are
-serialized independently so neither can stall the audio pipeline. Text states
-use the high-priority BLE queue, audio-pulse updates remain low priority, and an
-individual BLE write times out after two seconds so a stalled visual transfer
-cannot block every later status indefinitely.
+files. A persistence, snapshot, or export failure never blocks the
+WebSocket receive loop.
 
 ## Reliability and privacy boundaries
 
@@ -501,8 +344,7 @@ The validator exits successfully only when both sends complete in order and
 the in-memory queue is empty. Remove the `adb reverse` rule after validation.
 
 The companion physical-Android summary validator requires an acknowledged
-synthetic command, resolves the ordinary double-tap action, sends the modern
-`summary.request`, and requires the fixture's `summary.result` to traverse the
+synthetic command, sends the modern `summary.request`, and requires the fixture's `summary.result` to traverse the
 client's inbound path:
 
 ```sh
@@ -558,9 +400,9 @@ interference.
 - Revisions: every `documentId` carries a monotonic revision; stale or
   duplicate revisions are rejected with the `STALE_REVISION` lint code and
   never render over a newer revision.
-- Slice mode: while slice mode is on, the HUD runtime owns the glasses
-  channel and the legacy full-page writers are suspended; slice mode off
-  returns to legacy behavior immediately. The phone-side Messages UI and the
+- Slice mode (the Agent HUD switch): while on, the HUD runtime owns the
+  glasses channel; off leaves the glasses blank, since the legacy display was
+  removed in D6. The phone-side Messages UI and the
   audio pipeline are never touched by HUD envelopes.
 - Attached to the bridge (Phase C0): each endpoint owns its own HUD session
   and revision registry. Document ids are scoped per endpoint, a decision

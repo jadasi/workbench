@@ -84,28 +84,13 @@ New `speech_started` activity cancels the continuation timer. At five seconds,
 the memo stops accepting unrelated new turns, waits for the already claimed
 last segment and memo revision with a bounded watchdog, then saves the note.
 
-During memo mode, the G2 page shows:
-
-```text
-[ Double Tap to finish ]
-<Listening / Updating / Finalizing>
-
-<current memo note>
-```
-
-A live note is host-paginated into seven body rows beneath the fixed action and
-status rows. The newest page remains visible as revisions arrive. Swipe down
-advances, swipe up returns, and the first/last page boundaries do not wrap.
-Each multi-page draft shows `[ current/total · Swipe to scroll ]` on its final
-row. These gestures change only the local G2 projection and never route memo
-text to the Voice WebSocket.
-
-A typed double tap is consumed before the normal gesture/audio behavior,
-flushes any active VAD segment, and begins finalization. Memo display ownership
-pauses normal transcript, inbound-message, gesture-label, and visual pulse
-writes without stopping continuous LC3 capture. The phone retains the complete
-note; the glasses projection is sanitized, host-paginated, and bounded to 4096
-characters.
+The glasses no longer show the memo: Phase D6 removed the memo page, its paging,
+and the double-tap finish gesture along with the rest of the legacy glasses
+display. The phone's Conversation tab shows the live note, and the memo ends
+after the five-second silence window or when the wearable disconnects. A
+manual finish control (a phone button or an agent-owned HUD action) is a
+follow-up. Memo transcripts are still consumed locally and never routed to the
+Voice WebSocket, and memo handling never pauses continuous LC3 capture.
 
 ## History, restart, and privacy
 
@@ -127,12 +112,9 @@ timing. They never contain memo or transcript text.
 Automated coverage includes invocation parsing, standalone-`Hey` rejection,
 corrected invocation recovery, ordinary-prose rejection, iterative revisions,
 five-second timing, resumed speech, last-segment finalization, atomic restart
-recovery, display ownership, the G2 action header, and phone-sized Conversation
-UI.
+recovery, and phone-sized Conversation UI.
 
 Physical validation retains the existing Kokoro transport/VAD/STT contract and
 adds fixed synthetic cases for `Hey Memo`, corrected acoustic variants,
-sub-five-second continuation, and the five-second boundary. Validate the
-physical R1/G2 double-tap gesture separately when an operator can actuate the
-ring; automated coverage verifies the same finalization entry point. Raw
-screenshots and physical evidence remain outside the repository.
+sub-five-second continuation, and the five-second boundary. Raw screenshots
+and physical evidence remain outside the repository.

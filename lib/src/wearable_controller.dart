@@ -269,10 +269,8 @@ base class WearableController extends ChangeNotifier
   }
 
   late final G2Connection g2;
-  // B3 slice mode: while on, the glass runtime owns the channel and the
-  // legacy full-page writers stay suspended. Per-session default off;
-  // persistence only on explicit opt-in (none exists yet, so nothing is
-  // persisted).
+  // Agent HUD (B3 slice mode): while on, the glass runtime owns the glasses
+  // channel. Persisted (default on, D1); off blanks the glasses (D6).
   bool _sliceModeEnabled = false;
   GlassSliceRuntime? _sliceRuntime;
   late final R1Connection r1;

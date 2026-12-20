@@ -1551,16 +1551,6 @@ final class G2Connection {
     );
   }
 
-  Future<void> restorePageNow() async {
-    _requireConnected();
-    _pageRestoreTimer?.cancel();
-    _pageRestoreTimer = null;
-    _nativeMenuOpen = false;
-    _awaitingNativeMenuOpenConfirm = false;
-    _pageCreated = false;
-    await _restorePage('manual request', dismissNativeForeground: true);
-  }
-
   Future<void> connectRing(String ringMac, {String ringName = ''}) async {
     _requireConnected();
     final mac = _parseMac(ringMac);

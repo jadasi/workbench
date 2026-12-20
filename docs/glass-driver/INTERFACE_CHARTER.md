@@ -64,26 +64,28 @@ Build on these freely. The isolation rules in `AGENTS.md` continue to apply.
 - The privacy gate, the Kokoro audio validation skill, and the accelerator
   and correction gates.
 
-### Legacy interface: fallback only, do not extend
+### Legacy interface: removed on the glasses (Phase D6)
 
-These surfaces stay behind the slice-mode gate as a working fallback until
-they are retired. New work must not build on them, copy their interaction
-patterns, or treat them as requirements.
+The glasses-side legacy interface is gone. The Agent HUD is the only glasses
+interface, and with it off the glasses show nothing from Work Bench. Removed:
 
 - The Hub soft-kiosk pulse page and its R1 gesture display.
 - The `_handleG2Gesture` policies in `wearable_controller.dart`: the
   agent-history selector, memo paging, queued-transcript tap actions, and
-  double-tap agent updates.
-- The legacy direct writers to `G2Connection` (full-page text, image, clear).
-- Phone app: `home_page.dart` and `home_history_panel.dart` are legacy
-  presentation. The settings screens (audio, correction, conversation
-  analysis, WebSocket, keyword highlight) are utility configuration: keep
-  and maintain them, but do not invest in them as product UI.
+  double-tap agent updates. The handler now only forwards gestures to the HUD.
+- The legacy direct writers to `G2Connection` (text, memo, test image, clear),
+  the `Saved:`/`Sent:`/`Received:` status pages, and the agent check-in and
+  selected-agent Listen Mode controls that lived in the selector.
 
-A legacy behavior returns only if it is re-expressed through the seed
+Still legacy, phone side only: `home_page.dart` and `home_history_panel.dart`
+are legacy presentation (retire or reduce them in a later slice). The settings
+screens (audio, correction, conversation analysis, WebSocket, keyword
+highlight) are utility configuration: keep and maintain them, but do not
+invest in them as product UI.
+
+A removed behavior returns only if it is re-expressed through the seed
 contracts as a generic capability that serves this vision. Example: memo
-paging becomes the compiler's generic paging, not a ported memo screen.
-Otherwise it is retired.
+paging became the compiler's generic paging, not a ported memo screen.
 
 ### New-vision work already in place
 
@@ -118,10 +120,10 @@ It is never designed as a fixed whole. It is specified in two steps:
 - **Phase D** builds the shell on that contract: the no-agent seed home, the
   glance strip, spaces, the template registry, agent-authored and persisted
   surfaces, multi-endpoint ownership of shared space, and catalog promotion.
-  It also retires the legacy interface.
+  It also retires the legacy interface (glasses side done in D6).
 
 ## Follow-ups
 
 - Resolved 2026-12-19: `AGENTS.md` has an Interface charter section, and its
   phone UI/UX rule is scoped to the companion app. `README.md` describes this
-  direction and labels the Hub soft-kiosk as the legacy fallback.
+  direction; the Hub soft-kiosk it called the legacy fallback was removed in D6.

@@ -27,122 +27,21 @@ audited against MentraOS `dev` commit
 - Sends EvenHub and device-setting heartbeats and retries dropped active
   connections.
 
-## Hub page and audio
+## Page and audio
 
-The page contains a 32x24 4-bit grayscale audio pulse image at the upper-left
-with the gesture text container immediately to its right on the same row. The
-dot is hidden before streaming, dim and small at quiet levels, then grows
-brighter and larger through six quantized activity states. Audio is kept
-enabled independently from tap and double-tap input. A displayed ring event
-clears after three seconds; each new event cancels and restarts that expiration
-timer.
+Phase D6 removed the legacy glasses display: the Hub audio-pulse page, the
+agent history selector and detail pages, memo paging, the `Saved:`/`Sent:`
+status pages, and the manual text and test-image writers. The glasses show only
+Agent HUD documents, composed by the glass driver and written through the
+`G2HudPageSink` page and multi-container methods.
 
-The agent history selector uses the Hub rebuild command to replace that compact
-`520x64` gesture slot with a dedicated `576x288` full-page text container. A
-startup/create command is not reused because firmware accepts it only at page
-startup and otherwise retains the existing visualizer geometry. The selector
-uses a borderless container with the same four-pixel inner inset on every
-selector and detail page. Each agent begins as
-`[Agent] content` and flows into at most one continuation row after CR/LF and
-repeated whitespace are collapsed. A fixed 25-pixel pointer gutter keeps both
-rows aligned when selection moves.
-A shared measured-text layout fills up to nine rows. Short entries therefore fit
-the complete `[x]`, five-agent, and Memo selector on one page; longer two-row
-entries use the eight rows beneath the fixed header, with complete-block
-look-ahead scrolling that keeps the next entry visible. Pulse writes pause while
-history owns the page. Dismissal rebuilds the compact visualizer without
-stopping continuous LC3 capture.
-
-The ordinary latest-wins display queue uses the same full-height replacement
-for `Queued:`, `Sending:`, `Sent:`, `Saved:`, and inbound `Received:` text. It
-never sends those messages through the compact visualizer text update. A
-terminal or received status exits the full-page owner after its two-second
-hold, rebuilds the pulse page, and leaves continuous audio capture running.
-
-Memo and retained-message agent details are host-paginated rather than relying
-on firmware text scrolling. Each page reuses the four-pixel history inset, puts
-the tap action in its fixed controls, and uses eight body rows below Memo's one
-title or seven body rows below an inactive agent's title and Listen Mode
-control. The selector reads only the newest indexed message per agent, and an
-open detail reads at most the newest 64 indexed messages for that agent.
-Retained agent history exposes at most eight newest-first G2 pages and ends the
-last page with `More history is available on phone.` when older rows remain;
-every durable message remains available in the phone history. Every
-agent title ends `- Swipe to navigate`. An active manual session
-puts its only lifecycle/preview status beside the agent name and adds a fixed
-Preview Correction row, leaving six
-pixel-width-wrapped transcript rows.
-Swipe down advances, swipe up goes back, and neither boundary wraps. To
-preserve reading position, the final content row of one page repeats as the
-first content row of the next page.
-A separate firmware-valid 20-by-144-pixel image container is centered at the
-right edge. Its position and dimensions remain fixed while paging. Each bitmap
-renders one continuous 4-pixel solid foreground rectangle that moves inside
-that container. Fourteen black pixels precede it and a two-pixel black mask
-follows it, covering the native edge artifact so no background track is
-visible. Before every send, the complete BMP is checked for its `BM` signature,
-canonical 4-bit palette, exact file and row lengths, zero padding, and the G2
-image range of 20–288 pixels wide by 20–144 pixels high. The detail thumb has a
-stricter binary contract: decoded palette indices must be exactly 0 and 15, so
-partial gray values cannot reach the glasses. The detail text keeps the full
-borderless `576x288` firmware viewport.
-Host wrapping uses the G2
-glyph advances published by
-`@evenrealities/pretext`. A shared 50-unit physical calibration compensates for
-standalone-advance measurement versus firmware kerning and uses roughly five
-more average characters per line. The text container remains 576 pixels wide,
-with 568 pixels inside the stable inset. The thumb stops two pixels before the
-right edge and is the only visible scroll decoration. One-page details omit the
-unnecessary indicator. On multi-page details the rectangle shrinks and moves
-proportionally within the fixed container. Selector pages do not create the
-image.
-
-The native `TextContainerProperty` protocol exposes position, size, border,
-padding, identity, event capture, and content, but no font-size control. The
-layout therefore keeps the native readable type size and gains density through
-the small stable inset, calibrated pixel-width wrapping, adaptive selector
-paging, and the seven-row agent or eight-row Memo detail body. Rasterizing
-smaller text into full-page image quadrants would require hundreds of BLE
-fragments per update and is not used for an interactive menu.
-History detail text is wrapped and paginated once per content revision. Render
-writes are serialized and coalesced by page signature before they reach BLE.
-While one render is in flight, only the newest pending page is retained, so
-rapid swipes do not wait behind obsolete intermediate updates. Firmware
-notifications therefore cannot recursively resend the same page. Ordinary
-page turns use a text-container upgrade followed by the fixed-container thumb
-bitmap. A structure-changing full-page rebuild waits 750 ms before the
-validated bitmap upload. Firmware lifecycle exits during that controlled
-replacement cannot start recovery or be mistaken for a controller hold; a
-failed replacement schedules recovery only after its write sequence ends. A
-completed controlled rebuild cancels any stale recovery. The phone's
-`Test detail thumb` action closes an open history selector, sends synthetic
-top, middle, and bottom pages at two-second intervals without private history,
-then restores the Hub page automatically.
-
-Selected-agent detail speech is a manually bounded transcript session. Its
-first tap snapshots the selected agent and changes the VAD endpoint for audio
-chunking. After VAD falls inactive, the worker retains one second of PCM;
-positive VAD during that interval resets the chunk endpoint. A completed
-one-second endpoint atomically queues that WAV in the persistent STT FIFO, but
-does not end Listen Mode, correct text, or send. Each STT result appends to the
-session accumulator and refreshes only the transcript body on G2. The single
-status beside the agent name blinks its dot while STT is outstanding. Swipe
-down from the Send control focuses Preview Correction, tap toggles it, and
-swipe up returns to Send. When Preview Correction is On, each appended STT
-result queues a
-serialized correction of the newest aggregate. If speech arrives during
-inference, G2 retains the corrected prefix, appends the newer raw tail, and
-shows the queued/correcting/update-pending/current state explicitly.
-
-The second tap is the selected-agent action boundary. It stops capture, waits
-for an acknowledged VAD flush and every registered STT chunk, and persists the
-combined transcript. With Preview Correction Off, it runs Gemma once and then
-sends at most one command. With Preview Correction On, it waits for the newest
-automatic preview and sends that cached result without invoking Gemma again. A
-failed preview retains raw text and does not retry at Send. The default flow
-remains separate: 1.5 seconds continuously VAD-inactive closes its logical turn
-and allows its normal queued wake-word action. Neither mode uses a second
-post-transcription silence timer.
+Work Bench keeps one app page session standing so continuous LC3 streaming and
+page recovery behave as before. Its resting page is a blank full-height text
+page built with the Hub rebuild command (the startup create command is accepted
+only once per page session). Page exit, startup, restore after a firmware
+exit, and turning the Agent HUD off all return to that blank page. Audio is
+kept enabled independently of any tap or double-tap input, and gestures are
+decoded and fed to the HUD runtime only.
 
 The microphone notification format observed in MentraOS and on hardware is:
 
@@ -159,25 +58,16 @@ Parakeet 0.6B transducer and Cohere Transcribe 2 Nano on Android arm64.
 Recognition runs locally. The display still uses the LC3
 spectral global-gain index so rendering never waits for the decoder or models.
 
-The on-glasses pulse is a codec-level loudness proxy rather than a
-sample-accurate amplitude display. The phone UI meter uses decoded PCM. See
+The LC3 spectral global-gain index still feeds the phone's audio activity
+level so the meter never waits for the decoder or models. See
 [Local audio pipeline and recovery](LOCAL_AUDIO_PIPELINE.md) for persistence,
 worker boundaries, file layout, and restart behavior.
-
-The image path refreshes at a BLE-safe maximum of roughly three updates per
-second. Near-identical quiet frames are coalesced instead of retransmitted.
-Each visual update still sends a complete uncompressed BMP through the G2
-image-container protocol, so the 32x24 bitmap normally fits in fewer than four
-BLE packets. Six-state quantization skips writes while the visible pulse is
-unchanged.
 
 Audio notifications, control notifications, and display writes remain separate
 logical paths. The G2 control characteristic must serialize complete messages,
 so fragment writes cannot safely run on concurrent threads. The write
-scheduler instead prioritizes gesture text and control traffic over queued
-audio-pulse and heartbeat work. It also briefly defers pulse refresh after
-input, allowing tap/swipe feedback to complete first without interrupting LC3
-reception.
+scheduler prioritizes control traffic over queued low-priority and heartbeat
+work without interrupting LC3 reception.
 
 ## R1 routing
 
@@ -199,7 +89,7 @@ BLE Battery Service remains a fallback for firmware that exposes it.
 
 Terminal protocol support remains in source for research. Terminal produces
 real hold start/stop events and microphone data, but it replaces the Hub
-foreground surface. The visualizer build therefore stays in Daily/Hub mode.
+foreground surface. This build therefore stays in Daily/Hub mode.
 
 For physical traces and the complete feasibility analysis, see
 [G2/R1 long press while an EvenHub page is active](G2_R1_HUB_LONG_PRESS.md).
@@ -235,8 +125,7 @@ BLE rather than through an active `AVAudioSession`.
 Transient lifecycle states never tear down the wearable services. On resume,
 the app reasserts the screen and background-service policies and presents the
 latest BLE state. While backgrounded, UI notifications are coalesced without
-throttling BLE packets, audio reception, reconnect, heartbeats, or the G2 audio
-pulse. Diagnostic history and log-entry size are bounded; an operating
+throttling BLE packets, audio reception, reconnect, or heartbeats. Diagnostic history and log-entry size are bounded; an operating
 system memory-pressure signal trims nonessential state and stale scan results
 without disconnecting either wearable. Home retains only the 30 most recent
 events. Its shared transcript view loads saved entries in 20-item scroll

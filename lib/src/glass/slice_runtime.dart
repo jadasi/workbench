@@ -1,12 +1,12 @@
-/// B3 slice-mode runtime: when slice mode is on, the arbiter + G2 driver
-/// own the glasses channel and the legacy full-page writers are suspended.
+/// B3 slice-mode runtime (the Agent HUD): when on, the arbiter + G2 driver
+/// own the glasses channel. They are the only glasses interface (D6).
 ///
 /// The runtime owns nothing the controller already owns — it wraps a
 /// [GlassDriver] (in production a [G2GlassDriver] over the BLE
 /// connection's page sink), the seed (home screen) that holds the lease as
 /// the fallback surface, and gesture forwarding for the controller's
-/// early `_handleG2Gesture` branch. Slice mode off disposes everything and
-/// returns the channel to the legacy writers immediately.
+/// controller's `_handleG2Gesture` forwarder. Slice mode off disposes
+/// everything and the controller blanks the glasses.
 ///
 /// Pure Dart, no Flutter imports.
 library;
@@ -77,7 +77,7 @@ final class GlassSliceRuntime {
   bool _disposed = false;
 
   /// True between [activate] and [deactivate]: the runtime owns the
-  /// channel and legacy page writes must stay suspended.
+  /// glasses channel.
   bool get active => _active;
 
   /// The running arbiter, for diagnostics and future bridge wiring.
@@ -104,8 +104,7 @@ final class GlassSliceRuntime {
     _log('[WorkBench][SliceMode] state=runtime_active');
   }
 
-  /// Tears the runtime down. The legacy writers may resume as soon as this
-  /// completes; slice mode off must not leave the lease held.
+  /// Tears the runtime down; slice mode off must not leave the lease held.
   Future<void> deactivate() async {
     if (!_active) {
       return;
