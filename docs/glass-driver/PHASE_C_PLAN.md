@@ -13,7 +13,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
 | C1 hardware validation | Passed on 217 except the formal connect/disconnect preflight (item 1) | `CALIBRATION.md` § C1 |
 | C2 image path | Done: figures, pictures, and decision frames live on G2; the right-lens hang traced to legacy writers and closed (owner, 2026-12-20) | `g2_page_plan.dart`, `g2_decision_plan.dart`, CALIBRATION C2 sections |
-| C3 token finalization | Tokens finalized (type scale, icon and glyph sizes, measured image cost); design system v3.3 draft awaits the owner approval pass and golden review | `hud_tokens.dart`, `G2_HUD_DESIGN_SYSTEM.md` §2.6 |
+| C3 token finalization | Done: tokens finalized; design system v3.4 owner-approved (hold reserved for a future menu); agent preview now renders the real G2 page, replacing the old-style goldens | `hud_tokens.dart`, `G2_HUD_DESIGN_SYSTEM.md` |
 | C3 preview parity | `ui.preview` answers with what the G2 glasses show (decision frame, figure plan, or full-page text through the driver's planners); the 17 sample goldens pin it | `g2_page_preview.dart`, `golden_png_test.dart` |
 | C4a agent contract | Done; revision 7 adds `ui.rendered` status `queued` | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
@@ -21,7 +21,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C4d eval | Offline layer done (53 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
 | C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
 
-Contract revision is 6.
+Contract revision is 7.
 
 C4d model baseline (2026-12-19, local Qwen4-35B-A3B, IQ4_XS, OpenAI-compatible
 server, temperature 0, 2 repairs, contract revision 5):
