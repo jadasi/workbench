@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/g2_page_plan.dart';
+import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_compiler.dart';
@@ -13,6 +15,17 @@ import 'package:flutter_test/flutter_test.dart';
 /// failures.
 final class _FakeSink implements G2PageSink {
   final List<G2SinkPage> pages = <G2SinkPage>[];
+  final List<(G2PagePlan, List<Uint8List>)> plans =
+      <(G2PagePlan, List<Uint8List>)>[];
+
+  @override
+  Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps) async {
+    final error = failure;
+    if (error != null) {
+      throw error;
+    }
+    plans.add((plan, bitmaps));
+  }
   final List<G2SinkImage> images = <G2SinkImage>[];
   int clears = 0;
   Object? failure;
@@ -828,6 +841,91 @@ void main() {
   });
 
   group('compiler integration', () {
+    test('raster-figure devices send figure pages as a container plan',
+        () async {
+      // C2: with rasterFigures on, a page holding figures goes to the sink
+      // as text + image containers (one bitmap per image); text pages keep
+      // the full-page text surface.
+      final rasterProfile = GlassDeviceProfile(
+        deviceId: g2DriverProfile.deviceId,
+        displayName: g2DriverProfile.displayName,
+        metrics: g2DriverProfile.metrics,
+        cellWidthPixels: g2DriverProfile.cellWidthPixels,
+        cellHeightPixels: g2DriverProfile.cellHeightPixels,
+        capabilities: const GlassCapabilities(
+          textPages: true,
+          bitmaps: true,
+          choiceGestures: true,
+          holdGestures: true,
+          paging: true,
+          leaseEnforcement: true,
+          inPlaceTextUpdate: true,
+          inPlaceImageUpdate: true,
+          titleFooterRow: true,
+          rasterFigures: true,
+        ),
+      );
+      final rasterSink = _FakeSink();
+      final rasterDriver = G2GlassDriver(
+        sink: rasterSink,
+        profile: rasterProfile,
+        clock: () => clock,
+      );
+      await rasterDriver.connect(const GlassTarget(driverId: 'g2'));
+      final lease = (await rasterDriver.acquireLease(
+        holderId: 'test',
+        duration: const Duration(minutes: 1),
+      )).lease!;
+      final compiler = HudCompiler(profile: rasterProfile);
+      final figures = compiler.compile(
+        HudDocument(
+          documentId: 'figs',
+          title: 'Host',
+          blocks: <HudBlock>[
+            HudStatBlock(
+              elementId: HudElementId.parse('cpu'),
+              label: 'CPU',
+              value: '42',
+              unit: '%',
+              trend: const <double>[20, 35, 30, 45],
+            ),
+            HudTextBlock(
+              elementId: HudElementId.parse('note'),
+              text: 'all systems nominal',
+            ),
+          ],
+        ),
+        now: clock,
+      );
+      final result = await rasterDriver.renderPage(
+        figures,
+        leaseId: lease.leaseId,
+      );
+      expect(result.status, GlassOperationStatus.applied);
+      expect(rasterSink.pages, isEmpty);
+      final (plan, bitmaps) = rasterSink.plans.single;
+      expect(bitmaps, hasLength(plan.images.length));
+      for (var i = 0; i < bitmaps.length; i++) {
+        final meta = G2Bitmap.validateG2Image(bitmaps[i]);
+        expect(meta.width, plan.images[i].container.width);
+        expect(meta.height, plan.images[i].container.height);
+      }
+
+      final text = compiler.compile(
+        HudDocument(
+          documentId: 'words',
+          blocks: <HudBlock>[
+            HudTextBlock(elementId: HudElementId.parse('t'), text: 'hi'),
+          ],
+        ),
+        now: clock,
+      );
+      await rasterDriver.renderPage(text, leaseId: lease.leaseId);
+      expect(rasterSink.pages, hasLength(1));
+      expect(rasterSink.plans, hasLength(1));
+      await rasterDriver.dispose();
+    });
+
     test('the title footer row never hides a content line', () async {
       // Regression (C1 hardware, build 212): the compiler used all nine
       // rows while the driver kept the last one for the title, so the last

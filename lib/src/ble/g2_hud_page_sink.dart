@@ -9,18 +9,35 @@
 /// (PHASE_B_PLAN.md §B3).
 library;
 
+import 'dart:typed_data';
+
 import '../glass/g2_driver.dart';
+import '../glass/g2_page_plan.dart';
+import '../protocol/g2_protocol.dart' show G2ImageContainer;
 import 'g2_connection.dart';
 
 /// A [G2PageSink] backed by a live [G2Connection].
 final class G2HudPageSink implements G2PageSink {
-  G2HudPageSink({required G2Connection connection})
-    : _connection = connection;
+  G2HudPageSink({
+    required G2Connection connection,
+    this.inPlaceMultiContainer = false,
+  }) : _connection = connection;
 
   final G2Connection _connection;
 
+  /// Apply a same-shape plan as in-place container updates (changed text
+  /// containers, then changed images) instead of a full rebuild. Off until
+  /// the P23 probe shows that text and single-image updates leave the
+  /// other containers standing on the device (CALIBRATION.md).
+  final bool inPlaceMultiContainer;
+
+  String? _planShape;
+  final Map<int, String> _planTexts = <int, String>{};
+  final Map<int, int> _planBitmapHashes = <int, int>{};
+
   @override
   Future<void> showPage(G2SinkPage page) {
+    _forgetPlan();
     return _connection.showFullPageText(
       page.text,
       showPageIndicator: page.pageCount > 1,
@@ -51,6 +68,68 @@ final class G2HudPageSink implements G2PageSink {
 
   @override
   Future<void> clearPage() {
+    _forgetPlan();
     return _connection.exitFullPageText();
+  }
+
+  @override
+  Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps) async {
+    final hashes = <int, int>{
+      for (var i = 0; i < plan.images.length; i++)
+        plan.images[i].container.containerId: Object.hashAll(bitmaps[i]),
+    };
+    final samePage =
+        inPlaceMultiContainer &&
+        plan.shapeKey == _planShape &&
+        _connection.isMultiContainerPageCurrent;
+    if (!samePage) {
+      await _connection.sendMultiContainerPage(
+        texts: plan.texts,
+        images: <(G2ImageContainer, Uint8List)>[
+          for (var i = 0; i < plan.images.length; i++)
+            (plan.images[i].container, bitmaps[i]),
+        ],
+        label: 'hud plan',
+        owner: 'hud',
+      );
+    } else {
+      for (final text in plan.texts) {
+        if (text.isEventCapture || _planTexts[text.containerId] == text.content) {
+          continue;
+        }
+        await _connection.updateMultiContainerText(
+          text.containerId,
+          text.content,
+          label: 'hud plan',
+        );
+      }
+      for (var i = 0; i < plan.images.length; i++) {
+        final container = plan.images[i].container;
+        if (_planBitmapHashes[container.containerId] ==
+            hashes[container.containerId]) {
+          continue;
+        }
+        await _connection.updateMultiContainerImage(
+          container,
+          bitmaps[i],
+          label: 'hud plan',
+        );
+      }
+    }
+    _planShape = plan.shapeKey;
+    _planTexts
+      ..clear()
+      ..addAll(<int, String>{
+        for (final text in plan.texts) text.containerId: text.content,
+      });
+    _planBitmapHashes
+      ..clear()
+      ..addAll(hashes);
+  }
+
+  void _forgetPlan() {
+    _planShape = null;
+    _planTexts.clear();
+    _planBitmapHashes.clear();
   }
 }

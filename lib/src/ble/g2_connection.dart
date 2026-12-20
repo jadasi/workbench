@@ -96,6 +96,11 @@ final class G2Connection {
   // current the visualizer pulse must not write `img-10`; any other display
   // path starts a new generation and releases the hold automatically.
   int? _multiContainerGeneration;
+  // The current multi-container page, kept up to date by its in-place
+  // updates so a firmware page restore re-sends what the wearer last saw
+  // instead of falling back to the visualizer page.
+  List<G2TextContainer>? _multiContainerTexts;
+  List<(G2ImageContainer, Uint8List)>? _multiContainerImages;
   bool _fullPageTextIndicatorActive = false;
   int _fullPageTextPageIndex = 0;
   int _fullPageTextPageCount = 1;
@@ -551,6 +556,9 @@ final class G2Connection {
 
   bool _isDisplayGenerationCurrent(int generation) =>
       generation == _displayGeneration;
+
+  /// True while a multi-container page (C2) owns the display.
+  bool get isMultiContainerPageCurrent => _multiContainerPageActive;
 
   bool get _multiContainerPageActive {
     final generation = _multiContainerGeneration;
@@ -1309,6 +1317,9 @@ final class G2Connection {
     );
     final generation = _beginDisplayGeneration(owner);
     _multiContainerGeneration = generation;
+    _multiContainerTexts = List<G2TextContainer>.unmodifiable(texts);
+    _multiContainerImages =
+        List<(G2ImageContainer, Uint8List)>.of(images);
     _fullPageTextActive = false;
     bool isCurrent() => _isDisplayGenerationCurrent(generation);
     await _sendPayload(
@@ -1355,6 +1366,14 @@ final class G2Connection {
       bmp,
       () => _isDisplayGenerationCurrent(generation),
     );
+    final images = _multiContainerImages;
+    if (images != null) {
+      for (var i = 0; i < images.length; i++) {
+        if (images[i].$1.containerId == container.containerId) {
+          images[i] = (images[i].$1, bmp);
+        }
+      }
+    }
     _log('G2 multi-container', '$label • image ${container.name} • $ms ms');
     return ms;
   }
@@ -1378,6 +1397,28 @@ final class G2Connection {
       priority: AsyncWritePriority.high,
       shouldContinue: () => _isDisplayGenerationCurrent(generation),
     );
+    final texts = _multiContainerTexts;
+    if (texts != null) {
+      _multiContainerTexts = <G2TextContainer>[
+        for (final t in texts)
+          t.containerId == containerId
+              ? G2TextContainer(
+                  containerId: t.containerId,
+                  name: t.name,
+                  x: t.x,
+                  y: t.y,
+                  width: t.width,
+                  height: t.height,
+                  content: content,
+                  borderWidth: t.borderWidth,
+                  borderColor: t.borderColor,
+                  borderRadius: t.borderRadius,
+                  paddingLength: t.paddingLength,
+                  isEventCapture: t.isEventCapture,
+                )
+              : t,
+      ];
+    }
     _log('G2 multi-container', '$label • text $containerId updated');
   }
 
@@ -1760,8 +1801,15 @@ final class G2Connection {
     }
     _cancelInferredHoldAudio();
     if (enabled && !_pageCreated) {
+      final multiTexts = _multiContainerTexts;
       if (_memoDisplayActive) {
         await _createMemoPage();
+      } else if (_multiContainerPageActive && multiTexts != null) {
+        await sendMultiContainerPage(
+          texts: multiTexts,
+          images: _multiContainerImages ?? const <(G2ImageContainer, Uint8List)>[],
+          label: 'restore',
+        );
       } else if (_fullPageTextActive) {
         await _createFullPageText(_lastPageContent);
       } else {

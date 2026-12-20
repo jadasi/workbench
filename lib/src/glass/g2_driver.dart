@@ -16,9 +16,12 @@
 library;
 
 import 'dart:async';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import '../protocol/g2_display_text.dart';
 import '../protocol/g2_protocol.dart';
+import 'g2_page_plan.dart';
 import 'glass_capabilities.dart';
 import 'glass_driver.dart';
 import 'glass_gesture.dart';
@@ -119,7 +122,17 @@ abstract interface class G2PageSink {
 
   /// Returns the device to its default surface (exit full-page text).
   Future<void> clearPage();
+
+  /// Shows a planned multi-container page (Phase C2): [plan]'s text and
+  /// image containers, with [bitmaps] holding one 4-bit BMP per
+  /// [G2PagePlan.images] entry, in order.
+  Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps);
 }
+
+/// Paints a plan's figure bitmaps off the UI isolate (raster, slice, and
+/// BMP encode are pure CPU work).
+Future<List<Uint8List>> rasterizeG2PlanInIsolate(G2PagePlan plan) =>
+    Isolate.run(() => buildG2PlanBitmaps(plan));
 
 /// The G2 adapter: enforces display leases, flattens compiled layouts into
 /// the firmware text surface through a [G2PageSink], applies in-place
@@ -134,8 +147,10 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     this.profile = g2DriverProfile,
     DateTime Function()? clock,
     this.leaseRenewDuration = const Duration(seconds: 30),
+    Future<List<Uint8List>> Function(G2PagePlan plan)? rasterizePlan,
   }) : _sink = sink,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _rasterizePlan = rasterizePlan ?? rasterizeG2PlanInIsolate;
 
   @override
   final GlassDeviceProfile profile;
@@ -146,6 +161,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
 
   final G2PageSink _sink;
   final DateTime Function() _clock;
+  final Future<List<Uint8List>> Function(G2PagePlan plan) _rasterizePlan;
 
   final StreamController<GlassEvent> _events =
       StreamController<GlassEvent>.broadcast();
@@ -372,7 +388,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     _currentLayout = layout;
     _visiblePageIndex = 0;
     try {
-      await _sink.showPage(_flatten(layout, pageIndex: 0));
+      await _present(layout, pageIndex: 0);
     } on Object catch (error) {
       return GlassOperationResult(
         status: GlassOperationStatus.failed,
@@ -409,7 +425,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     }
     _visiblePageIndex = pageIndex;
     try {
-      await _sink.showPage(_flatten(layout, pageIndex: pageIndex));
+      await _present(layout, pageIndex: pageIndex);
     } on Object catch (error) {
       return GlassOperationResult(
         status: GlassOperationStatus.failed,
@@ -472,9 +488,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       return _notConnected();
     }
     try {
-      await _sink.showPage(
-        _flatten(_currentLayout!, pageIndex: _visiblePageIndex),
-      );
+      await _present(_currentLayout!, pageIndex: _visiblePageIndex);
     } on Object catch (error) {
       return GlassOperationResult(
         status: GlassOperationStatus.failed,
@@ -568,6 +582,23 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     _currentLayout = null;
     _visiblePageIndex = 0;
     return const GlassOperationResult(status: GlassOperationStatus.applied);
+  }
+
+  /// Shows one page: as planned text and image containers when the device
+  /// rasterizes figures and the page has any (C2), otherwise as the proven
+  /// full-page text surface.
+  Future<void> _present(PageLayout layout, {required int pageIndex}) async {
+    if (profile.capabilities.rasterFigures) {
+      final plan = planG2Page(layout, pageIndex: pageIndex, profile: profile);
+      if (plan != null) {
+        final bitmaps = await _rasterizePlan(plan);
+        if (bitmaps.length == plan.images.length) {
+          await _sink.showPlan(plan, bitmaps);
+          return;
+        }
+      }
+    }
+    await _sink.showPage(_flatten(layout, pageIndex: pageIndex));
   }
 
   // --- Flattening -------------------------------------------------------------

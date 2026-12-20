@@ -27,7 +27,10 @@
 /// Pure Dart, no Flutter imports.
 library;
 
-import '../protocol/g2_protocol.dart' show G2ImageContainer, G2TextContainer;
+import 'dart:typed_data';
+
+import '../protocol/g2_protocol.dart'
+    show G2Bitmap, G2ImageContainer, G2TextContainer;
 import 'g2_driver.dart' show g2ElementTextLines;
 import 'glass_capabilities.dart';
 import 'hud_figure_raster.dart';
@@ -322,4 +325,42 @@ String _bandText(List<LayoutElement> elements, int top, int bottom) {
     lines.removeLast();
   }
   return lines.join('\n');
+}
+
+/// The 4-bit BMP for every image of [plan], in order. Each figure is
+/// painted once at its full width; a figure split across two containers
+/// sends one slice to each. A figure that fails to paint yields a blank
+/// image rather than a missing one, so container order stays intact.
+List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
+  final painted = <String, Uint8List?>{};
+  return <Uint8List>[
+    for (final image in plan.images)
+      _sliceBitmap(
+        painted.putIfAbsent(
+          '${image.element.elementId}@${image.figureWidth}x'
+              '${image.container.height}',
+          () => rasterizeHudFigure(
+            kind: image.element.kind,
+            figure: image.element.figure!,
+            width: image.figureWidth,
+            height: image.container.height,
+          ),
+        ),
+        image,
+      ),
+  ];
+}
+
+Uint8List _sliceBitmap(Uint8List? levels, G2PlannedImage image) {
+  final c = image.container;
+  final grayscale = List<int>.filled(c.width * c.height, 0);
+  if (levels != null) {
+    for (var y = 0; y < c.height; y++) {
+      final source = y * image.figureWidth + image.sliceX;
+      for (var x = 0; x < c.width; x++) {
+        grayscale[y * c.width + x] = levels[source + x] * 17;
+      }
+    }
+  }
+  return G2Bitmap.build4Bit(width: c.width, height: c.height, grayscale: grayscale);
 }
