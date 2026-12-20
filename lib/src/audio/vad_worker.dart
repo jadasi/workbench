@@ -15,9 +15,6 @@ typedef VadSpeechEventSink = void Function(VadSpeechEvent event);
 
 enum VadSpeechEventType { started, ended }
 
-/// The two product flows intentionally use different VAD-inactive endpoints.
-enum VadEndpointMode { defaultFlow, selectedAgent }
-
 final class VadSpeechEvent {
   const VadSpeechEvent({
     required this.type,
@@ -33,20 +30,11 @@ final class VadSpeechEvent {
 const Duration vadPreRollDuration = Duration(seconds: 2);
 const Duration vadDetectorSilenceDuration = Duration(milliseconds: 500);
 const Duration defaultVadEndpointDelay = Duration(milliseconds: 1500);
-const Duration selectedAgentVadEndpointDelay = Duration(seconds: 1);
 const Duration defaultVadTotalSilenceDuration = Duration(seconds: 2);
-const Duration selectedAgentVadTotalSilenceDuration = Duration(
-  milliseconds: 1500,
-);
 const Duration preferredVadSegmentDuration = Duration(seconds: 15);
 const Duration maximumVadSegmentDuration = Duration(seconds: 17);
 const Duration vadRolloverOverlapDuration = Duration(seconds: 1);
 const Duration vadWordBoundaryQuietDuration = Duration(milliseconds: 75);
-
-Duration vadEndpointDelayForMode(VadEndpointMode mode) => switch (mode) {
-  VadEndpointMode.defaultFlow => defaultVadEndpointDelay,
-  VadEndpointMode.selectedAgent => selectedAgentVadEndpointDelay,
-};
 
 enum VadSegmentEndReason {
   silence,
@@ -273,8 +261,7 @@ final class VadSupervisor {
     this.preRollDuration = vadPreRollDuration,
     this.endAtVadPauseAfterTarget = false,
     this.endpointDelayOverride,
-    VadEndpointMode endpointMode = VadEndpointMode.defaultFlow,
-  }) : _endpointMode = endpointMode;
+  });
 
   final String modelPath;
   final String outputPath;
@@ -287,7 +274,6 @@ final class VadSupervisor {
   final Duration preRollDuration;
   final bool endAtVadPauseAfterTarget;
   final Duration? endpointDelayOverride;
-  VadEndpointMode _endpointMode;
 
   ReceivePort? _events;
   ReceivePort? _errors;
@@ -348,23 +334,6 @@ final class VadSupervisor {
     );
   }
 
-  /// Selects the product flow and its quiet interval after VAD falls inactive.
-  /// An active endpoint keeps the duration it started with; the new mode
-  /// applies at the next quiet transition so a UI change cannot shorten a turn
-  /// mid-tail.
-  void setEndpointMode(VadEndpointMode mode) {
-    if (_disposed || mode == _endpointMode) {
-      return;
-    }
-    _endpointMode = mode;
-    final duration = endpointDelayOverride ?? vadEndpointDelayForMode(mode);
-    _commands?.send(<String, Object>{
-      'type': 'set_endpoint_mode',
-      'mode': mode.name,
-      'delayMs': duration.inMilliseconds,
-    });
-  }
-
   Future<void> restartForTest() async {
     if (_disposed || _isolate == null) {
       return;
@@ -407,8 +376,7 @@ final class VadSupervisor {
         'outputPath': outputPath,
         'providers': providers,
         'endpointDelayMs':
-            (endpointDelayOverride ?? vadEndpointDelayForMode(_endpointMode))
-                .inMilliseconds,
+            (endpointDelayOverride ?? defaultVadEndpointDelay).inMilliseconds,
         'preferredSegmentMs': preferredSegmentDuration.inMilliseconds,
         'maximumSegmentMs': maximumSegmentDuration.inMilliseconds,
         'preRollMs': preRollDuration.inMilliseconds,
@@ -648,7 +616,7 @@ void _vadWorker(Map<String, Object> bootstrap) {
   final modelPath = bootstrap['modelPath']! as String;
   final outputPath = bootstrap['outputPath']! as String;
   final providers = (bootstrap['providers']! as List<Object?>).cast<String>();
-  var endpointDelay = Duration(
+  final endpointDelay = Duration(
     milliseconds: bootstrap['endpointDelayMs']! as int,
   );
   final commands = ReceivePort();
@@ -948,18 +916,6 @@ void _vadWorker(Map<String, Object> bootstrap) {
         return;
       }
       switch (message['type']) {
-        case 'set_endpoint_mode':
-          final delayMs = message['delayMs'];
-          if (delayMs is int && delayMs > 0) {
-            endpointDelay = Duration(milliseconds: delayMs);
-            if (!endpoint.isActive) {
-              endpoint = VadEndpointBuffer(
-                sampleRate: sampleRate,
-                duration: endpointDelay,
-              );
-            }
-          }
-          return;
         case 'pcm':
           final pcm = (message['bytes']! as TransferableTypedData)
               .materialize()

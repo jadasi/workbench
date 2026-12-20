@@ -16,8 +16,6 @@ enum VoiceWebSocketStatus {
   error,
 }
 
-enum VoiceWebSocketSummaryRequestOutcome { sent, noSentAgent, unavailable }
-
 enum VoiceWebSocketInboundKind { message, progress, completed, summary }
 
 enum VoiceWebSocketDeliveryMode { queued, immediate }
@@ -131,22 +129,6 @@ final class VoiceWebSocketSendResult {
   final String? requestId;
 }
 
-final class VoiceWebSocketSummaryRequestResult {
-  const VoiceWebSocketSummaryRequestResult({
-    required this.outcome,
-    required this.agent,
-    required this.legacy,
-    this.endpointId,
-    this.requestId,
-  });
-
-  final VoiceWebSocketSummaryRequestOutcome outcome;
-  final String? agent;
-  final bool legacy;
-  final String? endpointId;
-  final String? requestId;
-}
-
 final class AgentTranscriptRoute {
   const AgentTranscriptRoute({
     required this.agent,
@@ -245,7 +227,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   int _generation = 0;
   int _reconnectAttempt = 0;
   int? _lastEventId;
-  String? _lastSentAgent;
   Future<void> _inboundTail = Future<void>.value();
   bool _pumpingOutboundQueue = false;
   bool _outboundPumpRequested = false;
@@ -266,7 +247,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   List<VoiceWebSocketQueuedMessage> get queuedMessages =>
       List.unmodifiable(_outboundQueue.map(_queuedMessageSnapshot));
 
-  String? get lastSentAgent => _lastSentAgent;
 
   Future<void> initialize() async {
     if (_initialized || _disposed) {
@@ -296,7 +276,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     _reconnectAttempt = 0;
     _everReady = false;
     _lastEventId = null;
-    _lastSentAgent = null;
     serverAgents = const <String>[];
     agentControls = const <String>[];
     sessionControls = const <String>[];
@@ -644,9 +623,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
       maximumAttempts: 1,
     );
     final sent = attempt.outcome == _AcknowledgementOutcome.accepted;
-    if (sent) {
-      _lastSentAgent = agent;
-    }
     return VoiceWebSocketSendResult(
       sent: sent,
       agent: agent,
@@ -654,74 +630,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
       legacy: false,
       requestId: sent ? attempt.requestId : null,
     );
-  }
-
-  Future<VoiceWebSocketSummaryRequestOutcome>
-  requestLastSentAgentSummary() async {
-    final agent = _lastSentAgent;
-    if (agent == null) {
-      return VoiceWebSocketSummaryRequestOutcome.noSentAgent;
-    }
-    return (await requestAgentSummary(agent)).outcome;
-  }
-
-  Future<VoiceWebSocketSummaryRequestResult> requestAgentSummary(
-    String agent,
-  ) async {
-    final canonicalAgent = config.agentNames.firstWhere(
-      (name) => name.toLowerCase() == agent.trim().toLowerCase(),
-      orElse: () => '',
-    );
-    if (canonicalAgent.isEmpty) {
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.noSentAgent,
-        agent: null,
-        legacy: false,
-      );
-    }
-    try {
-      await connect();
-    } on Object {
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.unavailable,
-        agent: canonicalAgent,
-        legacy: false,
-      );
-    }
-    final socket = _socket;
-    if (socket == null ||
-        socket.readyState != WebSocket.open ||
-        !isReady ||
-        _disposed) {
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.unavailable,
-        agent: canonicalAgent,
-        legacy: false,
-      );
-    }
-
-    final requestId = _newRequestId();
-    try {
-      socket.add(
-        jsonEncode(<String, Object>{
-          'type': 'summary.request',
-          'request_id': requestId,
-          'agent': canonicalAgent,
-        }),
-      );
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.sent,
-        agent: canonicalAgent,
-        legacy: false,
-        requestId: requestId,
-      );
-    } on Object {
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.unavailable,
-        agent: canonicalAgent,
-        legacy: false,
-      );
-    }
   }
 
   Future<_ModernSendAttempt> _sendModernAgentMessage(
@@ -970,9 +878,6 @@ final class VoiceWebSocketClient extends ChangeNotifier {
       _outboundQueue.removeFirst();
     } else {
       _outboundQueue.remove(queued);
-    }
-    if (sent) {
-      _lastSentAgent = queued.agent;
     }
     if (!queued.completer.isCompleted) {
       queued.completer.complete(

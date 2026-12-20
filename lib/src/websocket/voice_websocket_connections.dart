@@ -82,14 +82,11 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
 
   bool _initialized = false;
   bool _disposed = false;
-  VoiceWebSocketAgentTarget? _lastSentTarget;
 
   VoiceWebSocketConfig get config => _configStore.config;
   String? get validationError => _configStore.validationError;
   List<String> get agentNames => config.agentNames;
   List<VoiceWebSocketAgentTarget> get agentTargets => config.agentTargets;
-  VoiceWebSocketAgentTarget? get lastSentTarget => _lastSentTarget;
-  String? get lastSentAgent => _lastSentTarget?.agentName;
 
   List<VoiceWebSocketQueuedMessage> get queuedMessages => List.unmodifiable(
     config.endpoints.expand((endpoint) {
@@ -172,10 +169,6 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       ].map((operation) => operation.catchError((Object _) {})),
     );
 
-    final last = _lastSentTarget;
-    if (last != null && config.endpointById(last.endpointId) == null) {
-      _lastSentTarget = null;
-    }
     if (!_disposed) {
       notifyListeners();
     }
@@ -328,7 +321,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       message: trimmed,
       deliveryMode: deliveryMode,
     );
-    return _routeSendResult(endpointId, target, result);
+    return _routeSendResult(endpointId, result);
   }
 
   VoiceWebSocketQueueAdmission enqueueAgentMessage({
@@ -362,7 +355,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       message: admission.message,
       queuedMessage: admission.queuedMessage?.forEndpoint(endpointId),
       completion: completion?.then(
-        (result) => _routeSendResult(endpointId, target, result),
+        (result) => _routeSendResult(endpointId, result),
       ),
     );
   }
@@ -374,7 +367,6 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
 
   VoiceWebSocketSendResult _routeSendResult(
     String endpointId,
-    VoiceWebSocketAgentTarget target,
     VoiceWebSocketSendResult result,
   ) {
     final routed = VoiceWebSocketSendResult(
@@ -385,52 +377,7 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
       legacy: result.legacy,
       requestId: result.requestId,
     );
-    if (routed.sent) {
-      _lastSentTarget = target;
-    }
     return routed;
-  }
-
-  Future<VoiceWebSocketSummaryRequestOutcome>
-  requestLastSentAgentSummary() async {
-    final target = _lastSentTarget;
-    if (target == null) {
-      return VoiceWebSocketSummaryRequestOutcome.noSentAgent;
-    }
-    return (await requestAgentSummary(target)).outcome;
-  }
-
-  Future<VoiceWebSocketSummaryRequestResult> requestAgentSummary(
-    VoiceWebSocketAgentTarget target,
-  ) async {
-    final configured = config.targetForAgent(target.agentName);
-    final endpoint = config.endpointById(target.endpointId);
-    if (configured == null ||
-        configured.endpointId != target.endpointId ||
-        endpoint == null) {
-      return const VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.noSentAgent,
-        agent: null,
-        legacy: false,
-      );
-    }
-    final client = _connections[target.endpointId]?.client;
-    if (client == null) {
-      return VoiceWebSocketSummaryRequestResult(
-        outcome: VoiceWebSocketSummaryRequestOutcome.unavailable,
-        endpointId: target.endpointId,
-        agent: target.agentName,
-        legacy: false,
-      );
-    }
-    final result = await client.requestAgentSummary(target.agentName);
-    return VoiceWebSocketSummaryRequestResult(
-      outcome: result.outcome,
-      endpointId: target.endpointId,
-      agent: result.agent,
-      legacy: result.legacy,
-      requestId: result.requestId,
-    );
   }
 
   Future<void> _installAll(Iterable<VoiceWebSocketEndpointConfig> endpoints) =>

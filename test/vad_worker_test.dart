@@ -13,10 +13,6 @@ void main() {
       vadDetectorSilenceDuration + defaultVadEndpointDelay,
       defaultVadTotalSilenceDuration,
     );
-    expect(
-      vadEndpointDelayForMode(VadEndpointMode.defaultFlow),
-      defaultVadEndpointDelay,
-    );
   });
 
   test('resumed speech cancels the endpoint tail', () {
@@ -36,37 +32,6 @@ void main() {
     expect(endpoint.begin(8000), isFalse);
     expect(endpoint.add(16000), isTrue);
     expect(endpoint.capturedMilliseconds, 1500);
-  });
-
-  test('selected-agent detail waits one VAD-inactive second before STT', () {
-    expect(selectedAgentVadEndpointDelay, const Duration(seconds: 1));
-    expect(
-      selectedAgentVadTotalSilenceDuration,
-      const Duration(milliseconds: 1500),
-    );
-    expect(
-      vadDetectorSilenceDuration + selectedAgentVadEndpointDelay,
-      selectedAgentVadTotalSilenceDuration,
-    );
-    expect(
-      vadEndpointDelayForMode(VadEndpointMode.selectedAgent),
-      selectedAgentVadEndpointDelay,
-    );
-    final endpoint = VadEndpointBuffer(
-      sampleRate: 16000,
-      duration: selectedAgentVadEndpointDelay,
-    );
-
-    expect(endpoint.begin(8000), isFalse);
-    expect(endpoint.capturedMilliseconds, 500);
-
-    // Resumed VAD keeps the same audio turn open. The next inactive boundary
-    // starts a fresh full-second tail before transcription is dispatched.
-    endpoint.reset();
-    expect(endpoint.isActive, isFalse);
-    expect(endpoint.begin(8000), isFalse);
-    expect(endpoint.add(8000), isTrue);
-    expect(endpoint.capturedMilliseconds, 1000);
   });
 
   test('retains the two-second speech pre-roll', () {

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -33,11 +32,6 @@ typedef TranscriptHandler =
 typedef FinalTranscriptHandler =
     Future<void> Function(FinalTranscriptDelivery delivery);
 typedef CorrectionTermsProvider = Iterable<String> Function();
-typedef ExplicitCorrectionEligibilityProvider = bool Function(String segmentId);
-typedef TranscriptCollectionEligibilityProvider =
-    bool Function(String segmentId);
-typedef CollectedTranscriptHandler =
-    Future<void> Function(String segmentId, String transcript);
 typedef RawTranscriptObserver =
     void Function(String segmentId, String transcript);
 typedef FinalizedSpeechSegmentHandler =
@@ -159,9 +153,6 @@ final class AudioPipelineCoordinator {
     this.onMossDiarizationReady,
     this.onVadSpeechEvent,
     this.correctionTermsProvider,
-    this.explicitCorrectionEligibilityProvider,
-    this.transcriptCollectionEligibilityProvider,
-    this.onCollectedTranscript,
     this.onRawTranscript,
     ModelAssetStore? modelStore,
     GemmaModelStore? gemmaModelStore,
@@ -196,11 +187,6 @@ final class AudioPipelineCoordinator {
   final FutureOr<void> Function(String metadataPath)? onMossDiarizationReady;
   final VadSpeechEventSink? onVadSpeechEvent;
   final CorrectionTermsProvider? correctionTermsProvider;
-  final ExplicitCorrectionEligibilityProvider?
-  explicitCorrectionEligibilityProvider;
-  final TranscriptCollectionEligibilityProvider?
-  transcriptCollectionEligibilityProvider;
-  final CollectedTranscriptHandler? onCollectedTranscript;
   final RawTranscriptObserver? onRawTranscript;
   final ModelAssetStore _modelStore;
   final GemmaModelStore _gemmaModelStore;
@@ -258,7 +244,6 @@ final class AudioPipelineCoordinator {
   bool _initialStartupComplete = false;
   bool _disposed = false;
   bool _vadWasReady = false;
-  VadEndpointMode _vadEndpointMode = VadEndpointMode.defaultFlow;
   bool _modelSwitching = false;
   bool _systemSwitching = false;
   bool _refreshSharedTranscriptsAfterExport = false;
@@ -413,7 +398,6 @@ final class AudioPipelineCoordinator {
         onSegment: _onSpeechSegment,
         onStatus: _vadStatus,
         onSpeechEvent: onVadSpeechEvent,
-        endpointMode: _vadEndpointMode,
       );
       activeVadProvider = await _vad!.start();
       _vadWasReady = true;
@@ -529,7 +513,6 @@ final class AudioPipelineCoordinator {
       onSegment: _onSpeechSegment,
       onStatus: _vadStatus,
       onSpeechEvent: onVadSpeechEvent,
-      endpointMode: _vadEndpointMode,
       preferredSegmentDuration: mossPreferredSegmentDuration,
       maximumSegmentDuration: mossMaximumSegmentDuration,
       endAtVadPauseAfterTarget: true,
@@ -986,26 +969,6 @@ final class AudioPipelineCoordinator {
             'latest=${_transcriptTurn.currentSegmentId ?? 'none'}',
       );
     }
-    if (transcriptCollectionEligibilityProvider?.call(id) ?? false) {
-      final handler = onCollectedTranscript;
-      if (handler != null) {
-        await _publishTranscript(handler, id, collectedText);
-      }
-      log(
-        'Pipeline',
-        '[WorkBench][VoiceRoute] state=collected segment=$id '
-            'action=manual_send',
-      );
-      if (_vadEndpointMode == VadEndpointMode.selectedAgent) {
-        startup = StartupSnapshot(
-          phase: StartupPhase.ready,
-          message: 'Listening · transcript collected',
-          provider: activeProvider,
-        );
-      }
-      onChanged();
-      return;
-    }
     if (!mayRoute) {
       log(
         'Pipeline',
@@ -1074,21 +1037,19 @@ final class AudioPipelineCoordinator {
     if (queuedTranscriptHandler != null) {
       await _publishTranscript(queuedTranscriptHandler, id, routableText);
     }
-    final explicitlyTargeted =
-        explicitCorrectionEligibilityProvider?.call(id) ?? false;
     final correctionEligible = isLiveTranscriptCorrectionEligible(
       routableText,
-      explicitlyTargeted: explicitlyTargeted,
+      explicitlyTargeted: false,
     );
     if (correction != null) {
       if (correctionEligible) {
         log(
           'Pipeline',
           '[WorkBench][VoiceRoute] state=awaiting_correction segment=$id '
-              'source=${explicitlyTargeted ? 'selected_agent' : 'wake_word'} '
+              'source=wake_word '
               'terms=${correctionTerms.length}',
         );
-        await correction.queue(correctionJob, prioritize: explicitlyTargeted);
+        await correction.queue(correctionJob);
       } else {
         log(
           'Pipeline',
@@ -1589,81 +1550,6 @@ final class AudioPipelineCoordinator {
   Future<void> flushCurrentSpeechAndWait() =>
       _vad?.flushAndWait() ?? Future<void>.value();
 
-  Future<bool> correctCollectedTranscript({
-    required String segmentId,
-    required String transcript,
-  }) async {
-    final normalized = transcript.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final speechPath = _speechPath;
-    if (_disposed || normalized.isEmpty || speechPath == null) {
-      return false;
-    }
-    if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(segmentId) ||
-        segmentId == '.' ||
-        segmentId == '..') {
-      throw ArgumentError.value(segmentId, 'segmentId', 'Invalid segment ID.');
-    }
-    final rawPath = '$speechPath/$segmentId.raw.txt';
-    final rawFile = File(rawPath);
-    final partial = File('$rawPath.part');
-    await partial.writeAsString('$normalized\n', flush: true);
-    await partial.rename(rawFile.path);
-    lastTranscriptPath = rawPath;
-    unawaited(
-      _exportSharedFiles(
-        <String>[rawPath],
-        reason: 'transcript',
-        segmentId: segmentId,
-      ),
-    );
-
-    final queuedAt = DateTime.now().toUtc();
-    final correctionJob = TranscriptCorrectionJob(
-      segmentId: segmentId,
-      rawPath: rawPath,
-      sttModel: activeModelId ?? _selectedModel.id,
-      sttProvider: activeProvider ?? 'unknown',
-      audioMs: 0,
-      sttDecodeMs: 0,
-      sttTotalMs: 0,
-      queuedAt: queuedAt,
-      correctionTerms:
-          correctionTermsProvider?.call().toList(growable: false) ??
-          const <String>[],
-      routeWhenCorrected: true,
-      liveTranscript: normalized,
-    );
-    final correction = _correction;
-    if (correction == null) {
-      await TranscriptCorrectionSupervisor.persistSkipped(
-        correctionJob,
-        reason: 'correction_unavailable',
-      );
-      final handler = onFinalTranscript;
-      if (handler != null) {
-        await _publishFinalTranscript(
-          handler,
-          FinalTranscriptDelivery(
-            segmentId: segmentId,
-            rawTranscript: normalized,
-            transcript: normalized,
-            isCorrected: false,
-            correctionOutcome: TranscriptCorrectionOutcome.unavailable,
-            correctionFailureReason: 'correction_unavailable',
-          ),
-        );
-      }
-      return true;
-    }
-    log(
-      'Pipeline',
-      '[WorkBench][VoiceRoute] state=manual_collection_queued '
-          'segment=$segmentId source=selected_agent',
-    );
-    await correction.queue(correctionJob, prioritize: true);
-    return true;
-  }
-
   Future<TranscriptCorrectionPreviewResult> correctCollectedTranscriptPreview({
     required String segmentId,
     required String transcript,
@@ -1764,111 +1650,6 @@ final class AudioPipelineCoordinator {
     return completer.future;
   }
 
-  Future<bool> submitCollectedTranscriptProjection({
-    required String segmentId,
-    required String rawTranscript,
-    required String transcript,
-    required bool isCorrected,
-    TranscriptCorrectionPreviewResult? previewResult,
-  }) async {
-    final normalizedRaw = rawTranscript.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final normalizedTranscript = transcript
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final speechPath = _speechPath;
-    if (_disposed ||
-        normalizedRaw.isEmpty ||
-        normalizedTranscript.isEmpty ||
-        speechPath == null) {
-      return false;
-    }
-    if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(segmentId) ||
-        segmentId == '.' ||
-        segmentId == '..') {
-      throw ArgumentError.value(segmentId, 'segmentId', 'Invalid segment ID.');
-    }
-    final rawPath = '$speechPath/$segmentId.raw.txt';
-    final rawPartial = File('$rawPath.part');
-    await rawPartial.writeAsString('$normalizedRaw\n', flush: true);
-    await rawPartial.rename(rawPath);
-    final exported = <String>[rawPath];
-    String? correctedPath;
-    if (isCorrected) {
-      correctedPath = '$speechPath/$segmentId.corrected.txt';
-      final correctedPartial = File('$correctedPath.part');
-      await correctedPartial.writeAsString(
-        '$normalizedTranscript\n',
-        flush: true,
-      );
-      await correctedPartial.rename(correctedPath);
-      exported.add(correctedPath);
-      lastCorrectedTranscript = normalizedTranscript;
-      lastCorrectedTranscriptPath = correctedPath;
-      if (previewResult != null && previewResult.isCorrected) {
-        final metadataPath = '$speechPath/$segmentId.transcript.json';
-        await _atomicWriteJson(metadataPath, <String, Object>{
-          'version': 1,
-          'segment': segmentId,
-          'stt': <String, Object>{
-            'model': activeModelId ?? _selectedModel.id,
-            'provider': activeProvider ?? 'unknown',
-            'audioMs': 0,
-            'decodeMs': 0,
-            'totalMs': 0,
-          },
-          'correction': <String, Object>{
-            'source': 'preview_cache',
-            'model': _correctionConfigStore.config.modelId,
-            'runtime': 'litertlm-0.14.0',
-            'provider': previewResult.provider ?? 'unknown',
-            'queueMs': previewResult.queueMs ?? 0,
-            'engineLoadMs': previewResult.engineLoadMs ?? 0,
-            'inferenceMs': previewResult.inferenceMs ?? 0,
-            'totalMs': previewResult.correctionTotalMs ?? 0,
-            'timeToFirstTokenMs': previewResult.timeToFirstTokenMs ?? 0,
-            'prefillTokensPerSecond': previewResult.prefillTokensPerSecond ?? 0,
-            'decodeTokensPerSecond': previewResult.decodeTokensPerSecond ?? 0,
-          },
-          'pipelineTotalMs': previewResult.pipelineTotalMs ?? 0,
-          'completedAt': DateTime.now().toUtc().toIso8601String(),
-        });
-        exported.add(metadataPath);
-      }
-    }
-    lastTranscriptPath = rawPath;
-    unawaited(
-      _exportSharedFiles(
-        exported,
-        reason: 'transcript_projection',
-        segmentId: segmentId,
-      ),
-    );
-    log(
-      'Pipeline',
-      '[WorkBench][VoiceRoute] state=manual_collection_projection '
-          'segment=$segmentId corrected=$isCorrected llm=skipped',
-    );
-    final handler = onFinalTranscript;
-    if (handler != null) {
-      await _publishFinalTranscript(
-        handler,
-        FinalTranscriptDelivery(
-          segmentId: segmentId,
-          rawTranscript: normalizedRaw,
-          transcript: normalizedTranscript,
-          isCorrected: isCorrected,
-          // The user already chose this agent on the glasses, so a preserved
-          // raw submission is a deliberate send, not an ineligible transcript.
-          correctionOutcome: isCorrected
-              ? TranscriptCorrectionOutcome.corrected
-              : TranscriptCorrectionOutcome.unavailable,
-          correctionFailureReason: isCorrected ? null : 'preview_preserved_raw',
-        ),
-      );
-    }
-    return true;
-  }
-
   bool _isCorrectionPreviewPath(String path) {
     final parent = File(path).parent.path;
     return parent.endsWith('${Platform.pathSeparator}.preview');
@@ -1903,51 +1684,6 @@ final class AudioPipelineCoordinator {
     } on Object {
       // Another preview may have started while cleanup was running.
     }
-  }
-
-  static Future<void> _atomicWriteJson(
-    String path,
-    Map<String, Object> value,
-  ) async {
-    final partial = File('$path.part');
-    await partial.writeAsString(jsonEncode(value), flush: true);
-    await partial.rename(path);
-  }
-
-  void setSelectedAgentDetailVadMode(bool enabled) {
-    final mode = enabled
-        ? VadEndpointMode.selectedAgent
-        : VadEndpointMode.defaultFlow;
-    if (_disposed || mode == _vadEndpointMode) {
-      return;
-    }
-    _vadEndpointMode = mode;
-    final delay = vadEndpointDelayForMode(mode);
-    _vad?.setEndpointMode(mode);
-    if (!enabled &&
-        startup.isReady &&
-        startup.message == 'Listening · transcript collected') {
-      startup = StartupSnapshot(
-        phase: StartupPhase.ready,
-        message: 'Local audio ready · $activeModelName · $activeProvider',
-        provider: activeProvider,
-      );
-      onChanged();
-    }
-    log(
-      'Pipeline',
-      '[WorkBench][VAD] state=endpoint_mode '
-          'source=${enabled ? 'selected_agent_detail' : 'default'} '
-          'delay_ms=${delay.inMilliseconds}',
-    );
-  }
-
-  Future<bool> prioritizeQueuedCorrection(String segmentId) async {
-    final correction = _correction;
-    if (_disposed || correction == null) {
-      return false;
-    }
-    return correction.prioritize(segmentId);
   }
 
   Future<void> selectTranscriptionModel(
