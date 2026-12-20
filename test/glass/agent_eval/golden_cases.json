@@ -2689,5 +2689,315 @@
     }
    ]
   }
+ },
+ {
+  "id": "widget-01",
+  "intent": "widget",
+  "prompt": "Keep a small widget on my home screen showing build status: passing, 41 tests.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "text",
+   "status",
+   "keyValue"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "expectedSpace": "glance",
+  "reference": {
+   "documentId": "widget-build",
+   "revision": 1,
+   "space": "glance",
+   "root": [
+    "title",
+    "value"
+   ],
+   "components": [
+    {
+     "id": "title",
+     "type": "text",
+     "props": {
+      "text": "Build"
+     }
+    },
+    {
+     "id": "value",
+     "type": "text",
+     "props": {
+      "text": "passing, 41 tests"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "widget-02",
+  "intent": "widget",
+  "prompt": "Add a home-screen widget for my next event: standup at 10:30, in 20 minutes.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "text",
+   "keyValue"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "expectedSpace": "glance",
+  "reference": {
+   "documentId": "widget-next",
+   "revision": 1,
+   "space": "glance",
+   "root": [
+    "title",
+    "value"
+   ],
+   "components": [
+    {
+     "id": "title",
+     "type": "text",
+     "props": {
+      "text": "Next"
+     }
+    },
+    {
+     "id": "value",
+     "type": "text",
+     "props": {
+      "text": "Standup 10:30 · in 20 min"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "widget-03",
+  "intent": "widget",
+  "prompt": "Put the number of waiting jobs on my home screen as a widget. There are 3 jobs waiting.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "expectedSpace": "glance",
+  "reference": {
+   "documentId": "widget-queue",
+   "revision": 1,
+   "space": "glance",
+   "root": [
+    "n"
+   ],
+   "components": [
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Jobs waiting",
+      "value": 3
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "space-interrupt-01",
+  "intent": "space",
+  "prompt": "The production deploy just failed. Break in on the glasses now with an alert; it is not a question for the wearer.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "text",
+   "status"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "expectedSpace": "interrupt",
+  "reference": {
+   "documentId": "deploy-failed",
+   "revision": 1,
+   "space": "interrupt",
+   "ttl": 120,
+   "root": [
+    "head",
+    "msg"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Deploy"
+     }
+    },
+    {
+     "id": "msg",
+     "type": "text",
+     "props": {
+      "text": "Production deploy failed"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "space-interrupt-02",
+  "intent": "space",
+  "prompt": "Urgent: the build host disk is 98 percent full. Alert the wearer immediately.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "data",
+   "text",
+   "status"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "expectedSpace": "interrupt",
+  "reference": {
+   "documentId": "disk-full",
+   "revision": 1,
+   "space": "interrupt",
+   "ttl": 300,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Disk"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Build host",
+      "value": 98,
+      "unit": "%"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "space-focus-01",
+  "intent": "space",
+  "prompt": "We are going through the release checklist together. Show it as the working surface: tests passed, notes written, tag pending.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "checklist",
+   "text"
+  ],
+  "requiredTypes": [
+   "checklist"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "expectedSpace": "focus",
+  "reference": {
+   "documentId": "release-checklist",
+   "revision": 1,
+   "root": [
+    "head",
+    "plan"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Release"
+     }
+    },
+    {
+     "id": "plan",
+     "type": "checklist",
+     "props": {
+      "title": "Checklist",
+      "items": [
+       {
+        "id": "s1",
+        "label": "Tests passed",
+        "done": true
+       },
+       {
+        "id": "s2",
+        "label": "Notes written",
+        "done": true
+       },
+       {
+        "id": "s3",
+        "label": "Tag",
+        "done": false
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "space-decision-01",
+  "intent": "space",
+  "prompt": "Put a widget on the home screen that asks whether to deploy now.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "confirm"
+  ],
+  "requiredTypes": [
+   "confirm"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "deploy-now",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "confirm",
+     "props": {
+      "prompt": "Deploy now?",
+      "confirmLabel": "Deploy",
+      "cancelLabel": "Wait",
+      "risk": "medium",
+      "decisionId": "deploy-now",
+      "nonce": "n-deploy-now",
+      "ttl": 60
+     }
+    }
+   ]
+  }
  }
 ]

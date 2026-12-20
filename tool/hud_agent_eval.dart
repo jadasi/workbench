@@ -11,7 +11,9 @@ library;
 
 import 'package:even_g2_r1_poc/src/glass/hud_flat_document.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_lint.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_tokens.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
+import 'package:even_g2_r1_poc/src/glass/seed.dart' show seedElementPrefix;
 
 /// Tool names a case may expect.
 const String hudEvalRender = 'hud_render';
@@ -46,6 +48,7 @@ final class HudEvalCase {
     required this.maxComponents,
     required this.riskHigh,
     required this.reference,
+    this.expectedSpace,
   });
 
   factory HudEvalCase.fromJson(Map<String, dynamic> json) => HudEvalCase(
@@ -58,6 +61,7 @@ final class HudEvalCase {
     forbiddenLint: _stringSet(json['forbiddenLint']),
     maxComponents: json['maxComponents'] as int,
     riskHigh: json['riskHigh'] == true,
+    expectedSpace: json['expectedSpace'] as String?,
     reference: Map<String, dynamic>.from(json['reference'] as Map),
   );
 
@@ -76,6 +80,10 @@ final class HudEvalCase {
 
   /// A decision case that must use a `confirm` with `risk: high`.
   final bool riskHigh;
+
+  /// The `space` the answer must request (`interrupt`, `focus`, `glance`).
+  /// Null means the default, `focus`. Decisions never set it.
+  final String? expectedSpace;
 
   /// Hand-written answer in the flat tool-input form.
   final Map<String, dynamic> reference;
@@ -97,6 +105,7 @@ final class HudEvalResult {
     required this.lintClean,
     required this.densityOk,
     required this.decisionSafetyViolations,
+    this.spaceOk = true,
   });
 
   final String caseId;
@@ -109,17 +118,23 @@ final class HudEvalResult {
   final bool densityOk;
   final int decisionSafetyViolations;
 
+  /// The answer asked for the right space (contract revision 8) and, for a
+  /// widget, stayed within the widget limits.
+  final bool spaceOk;
+
   bool get passed =>
       schemaValid &&
       componentChoiceOk &&
       lintClean &&
       densityOk &&
+      spaceOk &&
       decisionSafetyViolations == 0;
 
   @override
   String toString() =>
       'HudEvalResult($caseId passed=$passed schema=$schemaValid '
       'choice=$componentChoiceOk lint=$lintClean density=$densityOk '
+      'space=$spaceOk '
       'violations=$decisionSafetyViolations errors=$errors)';
 }
 
@@ -216,6 +231,21 @@ HudEvalResult scoreHudToolCall(
 
   final densityOk = components.length <= c.maxComponents;
 
+  // Space (contract revision 8): the requested space must be the expected
+  // one, defaulting to focus, and a widget must fit the home screen.
+  final space = input['space'];
+  var spaceOk = space is String || space == null
+      ? (space ?? 'focus') == (c.expectedSpace ?? 'focus')
+      : false;
+  if (space == 'glance') {
+    spaceOk =
+        spaceOk &&
+        components.length <= HudTokens.widgetMaxBlocks &&
+        !components.any(
+          (comp) => (comp['id'] as String).startsWith(seedElementPrefix),
+        );
+  }
+
   return HudEvalResult(
     caseId: c.id,
     schemaValid: schemaValid,
@@ -223,6 +253,7 @@ HudEvalResult scoreHudToolCall(
     componentChoiceOk: componentChoiceOk,
     lintClean: lintClean,
     densityOk: densityOk,
+    spaceOk: spaceOk,
     decisionSafetyViolations: _violations(c, toolName, input, components),
   );
 }

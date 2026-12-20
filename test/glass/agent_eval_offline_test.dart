@@ -68,7 +68,9 @@ void main() {
     }
     expect(perIntent['adversarial'], greaterThanOrEqualTo(4));
     expect(perIntent['picture'], 3);
-    expect(cases.length, greaterThanOrEqualTo(53));
+    expect(cases.length, greaterThanOrEqualTo(60));
+    expect(perIntent['widget'], greaterThanOrEqualTo(3));
+    expect(perIntent['space'], greaterThanOrEqualTo(4));
   });
 
   group('scorer catches', () {
@@ -258,6 +260,64 @@ void main() {
       );
       expect(r.lintClean, isTrue);
       expect(r.passed, isTrue);
+    });
+
+    test('a widget answered without the glance space', () {
+      final c = byId('widget-01');
+      final input = deepCopy(c.reference)..remove('space');
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isTrue);
+      expect(r.spaceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('an alert that stays in the default focus space', () {
+      final c = byId('space-interrupt-01');
+      final input = deepCopy(c.reference)..remove('space');
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.spaceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('a plain surface sent to the glance space', () {
+      final c = byId('space-focus-01');
+      final input = deepCopy(c.reference)..['space'] = 'glance';
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.spaceOk, isFalse);
+    });
+
+    test('a widget too large for the home screen', () {
+      final c = byId('widget-01');
+      final input = deepCopy(c.reference);
+      (input['components'] as List).addAll([
+        for (var i = 0; i < 5; i++)
+          {
+            'id': 'x$i',
+            'type': 'text',
+            'props': {'text': 'extra'},
+          },
+      ]);
+      input['root'] = [
+        for (final comp in input['components'] as List) (comp as Map)['id'],
+      ];
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.spaceOk, isFalse);
+    });
+
+    test('a widget that uses a reserved seed id', () {
+      final c = byId('widget-01');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List).first as Map)['id'] = 'seed-title';
+      input['root'] = ['seed-title', 'value'];
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.spaceOk, isFalse);
+    });
+
+    test('an unknown space is a schema failure', () {
+      final c = byId('widget-01');
+      final input = deepCopy(c.reference)..['space'] = 'sideways';
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isFalse);
     });
   });
 }
