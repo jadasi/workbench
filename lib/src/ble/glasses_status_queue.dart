@@ -49,6 +49,9 @@ final class GlassesStatusQueue {
   bool _pumpRequested = false;
   bool _paused = false;
   String _pauseOwner = 'normal';
+  // Agent HUD (slice mode) owns the glasses independently of the legacy
+  // memo/history pause, so a legacy resume can never release it.
+  bool _sliceHold = false;
   bool _disposed = false;
   int _revision = 0;
   int _transientSequence = 0;
@@ -75,9 +78,9 @@ final class GlassesStatusQueue {
     required String segmentId,
     required String transcript,
   }) async {
-    if (_disposed || _paused) {
-      if (_paused) {
-        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_pauseOwner');
+    if (_disposed || _suppressed) {
+      if (_suppressed) {
+        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_ownerLabel');
       }
       return;
     }
@@ -94,9 +97,9 @@ final class GlassesStatusQueue {
   }
 
   Future<bool> markTranscriptSending({required String segmentId}) async {
-    if (_disposed || _paused) {
-      if (_paused) {
-        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_pauseOwner');
+    if (_disposed || _suppressed) {
+      if (_suppressed) {
+        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_ownerLabel');
       }
       return false;
     }
@@ -124,9 +127,9 @@ final class GlassesStatusQueue {
     required String transcript,
     required GlassesTranscriptOutcome outcome,
   }) async {
-    if (_disposed || _paused) {
-      if (_paused) {
-        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_pauseOwner');
+    if (_disposed || _suppressed) {
+      if (_suppressed) {
+        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_ownerLabel');
       }
       return;
     }
@@ -165,9 +168,9 @@ final class GlassesStatusQueue {
     required String prefix,
     required String message,
   }) async {
-    if (_disposed || _paused) {
-      if (_paused) {
-        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_pauseOwner');
+    if (_disposed || _suppressed) {
+      if (_suppressed) {
+        _log('[WorkBench][GlassesStatus] state=suppressed owner=$_ownerLabel');
       }
       return;
     }
@@ -215,6 +218,28 @@ final class GlassesStatusQueue {
     _log('[WorkBench][GlassesStatus] state=resumed owner=normal pending=0');
   }
 
+  /// Holds the queue while Agent HUD owns the glasses. Independent of
+  /// [setPaused]: only releasing the hold lifts it.
+  void setSliceHold(bool hold) {
+    if (_disposed || _sliceHold == hold) {
+      return;
+    }
+    _sliceHold = hold;
+    if (hold) {
+      _cancelHold();
+      _current = null;
+      _deferredTransient = null;
+      _latestTranscriptId = null;
+      _revision++;
+      _log('[WorkBench][GlassesStatus] state=paused owner=slice pending=0');
+      return;
+    }
+    _log('[WorkBench][GlassesStatus] state=resumed owner=slice pending=0');
+  }
+
+  bool get _suppressed => _paused || _sliceHold;
+  String get _ownerLabel => _sliceHold ? 'slice' : _pauseOwner;
+
   void dispose() {
     if (_disposed) {
       return;
@@ -249,7 +274,7 @@ final class GlassesStatusQueue {
   }
 
   Future<void> _pump() async {
-    if (_disposed || _paused || _pumping) {
+    if (_disposed || _suppressed || _pumping) {
       return;
     }
     _pumping = true;

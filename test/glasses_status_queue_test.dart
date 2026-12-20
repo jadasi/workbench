@@ -369,6 +369,36 @@ void main() {
     queue.dispose();
   });
 
+  testWidgets('a legacy resume never releases the Agent HUD slice hold', (
+    tester,
+  ) async {
+    final display = <String>[];
+    final logs = <String>[];
+    final queue = _queue(display: display, logs: logs);
+
+    queue.setSliceHold(true);
+    // Memo/history sync resumes the legacy pause on connection changes.
+    queue.setPaused(true, owner: 'history');
+    queue.setPaused(false);
+    await queue.queueTranscript(segmentId: 'segment-1', transcript: 'Live.');
+    await queue.queueTransient(prefix: 'Received', message: 'Agent reply.');
+    queue.connectionChanged();
+    await tester.pump();
+
+    expect(display, isEmpty);
+    expect(
+      logs,
+      contains('[WorkBench][GlassesStatus] state=suppressed owner=slice'),
+    );
+
+    queue.setSliceHold(false);
+    await queue.queueTranscript(segmentId: 'segment-2', transcript: 'Back.');
+    await tester.pump();
+    expect(display, <String>['Queued: Back.']);
+
+    queue.dispose();
+  });
+
   testWidgets('dispose remains final while memo ownership is paused', (
     tester,
   ) async {

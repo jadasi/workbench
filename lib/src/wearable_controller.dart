@@ -2088,6 +2088,11 @@ base class WearableController extends ChangeNotifier
     if (_disposed) {
       return;
     }
+    if (_sliceModeEnabled) {
+      // Agent HUD owns the glasses; the legacy memo/history pages wait
+      // until it is turned off, which re-runs this sync.
+      return;
+    }
     final active = _voiceMemo.activeMemo;
     if (active != null) {
       _glassesStatusQueue.setPaused(true, owner: 'memo');
@@ -2186,7 +2191,7 @@ base class WearableController extends ChangeNotifier
       '[WorkBench][SliceMode] state=${enabled ? 'enabled' : 'disabled'}',
     );
     if (enabled) {
-      _glassesStatusQueue.setPaused(true, owner: 'slice');
+      _glassesStatusQueue.setSliceHold(true);
       // A deactivated runtime disposed its driver, so every activation
       // builds a fresh driver + runtime pair.
       final driver = G2GlassDriver(sink: G2HudPageSink(connection: g2));
@@ -2210,9 +2215,47 @@ base class WearableController extends ChangeNotifier
       );
     } else {
       _hudBridge.attachArbiter(null);
-      unawaited(_sliceRuntime?.deactivate());
-      _glassesStatusQueue.setPaused(false, owner: 'slice');
+      final runtime = _sliceRuntime;
+      _sliceRuntime = null;
+      unawaited(_restoreLegacyDisplay(runtime));
     }
+  }
+
+  /// Off: stop the runtime, take the HUD page down, and redraw whatever the
+  /// legacy display owns now (memo, history, or the next status) instead of
+  /// leaving the last HUD page up until the next legacy write.
+  Future<void> _restoreLegacyDisplay(GlassSliceRuntime? runtime) async {
+    try {
+      await runtime?.deactivate();
+    } on Object catch (error) {
+      addLog(
+        'Glass HUD',
+        '[WorkBench][SliceMode] state=deactivate_failed '
+            'error=${_oneLine(error)}',
+        isError: true,
+      );
+    }
+    if (_disposed || _sliceModeEnabled) {
+      return;
+    }
+    if (g2.isConnected) {
+      try {
+        await g2.exitFullPageText();
+      } on Object catch (error) {
+        addLog(
+          'Glass HUD',
+          '[WorkBench][SliceMode] state=clear_failed '
+              'error=${_oneLine(error)}',
+          isError: true,
+        );
+      }
+    }
+    if (_disposed || _sliceModeEnabled) {
+      return;
+    }
+    _glassesStatusQueue.setSliceHold(false);
+    addLog('Glass HUD', '[WorkBench][SliceMode] state=legacy_restored');
+    _queueMemoDisplaySync();
   }
 
   bool _handleG2Gesture(G2GestureEvent event) {
