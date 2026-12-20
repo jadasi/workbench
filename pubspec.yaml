@@ -42,6 +42,7 @@ dependencies:
   package_info_plus: ^10.2.1
   sherpa_onnx: ^1.12.4
   crypto: ^3.0.7
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:

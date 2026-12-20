@@ -337,6 +337,8 @@ final class _CompileRun {
         orientation == HudBarOrientation.vertical
             ? 4
             : bars.length.clamp(2, 4),
+      // An image gets the full 128 px an image container can show.
+      HudImageBlock() => 4,
       _ => 1,
     };
     return wanted > rows ? rows : wanted;
@@ -1137,6 +1139,32 @@ final class _CompileRun {
           ),
         );
         cursor += figureRows;
+
+      case HudImageBlock():
+        // Design system §5.2: the picture rides along as validated bytes;
+        // [text] is the agent's alt text, the defined fallback for text-only
+        // drivers and for a page whose image budget is spent. One row
+        // without a raster path, four (128 px) with one.
+        final imageRows = _figureRows(block);
+        if (!reserve(imageRows)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.image,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: imageRows,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(block.alt, width, metrics),
+            image: LayoutImageData(source: block.source, fit: block.fit),
+          ),
+        );
+        cursor += imageRows;
 
       // Containers never reach this method: compileBlock dispatches them
       // first. The cases exist for exhaustiveness; a container that somehow

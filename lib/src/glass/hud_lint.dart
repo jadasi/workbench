@@ -47,7 +47,8 @@ enum HudLintCode {
   imageUpdateRate('IMAGE_UPDATE_RATE'),
   staleRevision('STALE_REVISION'),
   chartUnwarranted('CHART_UNWARRANTED'),
-  duplicateStatus('DUPLICATE_STATUS');
+  duplicateStatus('DUPLICATE_STATUS'),
+  imageUnstyled('IMAGE_UNSTYLED');
 
   const HudLintCode(this.wireName);
 
@@ -220,6 +221,21 @@ HudLintReport lintDocument(HudDocument document) {
             ),
           );
         }
+      case HudImageBlock():
+        // Design system §5.2: an image is the one raster outside house
+        // style (dithered, no marks, no tokens), so lint always marks it.
+        findings.add(
+          HudLintFinding(
+            code: HudLintCode.imageUnstyled,
+            severity: HudLintSeverity.warning,
+            elementId: block.elementId.value,
+            message: 'Image "${block.elementId.value}" is dithered and '
+                'outside the house style; it will not match the other '
+                'components.',
+            fix: 'Use an image only for a picture the wearer needs to see; '
+                'send data as a stat, spark, line, or bar instead.',
+          ),
+        );
       case HudBarBlock(:final bars):
         if (bars.length < 2) {
           findings.add(_chartUnwarranted(block.elementId.value, 'Bar chart'));
@@ -365,6 +381,7 @@ List<String> _displayStrings(HudBlock block) => switch (block) {
       HudSparkBlock() => [
           if (block.label != null) block.label!,
         ],
+      HudImageBlock() => [block.alt],
       HudLineBlock() => [
           for (final lineSeries in block.series) lineSeries.name,
           if (block.xLabel != null) block.xLabel!,
@@ -419,7 +436,11 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
   var imageContainers = 0;
   for (final element in layout.elements) {
     if (element.kind == LayoutElementKind.image) {
-      imageContainers += 1;
+      // A picture wider than one 288 px image container takes two.
+      final widthPx = element.rect.columnSpan *
+          HudTokens.canvasWidth ~/
+          layout.metrics.columnCount;
+      imageContainers += widthPx > 288 ? 2 : 1;
     } else {
       textContainers += 1;
     }

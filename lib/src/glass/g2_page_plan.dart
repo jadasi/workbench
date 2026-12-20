@@ -2,10 +2,10 @@
 ///
 /// The text-only G2 path flattens a page into one full-screen text
 /// container. When a page holds Tier 2 figures (`stat`, `spark`, `line`,
-/// `bar`) the planner instead lays the page out the way the reference
-/// gallery does: each figure gets image containers at its cell rect, and
-/// the words around it go into text containers that never overlap an image
-/// (CALIBRATION.md P4: images composite opaque over text).
+/// `bar`) or pictures (`image`) the planner instead lays the page out the
+/// way the reference gallery does: each one gets image containers at its
+/// cell rect, and the words around it go into text containers that never
+/// overlap an image (CALIBRATION.md P4: images composite opaque over text).
 ///
 /// Rules:
 /// - Rows are grouped into bands that share the same image columns. A band
@@ -13,8 +13,14 @@
 ///   images gets one text container per free column span that holds text.
 /// - A figure wider than 288 px is split into two image containers painted
 ///   from one canvas. Heights are capped at 144 px.
-/// - At most four image containers. Figures that do not fit keep their text
-///   fallback, in document order (design system §3 degradation step 4).
+/// - At most four image containers. Figures and images that do not fit keep
+///   their text fallback (an image's alt text), in document order (design
+///   system §3 degradation step 4).
+/// - A `contain` picture gets a container the size of the fitted picture,
+///   centered in its cell rect, so a 4:3 picture takes one container instead
+///   of two and never carries a letterbox. A `cover` picture fills its rect.
+///   The planner never decodes: it relies on the dimensions the parser
+///   already validated, and the raster isolate decodes.
 /// - The document title anchors the last row, with `n/N` when paged.
 /// - Container ids: event capture 0, text 1–8 (`hud-t1`…), image 11–14
 ///   (`hud-i1`…). Ids stay clear of `img-10`, which the visualizer pulse
@@ -27,6 +33,7 @@
 /// Pure Dart, no Flutter imports.
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../protocol/g2_protocol.dart'
@@ -34,6 +41,8 @@ import '../protocol/g2_protocol.dart'
 import 'g2_driver.dart' show g2ElementTextLines;
 import 'glass_capabilities.dart';
 import 'hud_figure_raster.dart';
+import 'hud_image_raster.dart';
+import 'hud_image_source.dart' show HudImageFit;
 import 'page_layout.dart';
 
 /// One image container of a plan and the figure it shows.
@@ -62,6 +71,18 @@ final class G2PagePlan {
 
   final List<G2TextContainer> texts;
   final List<G2PlannedImage> images;
+
+  /// Identity of the pixels [buildG2PlanBitmaps] would paint: every image
+  /// container's geometry plus a content key of its figure or picture. Two
+  /// plans with the same key paint the same bitmaps, so a caller can reuse
+  /// them, for example across in-place text ticks, instead of decoding and
+  /// painting again.
+  String get bitmapKey => <String>[
+    for (final i in images)
+      '${i.container.x},${i.container.y},${i.container.width},'
+          '${i.container.height}|${i.figureWidth}|'
+          '${_elementContentKey(i.element)}',
+  ].join(';');
 
   /// Geometry and identity of every container, without content. Two plans
   /// with the same shape can be applied as in-place updates instead of a
@@ -114,54 +135,47 @@ G2PagePlan? planG2Page(
     return null;
   }
 
-  // 1. Choose the figures that get image containers, in document order.
-  final figures = <LayoutElement>[];
+  // 1. Choose the figures and pictures that get image containers, in
+  // document order, with the pixel box each one occupies.
+  final placed = <_Placed>[];
   var imageSlots = 0;
   for (final element in elements) {
-    final figure = element.figure;
-    if (figure == null || !isRasterFigureKind(element.kind)) {
+    final box = _imageBox(element, cellW, cellH, canvasW);
+    if (box == null) {
       continue;
     }
-    final widthPx = _figureWidth(element, cellW);
-    final heightPx = element.rect.rowSpan * cellH;
-    if (heightPx < _minImageSide || widthPx < _minImageSide) {
-      continue;
-    }
-    final slots = widthPx > _maxImageWidth ? 2 : 1;
+    final slots = box.width > _maxImageWidth ? 2 : 1;
     if (imageSlots + slots > _maxImages) {
       continue; // Degrades to its text fallback.
     }
-    // A figure that cannot be drawn keeps its text fallback.
-    if (rasterizeHudFigure(
-          kind: element.kind,
-          figure: figure,
-          width: widthPx > _maxImageWidth * 2 ? _maxImageWidth * 2 : widthPx,
-          height: heightPx > _maxImageHeight ? _maxImageHeight : heightPx,
-        ) ==
-        null) {
+    // A figure that cannot be drawn keeps its text fallback. Pictures are
+    // not painted here: that would decode them on the calling isolate, and
+    // the parser already bounded their bytes and size.
+    final figure = element.figure;
+    if (figure != null &&
+        rasterizeHudFigure(
+              kind: element.kind,
+              figure: figure,
+              width: box.width > _maxImageWidth * 2
+                  ? _maxImageWidth * 2
+                  : box.width,
+              height: box.height,
+            ) ==
+            null) {
       continue;
     }
-    figures.add(element);
+    placed.add(box);
     imageSlots += slots;
   }
-  if (figures.isEmpty) {
+  if (placed.isEmpty) {
     return null;
   }
-  final figureIds = <String>{for (final f in figures) f.elementId};
+  final figureIds = <String>{for (final p in placed) p.element.elementId};
 
   // 2. Image containers.
   final images = <G2PlannedImage>[];
-  for (final element in figures) {
-    final x = element.rect.column * cellW;
-    final y = element.rect.row * cellH;
-    var width = _figureWidth(element, cellW);
-    if (x + width > canvasW) {
-      width = canvasW - x;
-    }
-    var height = element.rect.rowSpan * cellH;
-    if (height > _maxImageHeight) {
-      height = _maxImageHeight;
-    }
+  for (final box in placed) {
+    final width = box.width;
     final parts = width > _maxImageWidth ? 2 : 1;
     final partWidth = parts == 1 ? width : (width + 1) ~/ 2;
     for (var part = 0; part < parts; part++) {
@@ -173,12 +187,12 @@ G2PagePlan? planG2Page(
           container: G2ImageContainer(
             containerId: 10 + index,
             name: 'hud-i$index',
-            x: x + sliceX,
-            y: y,
+            x: box.x + sliceX,
+            y: box.y,
             width: w,
-            height: height,
+            height: box.height,
           ),
-          element: element,
+          element: box.element,
           figureWidth: width,
           sliceX: sliceX,
         ),
@@ -294,6 +308,70 @@ G2PagePlan? planG2Page(
   );
 }
 
+/// One image box of a plan: the element and the pixel rect of its
+/// container(s), before any split at 288 px.
+final class _Placed {
+  const _Placed(this.element, this.x, this.y, this.width, this.height);
+
+  final LayoutElement element;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+}
+
+/// The pixel box of [element]'s image container(s), or null when it is not a
+/// figure or picture the planner rasterizes (or is too small for a
+/// container).
+_Placed? _imageBox(LayoutElement element, int cellW, int cellH, int canvasW) {
+  final figure = element.figure;
+  final picture = element.image;
+  final isFigure = figure != null && isRasterFigureKind(element.kind);
+  final isPicture = element.kind == LayoutElementKind.image && picture != null;
+  if (!isFigure && !isPicture) {
+    return null;
+  }
+  final x = element.rect.column * cellW;
+  final y = element.rect.row * cellH;
+  var width = isFigure
+      ? _figureWidth(element, cellW)
+      : element.rect.columnSpan * cellW;
+  if (x + width > canvasW) {
+    width = canvasW - x;
+  }
+  var height = element.rect.rowSpan * cellH;
+  if (height > _maxImageHeight) {
+    height = _maxImageHeight;
+  }
+  if (height < _minImageSide || width < _minImageSide) {
+    return null;
+  }
+  if (isFigure) {
+    return _Placed(element, x, y, width, height);
+  }
+  // A picture: contain sizes the container to the fitted picture, centered
+  // in its rect; cover fills the rect.
+  if (picture!.fit == HudImageFit.cover) {
+    return _Placed(element, x, y, width, height);
+  }
+  final fitted = fitHudImageSize(
+    srcWidth: picture.source.width,
+    srcHeight: picture.source.height,
+    boxWidth: width,
+    boxHeight: height,
+    fit: HudImageFit.contain,
+  );
+  final fittedWidth = math.max(fitted.width, _minImageSide);
+  final fittedHeight = math.max(fitted.height, _minImageSide);
+  return _Placed(
+    element,
+    x + (width - fittedWidth) ~/ 2,
+    y + (height - fittedHeight) ~/ 2,
+    fittedWidth,
+    fittedHeight,
+  );
+}
+
 /// Pixel width a figure's raster uses. A `stat` without a trend is a label
 /// and a number: it never needs more than one image container, so it is
 /// capped at 288 px instead of spending a second container on empty space.
@@ -305,6 +383,31 @@ int _figureWidth(LayoutElement element, int cellW) {
     return _maxImageWidth;
   }
   return width;
+}
+
+/// A string that changes whenever the pixels painted for [element] could.
+String _elementContentKey(LayoutElement element) {
+  final picture = element.image;
+  if (element.kind == LayoutElementKind.image && picture != null) {
+    return 'img:${element.text ?? ''}:${picture.contentKey}';
+  }
+  final f = element.figure;
+  if (f == null) {
+    return element.kind.name;
+  }
+  return <String>[
+    element.kind.name,
+    f.label ?? '',
+    f.value ?? '',
+    f.unit ?? '',
+    f.delta ?? '',
+    f.trend.join(','),
+    for (final s in f.series) '${s.name ?? ''}=${s.points.join(',')}',
+    for (final b in f.bars) '${b.label}=${b.value}',
+    f.orientation?.name ?? '',
+    f.xLabel ?? '',
+    f.yLabel ?? '',
+  ].join('|');
 }
 
 /// The lines of [elements] for rows [top]..[bottom), each element starting
@@ -327,8 +430,8 @@ String _bandText(List<LayoutElement> elements, int top, int bottom) {
   return lines.join('\n');
 }
 
-/// The 4-bit BMP for every image of [plan], in order. Each figure is
-/// painted once at its full width; a figure split across two containers
+/// The 4-bit BMP for every image of [plan], in order. Each figure or
+/// picture is painted once at its full width; a figure split across two containers
 /// sends one slice to each. A figure that fails to paint yields a blank
 /// image rather than a missing one, so container order stays intact.
 List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
@@ -339,16 +442,32 @@ List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
         painted.putIfAbsent(
           '${image.element.elementId}@${image.figureWidth}x'
               '${image.container.height}',
-          () => rasterizeHudFigure(
-            kind: image.element.kind,
-            figure: image.element.figure!,
-            width: image.figureWidth,
-            height: image.container.height,
-          ),
+          () => _paint(image),
         ),
         image,
       ),
   ];
+}
+
+/// Paints one planned image's full canvas: a picture through the image
+/// raster (decode, fit, dither), a figure through the figure raster.
+Uint8List? _paint(G2PlannedImage image) {
+  final element = image.element;
+  final picture = element.image;
+  if (element.kind == LayoutElementKind.image && picture != null) {
+    return rasterizeHudImage(
+      image: picture,
+      alt: element.text ?? '',
+      width: image.figureWidth,
+      height: image.container.height,
+    );
+  }
+  return rasterizeHudFigure(
+    kind: element.kind,
+    figure: element.figure!,
+    width: image.figureWidth,
+    height: image.container.height,
+  );
 }
 
 Uint8List _sliceBitmap(Uint8List? levels, G2PlannedImage image) {

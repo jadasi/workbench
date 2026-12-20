@@ -157,6 +157,10 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
   @override
   final GlassDeviceProfile profile;
 
+  /// Bitmaps of the last presented plan, keyed by [G2PagePlan.bitmapKey].
+  String? _bitmapKey;
+  List<Uint8List>? _bitmaps;
+
   /// Lease extension length used by [renewLease] (the original acquire
   /// duration is not retained by the contract).
   final Duration leaseRenewDuration;
@@ -583,6 +587,8 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     }
     _currentLayout = null;
     _visiblePageIndex = 0;
+    _bitmapKey = null;
+    _bitmaps = null;
     return const GlassOperationResult(status: GlassOperationStatus.applied);
   }
 
@@ -593,8 +599,15 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     if (profile.capabilities.rasterFigures) {
       final plan = planG2Page(layout, pageIndex: pageIndex, profile: profile);
       if (plan != null) {
-        final bitmaps = await _rasterizePlan(plan);
+        // Text ticks and page turns re-plan the same pictures: reuse the
+        // last paint instead of decoding and dithering them again.
+        final key = plan.bitmapKey;
+        final bitmaps = key == _bitmapKey && _bitmaps != null
+            ? _bitmaps!
+            : await _rasterizePlan(plan);
         if (bitmaps.length == plan.images.length) {
+          _bitmapKey = key;
+          _bitmaps = bitmaps;
           await _sink.showPlan(plan, bitmaps);
           return;
         }
@@ -685,6 +698,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
             iconId: element.iconId,
             statusIcons: element.statusIcons,
             figure: element.figure,
+            image: element.image,
             decisionId: element.decisionId,
             agent: element.agent,
             focusItemId: element.focusItemId,
@@ -770,8 +784,9 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
 
 /// Text degradation of one element for the firmware text surface, one
 /// string per row. Figure kinds render their compiler-provided text
-/// fallback; image and divider elements contribute no text (raster/visual
-/// paths). Shared by the full-page flattener and the C2 page planner.
+/// fallback; an image renders its alt text (the element's text, empty for a
+/// bare image); divider elements contribute no text (visual path). Shared by
+/// the full-page flattener and the C2 page planner.
 List<String> g2ElementTextLines(LayoutElement element) {
   switch (element.kind) {
     case LayoutElementKind.list:
@@ -789,7 +804,6 @@ List<String> g2ElementTextLines(LayoutElement element) {
         for (final row in element.subRows)
           row.value == null ? row.label : '${row.label}: ${row.value}',
       ];
-    case LayoutElementKind.image:
     case LayoutElementKind.divider:
       return const <String>[];
     default:

@@ -6,6 +6,10 @@
 /// `PageLayout`. Pure Dart, no Flutter imports.
 library;
 
+import 'hud_image_source.dart';
+
+export 'hud_image_source.dart' show HudImageFit, HudImageFormat, HudImageSource;
+
 /// How loudly a document claims attention. Drives preemption in the
 /// display arbiter, which lives above the drivers.
 ///
@@ -453,6 +457,30 @@ final class HudBarBlock extends HudBlock {
   final HudBarOrientation orientation;
 }
 
+/// A picture the wearer needs to see (design system §5.2, Tier 2 `image`).
+///
+/// [source] holds validated PNG or JPEG bytes (never a URL: the phone does
+/// not fetch anything). Pixel drivers decode it in the raster step, fit it
+/// into the container per [fit], and dither it to 16 levels. [alt] is the
+/// required text fallback for text-only drivers and for a page whose image
+/// budget is spent. Images are the only raster the lint marks unstyled
+/// (`IMAGE_UNSTYLED`): use a figure for data.
+final class HudImageBlock extends HudBlock {
+  const HudImageBlock({
+    required super.elementId,
+    required this.source,
+    required this.alt,
+    this.fit = HudImageFit.contain,
+  });
+
+  final HudImageSource source;
+
+  /// Short text fallback; required and non-blank.
+  final String alt;
+
+  final HudImageFit fit;
+}
+
 /// Column split for a [HudRowBlock] (design system §5.4).
 enum HudRowSplit {
   half,
@@ -579,6 +607,13 @@ final class HudDocument {
   /// Maximum bars per [HudBarBlock] (design system §5.2).
   static const int maximumBarEntries = 12;
 
+  /// Maximum [HudImageBlock]s per document: a page holds at most four image
+  /// containers, so more would only ever show their text fallback.
+  static const int maximumImageBlocks = 4;
+
+  /// Maximum characters in a [HudImageBlock] `alt` text.
+  static const int maximumImageAltCharacters = 80;
+
   /// Maximum container nesting depth (design system §5.4). A top-level
   /// container is depth 0; containers may sit at depths
   /// 0..maximumContainerDepth-1, so this is the number of container levels.
@@ -604,6 +639,13 @@ final class HudDocument {
     }
     if (ttl != null && ttl! < const Duration(seconds: 1)) {
       throw const HudValidationException('ttl must be at least 1 second.');
+    }
+
+    final imageBlocks = _countImages(blocks);
+    if (imageBlocks > maximumImageBlocks) {
+      throw HudValidationException(
+        'Document has $imageBlocks images; maximum is $maximumImageBlocks.',
+      );
     }
 
     final seenIds = <String>{};
@@ -764,6 +806,27 @@ final class HudDocument {
     for (final block in blocks) {
       walk(block);
     }
+    return count;
+  }
+
+  static int _countImages(Iterable<HudBlock> blocks) {
+    var count = 0;
+    void walk(HudBlock block) {
+      if (block is HudImageBlock) {
+        count += 1;
+      }
+      final children = switch (block) {
+        HudStackBlock() => block.children,
+        HudRowBlock() => block.children,
+        HudTilesBlock() => block.children,
+        HudCardBlock() => block.children,
+        _ => null,
+      };
+      if (children != null) {
+        children.forEach(walk);
+      }
+    }
+    blocks.forEach(walk);
     return count;
   }
 
@@ -1014,6 +1077,20 @@ final class HudDocument {
           _rejectControlCharacters(yLabel, block.elementId);
         }
         bytes += (xLabel?.length ?? 0) + (yLabel?.length ?? 0);
+      case HudImageBlock(:final alt):
+        if (alt.trim().isEmpty) {
+          throw HudValidationException(
+            'Image "${block.elementId.value}" needs alt text.',
+          );
+        }
+        if (alt.runes.length > maximumImageAltCharacters) {
+          throw HudValidationException(
+            'Image alt text is longer than $maximumImageAltCharacters '
+            'characters.',
+          );
+        }
+        _rejectControlCharacters(alt, block.elementId);
+        bytes += alt.length;
       case HudBarBlock(:final bars):
         if (bars.isEmpty || bars.length > maximumBarEntries) {
           throw HudValidationException(

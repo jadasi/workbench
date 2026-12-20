@@ -47,6 +47,7 @@ void main() {
           'STALE_REVISION',
           'CHART_UNWARRANTED',
           'DUPLICATE_STATUS',
+          'IMAGE_UNSTYLED',
         ],
       );
     });

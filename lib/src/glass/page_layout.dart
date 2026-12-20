@@ -9,6 +9,7 @@
 library;
 
 import 'glass_gesture.dart';
+import 'hud_image_source.dart';
 
 /// The cell grid of a device's renderable page area.
 ///
@@ -223,6 +224,23 @@ final class LayoutFigureData {
   final String? yLabel;
 }
 
+/// Picture data for an `image` element (design system §5.2, Tier 2).
+///
+/// Carries the validated encoded bytes, never decoded pixels: pixel drivers
+/// decode them in their raster step, off the UI isolate. Text-only drivers
+/// ignore this and render [LayoutElement.text], the agent's `alt` text.
+final class LayoutImageData {
+  const LayoutImageData({required this.source, required this.fit});
+
+  /// Validated PNG or JPEG bytes with their declared size.
+  final HudImageSource source;
+
+  final HudImageFit fit;
+
+  /// Stable content key: the same picture and fit give the same key.
+  String get contentKey => '${source.fingerprint}:${fit.name}';
+}
+
 bool _pointsEqual(List<double> a, List<double> b) {
   if (a.length != b.length) {
     return false;
@@ -249,6 +267,7 @@ final class LayoutElement {
     this.iconId,
     this.statusIcons = const [],
     this.figure,
+    this.image,
     this.decisionId,
     this.agent,
     this.focusItemId,
@@ -287,6 +306,10 @@ final class LayoutElement {
   /// Null for every other kind. Text-only drivers ignore this and render
   /// [text], the defined text fallback.
   final LayoutFigureData? figure;
+
+  /// Picture data for `image` elements. Null for every other kind, and for
+  /// image elements that carry no picture (text-only fallback).
+  final LayoutImageData? image;
 
   /// Correlation id for decision elements (choice/confirm), null otherwise.
   final String? decisionId;

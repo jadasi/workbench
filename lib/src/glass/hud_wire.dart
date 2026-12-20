@@ -19,6 +19,7 @@ library;
 
 import 'glass_capabilities.dart';
 import 'hud_document.dart';
+import 'hud_image_source.dart';
 import 'hud_lint.dart';
 
 /// Render outcome carried by `ui.rendered` (design system §3).
@@ -59,6 +60,22 @@ enum HudWireErrorCode {
 
   /// The document `revision` differs from the envelope `revision`.
   revisionMismatch,
+
+  /// An `image` `src` is not a `data:image/png|jpeg;base64,` URI, or its
+  /// base64 text is not valid. Images are never fetched from a URL.
+  invalidImageSource,
+
+  /// An `image` payload is larger than `hudImageMaxEncodedBytes`.
+  imageTooLarge,
+
+  /// An `image` payload is not a well-formed PNG or JPEG of a supported
+  /// kind (bad header, wrong type for the declared MIME, or an `IDAT`
+  /// stream that expands beyond its declared size).
+  invalidImageFormat,
+
+  /// An `image` header declares more than `hudImageMaxPixels` pixels or
+  /// more than `hudImageMaxSide` pixels on a side.
+  imageDimensionsExceeded,
 }
 
 /// A malformed or rejected HUD wire payload. [code] is the machine-readable
@@ -646,6 +663,14 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
             ? HudBarOrientation.vertical
             : _parseBarOrientation(props['orientation']),
       ),
+      'image' => HudImageBlock(
+        elementId: HudElementId.parse(id),
+        source: _parseImageSource(props),
+        alt: _requireString(props, 'alt'),
+        fit: props['fit'] == null
+            ? HudImageFit.contain
+            : _parseImageFit(props['fit']),
+      ),
       'stack' => HudStackBlock(
         elementId: HudElementId.parse(id),
         children: _parseChildren(props, binds),
@@ -748,6 +773,7 @@ const Set<String> _statProps = {'value', 'unit', 'label', 'delta', 'trend'};
 const Set<String> _sparkProps = {'series', 'label', 'range'};
 const Set<String> _lineProps = {'series', 'xLabel', 'yLabel'};
 const Set<String> _barProps = {'bars', 'orientation'};
+const Set<String> _imageProps = {'src', 'alt', 'fit'};
 const Set<String> _stackProps = {'children'};
 const Set<String> _rowProps = {'split', 'children'};
 const Set<String> _tilesProps = {'children'};
@@ -785,6 +811,7 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   'spark' => _sparkProps,
   'line' => _lineProps,
   'bar' => _barProps,
+  'image' => _imageProps,
   'stack' => _stackProps,
   'row' => _rowProps,
   'tiles' => _tilesProps,
@@ -1132,6 +1159,41 @@ HudBarOrientation _parseBarOrientation(Object? value) {
   };
 }
 
+/// Parses and validates an `image` `src`. Every failure is a wire rejection
+/// with its own machine-readable code and a fixed message that never echoes
+/// agent bytes.
+HudImageSource _parseImageSource(Map<String, dynamic> props) {
+  final src = _requireString(props, 'src');
+  try {
+    return HudImageSource.fromDataUri(src);
+  } on HudImageException catch (error) {
+    throw HudWireException(switch (error.rejection) {
+      HudImageRejection.invalidSource => HudWireErrorCode.invalidImageSource,
+      HudImageRejection.tooLarge => HudWireErrorCode.imageTooLarge,
+      HudImageRejection.invalidFormat => HudWireErrorCode.invalidImageFormat,
+      HudImageRejection.dimensionsExceeded =>
+        HudWireErrorCode.imageDimensionsExceeded,
+    }, error.message);
+  }
+}
+
+HudImageFit _parseImageFit(Object? value) {
+  if (value is! String) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"fit" must be a string.',
+    );
+  }
+  return switch (value) {
+    'contain' => HudImageFit.contain,
+    'cover' => HudImageFit.cover,
+    _ => throw const HudWireException(
+      HudWireErrorCode.unknownProp,
+      'Image fit must be "contain" or "cover".',
+    ),
+  };
+}
+
 HudRowSplit _parseRowSplit(Object? value) {
   if (value is! String) {
     throw const HudWireException(
@@ -1376,6 +1438,15 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
         'orientation': _barOrientationWireName(block.orientation),
       },
     },
+    HudImageBlock() => {
+      'id': id,
+      'type': 'image',
+      'props': {
+        'src': block.source.dataUri,
+        'alt': block.alt,
+        'fit': block.fit.name,
+      },
+    },
     HudStackBlock() => {
       'id': id,
       'type': 'stack',
@@ -1512,7 +1583,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 5;
+const int hudContractRevision = 6;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1534,6 +1605,7 @@ const List<String> hudWireComponentTypes = <String>[
   'spark',
   'line',
   'bar',
+  'image',
   'stack',
   'row',
   'tiles',
@@ -1576,6 +1648,11 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxLineSeries': HudDocument.maximumLineSeries,
     'maxBarEntries': HudDocument.maximumBarEntries,
     'maxContainerDepth': HudDocument.maximumContainerDepth,
+    'maxImageBlocks': HudDocument.maximumImageBlocks,
+    'maxImageAltCharacters': HudDocument.maximumImageAltCharacters,
+    'maxImageBytes': hudImageMaxEncodedBytes,
+    'maxImagePixels': hudImageMaxPixels,
+    'maxImageSidePx': hudImageMaxSide,
   },
 };
 
