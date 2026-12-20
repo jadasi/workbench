@@ -249,12 +249,15 @@ Retirement of the audio pulse waits for the audio migration
 
 ### D7 — the hold menu (contract: design system §6 v3.4, shell §4)
 
-Hold is reserved for one shell-owned menu. D7 is a design slice first:
-contextual menu (actions for the current surface) versus global quick menu
-(jump to the seed, mute, a pinned agent), or both under one gesture.
-Deliverable: two or three gallery mockups and a hardware probe of hold
-latency, then an owner decision before any code. Agents may later add
-items through `ui.capabilities`; they never claim the gesture.
+STATUS: design proposed, owner decision pending. Proposal:
+`HOLD_MENU_DESIGN.md` (one hold gesture, one list with a contextual section
+and a global quick-menu section; agents contribute at most three
+phone-validated `menuItems` per surface, selection emits `ui.event` kind
+`menu` to the owning endpoint only; decisions are unaffected). Mockups:
+`hold_menu_global`, `hold_menu_contextual`, `hold_menu_sheet` in the scene
+gallery. Remaining before code: owner decision on the open questions, and a
+hardware probe of hold latency and ring holds. Agents never claim the
+gesture.
 
 ### D8 — catalog and input carry-overs
 

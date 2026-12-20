@@ -429,6 +429,9 @@ const List<String> sceneGalleryKeys = <String>[
   'error_state',
   'empty_state',
   'home_seed',
+  'hold_menu_global',
+  'hold_menu_contextual',
+  'hold_menu_sheet',
 ];
 
 GlassScene sceneGalleryScene(String key) {
@@ -465,6 +468,9 @@ final Map<String, GlassScene Function()> _builders = {
   'error_state': _errorState,
   'empty_state': _emptyState,
   'home_seed': _homeSeed,
+  'hold_menu_global': _holdMenuGlobal,
+  'hold_menu_contextual': _holdMenuContextual,
+  'hold_menu_sheet': _holdMenuSheet,
 };
 
 const List<_Status> _ambientStatus = <_Status>[
@@ -1864,5 +1870,147 @@ GlassScene _emptyState() {
         text: 'All clear.\nNext digest at 8 pm.',
       ),
     ],
+  );
+}
+
+// --- Hold menu mockups (D7 design, HOLD_MENU_DESIGN.md) ---------------------------
+
+/// The hold menu: one firmware text list plus one raster column that carries
+/// the cursor dot and, between the contextual and global sections, a dashed
+/// rule. Focus moves repaint only that column (cursor-only update).
+GlassScene _holdMenu(
+  String key,
+  String summary, {
+  required String title,
+  required List<String> items,
+  required int focused,
+  int contextual = 0,
+  String? count,
+}) {
+  const listY = _bodyY + _u;
+  final rows = items.length;
+  return _scene(
+    key,
+    summary,
+    header: _header(
+      title,
+      mark: 'tray',
+      status: [if (count != null) _Status(label: count)],
+      statusFallback: count,
+    ),
+    images: [
+      SceneImage(
+        id: 'cursor',
+        rect: PixelRect(_m, listY, 20, rows * _row),
+        fallback: '',
+        focus: true,
+        paint: (c, r) {
+          for (var i = 0; i < rows; i++) {
+            final cy = r.y + i * _row + _row / 2;
+            _disc(c, r.x + 8.0, cy, i == focused ? 5 : 2,
+                i == focused ? _focus : _rule);
+          }
+          if (contextual > 0 && contextual < rows) {
+            c.dashedHLine(r.x, r.y + contextual * _row, 18,
+                _secondary, dash: 4, gap: 4, thickness: 2);
+          }
+        },
+      ),
+    ],
+    texts: [
+      SceneText(
+        id: '$key-list',
+        rect: PixelRect(_m + 28, listY, _contentW - 28, rows * _row),
+        text: items.join('\n'),
+        eventCapture: true,
+      ),
+    ],
+    footer: _footer(const [_swipeFocus, _tapSelect, _backHint]),
+    footerHints: 3,
+    interactive: true,
+    cursorImageId: 'cursor',
+  );
+}
+
+GlassScene _holdMenuGlobal() => _holdMenu(
+  'hold_menu_global',
+  'Hold on the home screen: only the global quick menu, four fixed items '
+      '(Home, mute all for 1 h, quiet hours, one pinned project); Agent HUD '
+      'status rides in the header. Swipe moves the dot, tap selects, '
+      'double-tap closes.',
+  title: 'Menu',
+  items: const [
+    'Home',
+    'Mute all for 1 h',
+    'Quiet hours · off',
+    'Atlas project',
+  ],
+  focused: 1,
+  count: 'HUD on',
+);
+
+GlassScene _holdMenuContextual() => _holdMenu(
+  'hold_menu_contextual',
+  'Hold over an agent focus surface: three contextual items above a rule, '
+      'the global items below it, one list; the section break is a short dashed rule in the cursor column. The window shows four rows (the '
+      'image budget caps the cursor column at 144 px); swiping past the '
+      'edge pages it.',
+  title: 'Menu · Codex',
+  items: const [
+    'Pin as widget',
+    'Mute Codex',
+    'Open on phone',
+    'Home',
+  ],
+  focused: 0,
+  contextual: 3,
+  count: '1 of 7',
+);
+
+GlassScene _holdMenuSheet() {
+  // Variant: a bottom sheet over the focus surface. The surface text stays
+  // readable above the sheet; three rows plus More, the rest behind More.
+  const sheetY = 98;
+  return _scene(
+    'hold_menu_sheet',
+    'Variant: a bordered sheet over the lower half of the focus surface. '
+        'Context stays visible; three rows plus More, so it suits the '
+        'contextual items better than the full global list.',
+    header: _header('Build status', mark: 'robot'),
+    texts: const [
+      SceneText(
+        id: 'sheet-surface',
+        rect: PixelRect(_m, _bodyY + _u, _contentW, _row),
+        text: 'Tests are green. Package step is next.',
+      ),
+      SceneText(
+        id: 'sheet-list',
+        rect: PixelRect(_m + 28, sheetY, 300, 4 * _row + 12),
+        text: 'Pin as widget\nMute Codex\nOpen on phone\nMore',
+        borderWidth: 1,
+        borderLevel: _secondary,
+        borderRadius: 8,
+        padding: 4,
+        eventCapture: true,
+      ),
+    ],
+    images: [
+      SceneImage(
+        id: 'cursor',
+        rect: const PixelRect(_m, sheetY + 4, 20, 4 * _row),
+        fallback: '',
+        focus: true,
+        paint: (c, r) {
+          for (var i = 0; i < 4; i++) {
+            final cy = r.y + i * _row + _row / 2;
+            _disc(c, r.x + 8.0, cy, i == 0 ? 5 : 2, i == 0 ? _focus : _rule);
+          }
+        },
+      ),
+    ],
+    footer: _footer(const [_swipeFocus, _tapSelect, _backHint]),
+    footerHints: 3,
+    interactive: true,
+    cursorImageId: 'cursor',
   );
 }
