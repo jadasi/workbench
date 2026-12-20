@@ -43,6 +43,8 @@ link row posts the notification (channel "Links from glasses"); nothing
 opens without the tap, only `https`/`http` addresses with a host and no
 credentials are accepted (checked in Dart and again in Kotlin), and the
 address and label are never logged. The owner still gets `ui.event` `open`.
+Owner hardware check of build 229: selecting the link row posted the
+notification, and tapping it opened the page in the phone browser.
 Decisions 4 and 5 below describe the removed `qr` and are kept as history.
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
