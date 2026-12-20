@@ -36,6 +36,14 @@ const int hudQrMinModulePx = 2;
 /// Quiet-zone widths tried in order, in modules (the standard asks for 4).
 const List<int> _quietZones = <int>[4, 2];
 
+/// Runs [paint] clipped to [r], so a mark can never leave its container
+/// even when a label is wider than a narrow figure.
+bool _clipped(HudCanvas c, PixelRect r, bool Function() paint) {
+  var painted = false;
+  c.clipped(r, () => painted = paint());
+  return painted;
+}
+
 int _levelFor(LayoutFigureEmphasis emphasis) => switch (emphasis) {
   LayoutFigureEmphasis.focus => _focus,
   LayoutFigureEmphasis.primary => _primary,
@@ -75,7 +83,10 @@ String _number(double value) {
 /// threshold ticks across it, the reading above, range ends below. The value
 /// is clamped to the range; a reading at or past the top threshold shows a
 /// warning mark, so the state never rides on brightness alone.
-bool paintGauge(HudCanvas c, PixelRect r, LayoutFigureData f) {
+bool paintGauge(HudCanvas c, PixelRect r, LayoutFigureData f) =>
+    _clipped(c, r, () => _paintGauge(c, r, f));
+
+bool _paintGauge(HudCanvas c, PixelRect r, LayoutFigureData f) {
   final value = f.number;
   final min = f.min;
   final max = f.max;
@@ -152,7 +163,10 @@ bool paintGauge(HudCanvas c, PixelRect r, LayoutFigureData f) {
 /// alternating above and below, an optional dotted "now" line, and the
 /// window's own end labels. A label that would collide with the previous one
 /// on its side is dropped; the marker stays.
-bool paintTimeline(HudCanvas c, PixelRect r, LayoutFigureData f) {
+bool paintTimeline(HudCanvas c, PixelRect r, LayoutFigureData f) =>
+    _clipped(c, r, () => _paintTimeline(c, r, f));
+
+bool _paintTimeline(HudCanvas c, PixelRect r, LayoutFigureData f) {
   final start = f.windowStart;
   final end = f.windowEnd;
   if (start == null || end == null || !(end > start) || f.events.isEmpty) {
@@ -261,7 +275,10 @@ const List<int> _hourSteps = <int>[1, 2, 3, 4, 6, 12];
 /// lanes (the focus block gets a heavy outline), an hour axis with ticks,
 /// and an optional dotted "now" line. Labels sit inside blocks wide enough
 /// to hold them.
-bool paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) {
+bool paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) =>
+    _clipped(c, r, () => _paintDaystrip(c, r, f));
+
+bool _paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) {
   final start = f.windowStart;
   final end = f.windowEnd;
   if (start == null || end == null || !(end > start) || f.spans.isEmpty) {
@@ -354,7 +371,10 @@ bool paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) {
 /// A QR code: a primary-level field (quiet zone included) with unlit dark
 /// modules, at the largest whole-pixel module size that fits (at least
 /// [hudQrMinModulePx]). Anchored at the top-left of the canvas.
-bool paintQr(HudCanvas c, PixelRect r, LayoutFigureData f) {
+bool paintQr(HudCanvas c, PixelRect r, LayoutFigureData f) =>
+    _clipped(c, r, () => _paintQr(c, r, f));
+
+bool _paintQr(HudCanvas c, PixelRect r, LayoutFigureData f) {
   final data = f.qrData;
   if (data == null || data.isEmpty) {
     return false;

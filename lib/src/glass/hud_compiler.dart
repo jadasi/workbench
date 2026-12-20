@@ -1026,14 +1026,14 @@ final class _CompileRun {
         if (!reserve(figureRows)) {
           break;
         }
-        final valueText = block.unit == null
-            ? block.value
-            : '${block.value} ${block.unit}';
-        final statParts = <String>[
-          if (block.label != null) '${block.label}:',
-          valueText,
-          if (block.delta != null) block.delta!,
-        ];
+        final statText = statFallbackText(
+          LayoutFigureData(
+            label: block.label,
+            value: block.value,
+            unit: block.unit,
+            delta: block.delta,
+          ),
+        );
         elements.add(
           LayoutElement(
             elementId: block.elementId.value,
@@ -1045,7 +1045,7 @@ final class _CompileRun {
               rowSpan: figureRows,
             ),
             pageIndex: pageIndex,
-            text: _fitLine(statParts.join(' '), width, metrics),
+            text: _fitLine(statText, width, metrics),
             // Design system §5.2: the agent supplies data, the phone
             // renders in house style; [text] above is the text fallback.
             figure: LayoutFigureData(

@@ -39,6 +39,7 @@ enum MockDriverOperationKind {
   renderPage,
   showPage,
   updateText,
+  updateFigureValue,
   updateImage,
   clearPage,
   keepAlive,
@@ -423,6 +424,55 @@ final class MockGlassDriver with GlassDriverDefaults implements GlassDriver {
   }
 
   @override
+  Future<GlassOperationResult> updateFigureValue(
+    String elementId,
+    String value, {
+    String? leaseId,
+  }) async {
+    _record(
+      MockDriverOperationKind.updateFigureValue,
+      detail: 'element=$elementId chars=${value.length}',
+    );
+    final check = _leaseCheck(leaseId);
+    if (!check.isApplied) {
+      return check;
+    }
+    if (!profile.capabilities.inPlaceTextUpdate) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.unsupported,
+      );
+    }
+    final layout = _currentLayout;
+    final element = layout?.elementById(elementId);
+    if (layout == null ||
+        element == null ||
+        element.kind != LayoutElementKind.stat ||
+        element.figure == null) {
+      return GlassOperationResult(
+        status: GlassOperationStatus.rejectedUnknownElement,
+        reason: 'stat $elementId not in current layout',
+      );
+    }
+    final figure = element.figure!.withValue(value);
+    final text = statFallbackText(figure);
+    if (text.runes.length > element.rect.columnSpan) {
+      return const GlassOperationResult(
+        status: GlassOperationStatus.rejectedTooLarge,
+        reason: 'stat text exceeds element width',
+      );
+    }
+    _currentLayout = _copyLayoutWithText(
+      layout,
+      elementId,
+      text,
+      figure: figure,
+    );
+    return const GlassOperationResult(
+      status: GlassOperationStatus.appliedInPlace,
+    );
+  }
+
+  @override
   Future<GlassOperationResult> updateImage(
     String elementId,
     GlassImageData image, {
@@ -469,8 +519,9 @@ final class MockGlassDriver with GlassDriverDefaults implements GlassDriver {
   PageLayout _copyLayoutWithText(
     PageLayout layout,
     String elementId,
-    String text,
-  ) {
+    String text, {
+    LayoutFigureData? figure,
+  }) {
     final elements = layout.elements
         .map((element) {
           if (element.elementId != elementId) {
@@ -487,7 +538,7 @@ final class MockGlassDriver with GlassDriverDefaults implements GlassDriver {
             progress: element.progress,
             iconId: element.iconId,
             statusIcons: element.statusIcons,
-            figure: element.figure,
+            figure: figure ?? element.figure,
             image: element.image,
             decisionId: element.decisionId,
             agent: element.agent,

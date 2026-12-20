@@ -314,6 +314,18 @@ abstract interface class GlassDriver {
     String? leaseId,
   });
 
+  /// Replaces the value of the `stat` figure [elementId] in place (design
+  /// system §3 bind on stat values). A raster driver repaints only that
+  /// figure's image; a text driver updates the stat's text fallback. The
+  /// page shape never changes. Returns
+  /// [GlassOperationStatus.rejectedTooLarge] when the new text fallback does
+  /// not fit the element.
+  Future<GlassOperationResult> updateFigureValue(
+    String elementId,
+    String value, {
+    String? leaseId,
+  });
+
   /// Replaces the image of element [elementId] in place.
   Future<GlassOperationResult> updateImage(
     String elementId,

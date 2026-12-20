@@ -194,7 +194,12 @@ final class HudUpdateOutcome {
     required this.textUpdates,
     required this.warnings,
     this.deferred = false,
+    this.figureUpdates = const <HudFigureUpdate>[],
   });
+
+  /// The stat value updates the driver accepted (a bound stat repainted in
+  /// place, Phase D8).
+  final List<HudFigureUpdate> figureUpdates;
 
   /// True when the update was accepted but a space rule holds it back (a
   /// widget refresh coalesced under the refresh limit).
@@ -776,6 +781,33 @@ final class DisplayArbiter implements HudSurface {
       // render; the document model still advanced, so that render shows the
       // patched text. No rebuild is triggered here: updates never rebuild.
     }
+    final acceptedFigures = <HudFigureUpdate>[];
+    for (final update in result.figureUpdates) {
+      final driverResult = await driver.updateFigureValue(
+        update.elementId,
+        update.value,
+        leaseId: _lease?.leaseId,
+      );
+      if (driverResult.isApplied) {
+        acceptedFigures.add(update);
+        continue;
+      }
+      if (driverResult.status != GlassOperationStatus.unsupported) {
+        warnings.add(
+          HudPatchWarning(
+            code: HudPatchWarningCode.driverUpdateRejected,
+            message: 'updateFigureValue rejected '
+                '(${driverResult.status.name}) for ${update.elementId}: '
+                '${driverResult.reason ?? '-'}',
+            target: update.elementId,
+          ),
+        );
+        onWarning?.call(
+          'updateFigureValue rejected (${driverResult.status.name}) for '
+          '${update.elementId}: ${driverResult.reason ?? '-'}',
+        );
+      }
+    }
     _currentDocument = result.document;
     for (final warning in result.warnings) {
       onWarning?.call(warning.message);
@@ -783,6 +815,7 @@ final class DisplayArbiter implements HudSurface {
     return HudUpdateOutcome(
       applied: true,
       textUpdates: accepted,
+      figureUpdates: acceptedFigures,
       warnings: warnings,
     );
   }

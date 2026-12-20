@@ -79,17 +79,42 @@ final class HudTextUpdate {
   String toString() => 'HudTextUpdate($elementId)';
 }
 
+/// One in-place stat value update derived from a data patch: the driver
+/// receives [value] for the `stat` figure [elementId] via
+/// `updateFigureValue` (Phase D8).
+final class HudFigureUpdate {
+  const HudFigureUpdate({required this.elementId, required this.value});
+
+  final String elementId;
+  final String value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HudFigureUpdate &&
+      other.elementId == elementId &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(elementId, value);
+
+  @override
+  String toString() => 'HudFigureUpdate($elementId)';
+}
+
 /// The result of applying a patch list: the patched [document] (with the
-/// update's revision stamped when supplied), the [textUpdates] to push, and
-/// the [warnings] for patches that could not apply.
+/// update's revision stamped when supplied), the [textUpdates] and
+/// [figureUpdates] to push, and the [warnings] for patches that could not
+/// apply.
 final class HudPatchResult {
   const HudPatchResult({
     required this.document,
     required this.textUpdates,
     required this.warnings,
+    this.figureUpdates = const <HudFigureUpdate>[],
   });
 
   final HudDocument document;
+  final List<HudFigureUpdate> figureUpdates;
   final List<HudTextUpdate> textUpdates;
   final List<HudPatchWarning> warnings;
 }
@@ -116,6 +141,7 @@ HudPatchResult applyHudPatches({
       ? null
       : Map<String, Object?>.from(document.dataModel!);
   final textUpdates = <HudTextUpdate>[];
+  final figureUpdates = <HudFigureUpdate>[];
   final warnings = <HudPatchWarning>[];
 
   for (final patch in patches) {
@@ -176,8 +202,27 @@ HudPatchResult applyHudPatches({
         final formatted = HudDocument.formatHudDataValue(value);
         for (final boundId in boundIds) {
           final bound = _findBlockById(blocks, boundId);
+          if (bound is HudStatBlock) {
+            // A bound stat repaints its figure; the shape never changes.
+            blocks = _replaceBlock(
+              blocks,
+              boundId,
+              HudStatBlock(
+                elementId: bound.elementId,
+                value: formatted,
+                unit: bound.unit,
+                label: bound.label,
+                delta: bound.delta,
+                trend: bound.trend,
+              ),
+            );
+            figureUpdates.add(
+              HudFigureUpdate(elementId: boundId, value: formatted),
+            );
+            continue;
+          }
           if (bound is! HudTextBlock) {
-            // Cannot happen: validation pins binds to text components.
+            // Cannot happen: validation pins binds to text and stat.
             continue;
           }
           blocks = _replaceBlock(blocks, boundId, bound._withText(formatted));
@@ -202,6 +247,7 @@ HudPatchResult applyHudPatches({
       space: document.space,
     ),
     textUpdates: textUpdates,
+    figureUpdates: figureUpdates,
     warnings: warnings,
   );
 }

@@ -353,6 +353,20 @@ final class LayoutImageData {
   String get contentKey => '${source.fingerprint}:${fit.name}';
 }
 
+/// The one-line text fallback of a `stat` figure: `label: value unit delta`
+/// (the compiler's own rule, before it fits the line to the element).
+String statFallbackText(LayoutFigureData figure) {
+  final value = figure.value ?? '';
+  final unit = figure.unit;
+  final label = figure.label;
+  final delta = figure.delta;
+  return <String>[
+    if (label != null) '$label:',
+    unit == null ? value : '$value $unit',
+    ?delta,
+  ].join(' ');
+}
+
 bool _pointsEqual(List<double> a, List<double> b) {
   if (a.length != b.length) {
     return false;

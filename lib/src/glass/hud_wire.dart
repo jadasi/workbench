@@ -1700,6 +1700,7 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
         if (block.delta != null) 'delta': block.delta,
         'trend': block.trend,
       },
+      if (binds != null && binds.containsKey(id)) 'bind': binds[id],
     },
     HudSparkBlock() => {
       'id': id,
