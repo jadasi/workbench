@@ -27,6 +27,7 @@ final class GlassCapabilities {
     this.inPlaceImageUpdate = false,
     this.titleFooterRow = false,
     this.rasterFigures = false,
+    this.rasterDecisions = false,
   });
 
   /// Full-page text rendering at all (every glass driver must have this).
@@ -81,6 +82,12 @@ final class GlassCapabilities {
   /// the rows its raster needs instead of one text-fallback row. Off until
   /// the multi-container page path is qualified on the device.
   final bool rasterFigures;
+
+  /// The driver paints decisions as the gallery decision frame (Phase C2):
+  /// header status, subject hero, bordered answers, a raster cursor column,
+  /// and gesture glyphs, with focus moves and countdown ticks applied as
+  /// single-image updates. Off until the frame is qualified on the device.
+  final bool rasterDecisions;
 }
 
 /// A glyph measurement hook used by the compiler.

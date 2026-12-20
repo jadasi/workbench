@@ -56,12 +56,31 @@ final class G2PlannedImage {
     required this.element,
     required this.figureWidth,
     required this.sliceX,
-  });
+  }) : prepainted = null;
+
+  /// An image whose pixels were already painted (decision-frame chrome from
+  /// a `GlassScene`): [levels] holds exactly `width × height` 4-bit levels
+  /// for [container]. [element] is a placeholder naming the container.
+  G2PlannedImage.prepainted({
+    required this.container,
+    required Uint8List levels,
+  }) : element = LayoutElement(
+         elementId: container.name,
+         kind: LayoutElementKind.image,
+         rect: const CellRect(column: 0, row: 0, columnSpan: 1, rowSpan: 1),
+         pageIndex: 0,
+       ),
+       figureWidth = container.width,
+       sliceX = 0,
+       prepainted = levels;
 
   final G2ImageContainer container;
   final LayoutElement element;
   final int figureWidth;
   final int sliceX;
+
+  /// Pre-painted levels, or null when the image is painted from [element].
+  final Uint8List? prepainted;
 }
 
 /// A page as firmware containers. [texts] starts with the event-capture
@@ -81,15 +100,19 @@ final class G2PagePlan {
     for (final i in images)
       '${i.container.x},${i.container.y},${i.container.width},'
           '${i.container.height}|${i.figureWidth}|'
-          '${_elementContentKey(i.element)}',
+          '${i.prepainted == null ? _elementContentKey(i.element) : 'pre:${Object.hashAll(i.prepainted!)}'}',
   ].join(';');
 
   /// Geometry and identity of every container, without content. Two plans
   /// with the same shape can be applied as in-place updates instead of a
   /// page rebuild (when the hardware allows it).
   String get shapeKey => <String>[
+    // Borders and padding are part of the shape: an in-place text upgrade
+    // cannot change them, so a border change must rebuild the page.
     for (final t in texts)
-      't${t.containerId}:${t.x},${t.y},${t.width},${t.height}',
+      't${t.containerId}:${t.x},${t.y},${t.width},${t.height}'
+          ':${t.borderWidth},${t.borderColor},${t.borderRadius},'
+          '${t.paddingLength}',
     for (final i in images)
       'i${i.container.containerId}:${i.container.x},${i.container.y},'
           '${i.container.width},${i.container.height}',
@@ -441,8 +464,10 @@ List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
     for (final image in plan.images)
       _sliceBitmap(
         painted.putIfAbsent(
-          '${image.element.elementId}@${image.figureWidth}x'
-              '${image.container.height}',
+          image.prepainted != null
+              ? 'pre:${image.container.containerId}'
+              : '${image.element.elementId}@${image.figureWidth}x'
+                    '${image.container.height}',
           () => _paint(image),
         ),
         image,
@@ -453,6 +478,10 @@ List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
 /// Paints one planned image's full canvas: a picture through the image
 /// raster (decode, fit, dither), a figure through the figure raster.
 Uint8List? _paint(G2PlannedImage image) {
+  final prepainted = image.prepainted;
+  if (prepainted != null) {
+    return prepainted;
+  }
   final element = image.element;
   final picture = element.image;
   if (element.kind == LayoutElementKind.image && picture != null) {

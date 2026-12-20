@@ -59,6 +59,41 @@ int _labelWidth(String text) =>
 void _disc(HudCanvas c, double cx, double cy, double r, int level) =>
     hudDisc(c, cx, cy, r, level);
 
+/// An anti-aliased ring of [thickness] at radius [r] (outer edge).
+void _ring(
+  HudCanvas c,
+  double cx,
+  double cy,
+  double r,
+  double thickness,
+  int level,
+) {
+  for (var y = (cy - r - 1).floor(); y <= (cy + r + 1).ceil(); y++) {
+    for (var x = (cx - r - 1).floor(); x <= (cx + r + 1).ceil(); x++) {
+      final dx = x + 0.5 - cx;
+      final dy = y + 0.5 - cy;
+      var d = dx * dx + dy * dy;
+      // Newton square root, as hudDisc does (no dart:math in this file).
+      var root = d <= 0 ? 0.0 : d;
+      for (var i = 0; d > 0 && i < 12; i++) {
+        root = 0.5 * (root + d / root);
+      }
+      d = root;
+      final outer = (r + 0.5 - d).clamp(0.0, 1.0);
+      final inner = (d - (r - thickness) + 0.5).clamp(0.0, 1.0);
+      final v = (outer * inner * level).round();
+      if (v > 0 &&
+          x >= 0 &&
+          y >= 0 &&
+          x < c.width &&
+          y < c.height &&
+          v > c.levelAt(x, y)) {
+        c.setPixel(x, y, v);
+      }
+    }
+  }
+}
+
 /// A progress rail: 2 px track at `rule`, the done part at `primary`, and
 /// 2 px ghost ticks every tenth below it.
 void _rail(HudCanvas c, int x, int y, int width, double fraction) {
@@ -90,10 +125,16 @@ final class _Status {
     this.value = false,
     this.level = _secondary,
     this.legendDash = -1,
+    this.template,
   });
 
   final String? icon;
   final String? label;
+
+  /// When set, [width] measures this instead of [label], so a live value
+  /// (a ticking countdown, a moving position readout) keeps one width and
+  /// the page keeps its container shape.
+  final String? template;
 
   /// Draw [label] in the 15 px status face (countdowns) instead of caps.
   final bool value;
@@ -114,7 +155,8 @@ final class _Status {
       if (w > 0) {
         w += 5;
       }
-      w += value ? measureType(HudFace.status, label!) : _labelWidth(label!);
+      final measured = template ?? label!;
+      w += value ? measureType(HudFace.status, measured) : _labelWidth(measured);
     }
     return w;
   }
@@ -305,6 +347,8 @@ SceneImage _cursor(
   int focused, {
   int pitch = _row,
   int rowHeight = _row,
+  bool armed = false,
+  int? dots,
 }) {
   return SceneImage(
     id: 'cursor',
@@ -312,8 +356,14 @@ SceneImage _cursor(
     fallback: '',
     focus: true,
     paint: (c, r) {
-      for (var i = 0; i < rows; i++) {
+      for (var i = 0; i < (dots ?? rows); i++) {
         final cy = r.y + i * pitch + rowHeight / 2;
+        if (armed && i == focused) {
+          // Armed high-risk answer: the hold glyph's dot in a heavy ring.
+          _ring(c, r.x + 9.0, cy, 8.5, 2.2, _focus);
+          _disc(c, r.x + 9.0, cy, 3, _focus);
+          continue;
+        }
         _disc(
           c,
           r.x + 8.0,
@@ -642,6 +692,213 @@ GlassScene _choicePaged() {
     images: [_cursor(_m, listY, 4, 1)],
     footer: _footer(const [_holdFocus, _tapChoose, _swipeMore, _backHint]),
     footerHints: 4,
+    interactive: true,
+    cursorImageId: 'cursor',
+  );
+}
+
+/// The live decision frame (design system §6, gallery direction B) built
+/// from real decision data, so the glasses paint the same screen the
+/// `agent_choice`, `confirm_high_risk`, and `choice_paged` goldens pin.
+///
+/// - Inline: up to the answers that fit as bordered rows under the prompt
+///   (the `_decision` geometry); otherwise the `choice_paged` list window of
+///   four borderless rows with an `n of m` readout.
+/// - High risk: lock tag in the header, the stakes value as the subject
+///   hero, the arm/answer/cancel footer, and [armed] draws the focused
+///   cursor dot inside a heavy ring.
+/// - Live values keep one width ([deadline], the `n of m` readout), so a
+///   ticking countdown or a focus move never changes the container shape:
+///   a focus move repaints only the cursor column, a tick only the status.
+GlassScene decisionFrameScene({
+  required String agent,
+  required String prompt,
+  required List<String> answers,
+  required int focused,
+  String? deadline,
+  bool highRisk = false,
+  bool armed = false,
+  String? stakes,
+}) {
+  if (answers.isEmpty) {
+    throw ArgumentError.value(answers, 'answers', 'needs at least one answer');
+  }
+  final focus = focused.clamp(0, answers.length - 1);
+  final title = '${agent.trim().isEmpty ? 'Agent' : agent.trim()} asks';
+  String widest(String value) => value.replaceAll(RegExp(r'[0-9]'), '0');
+
+  // Subject hero: the stakes value as the largest thing on screen.
+  String? stakesLabel;
+  String? stakesValue;
+  final stakesText = stakes?.trim();
+  if (highRisk && stakesText != null && stakesText.isNotEmpty) {
+    final split = stakesText.lastIndexOf(' ');
+    final last = split < 0 ? stakesText : stakesText.substring(split + 1);
+    if (RegExp(r'[0-9]').hasMatch(last) &&
+        measureType(HudFace.hero, last) <= 272) {
+      stakesValue = last;
+      stakesLabel = split < 0 ? null : stakesText.substring(0, split);
+    } else {
+      stakesLabel = stakesText;
+    }
+  }
+  final hasSubject = stakesValue != null || stakesLabel != null;
+
+  // Inline when every answer fits as a bordered row above the footer.
+  const answerH = 34;
+  const answerGap = 6;
+  const bandY = _bodyY + _u;
+  final promptX = hasSubject ? _m + 272 + _u * 2 : _m;
+  final promptW = _w - _m - promptX;
+  var promptLines = 0;
+  for (final line in prompt.split('\n')) {
+    final w = measureType(HudFace.body, line);
+    promptLines += w <= promptW ? 1 : (w + promptW - 1) ~/ promptW;
+  }
+  promptLines = promptLines.clamp(1, 2);
+  final bandHeight = hasSubject ? 80 : promptLines * _row;
+  final answersY = bandY + bandHeight + _u;
+  final inline =
+      answersY + answers.length * (answerH + answerGap) - answerGap <=
+      _footerY - _u;
+
+  final paged = !inline && answers.length > 4;
+  final windowStart = inline ? 0 : (focus ~/ 4) * 4;
+  final windowRows = inline
+      ? answers.length
+      : (answers.length < 4 ? answers.length : 4);
+  final status = <_Status>[
+    if (highRisk)
+      const _Status(icon: 'lock-simple', label: 'High risk', level: _primary),
+    if (paged)
+      _Status(
+        label: '${focus + 1} of ${answers.length}',
+        template: widest('${answers.length} of ${answers.length}'),
+      ),
+    if (deadline != null)
+      _Status(
+        icon: 'timer',
+        label: deadline,
+        value: true,
+        level: _primary,
+        template: widest(deadline),
+      ),
+  ];
+  final header = _header(
+    title,
+    mark: null,
+    status: status,
+    statusFallback: <String>[
+      if (highRisk) 'High risk',
+      if (paged) '${focus + 1} of ${answers.length}',
+      ?deadline,
+    ].join('  '),
+  );
+  final footer = _footer(
+    highRisk
+        ? const [_holdArm, _tapAnswer, _cancelHint]
+        : paged
+        ? const [_holdFocus, _tapChoose, _swipeMore, _backHint]
+        : const [_holdFocus, _tapChoose, _backHint],
+  );
+
+  if (inline) {
+    return _scene(
+      'decision_frame',
+      'Live decision frame (inline answers).',
+      header: header,
+      texts: [
+        SceneText(
+          id: 'decision-prompt',
+          rect: PixelRect(promptX, bandY, promptW, bandHeight),
+          text: prompt,
+          eventCapture: true,
+        ),
+        for (var i = 0; i < answers.length; i++)
+          SceneText(
+            id: 'answer-$i',
+            rect: PixelRect(
+              _m + 28,
+              answersY + i * (answerH + answerGap),
+              300,
+              answerH,
+            ),
+            text: answers[i],
+            borderWidth: 1,
+            borderLevel: _rule,
+            borderRadius: 8,
+            padding: 4,
+          ),
+      ],
+      images: [
+        if (hasSubject)
+          SceneImage(
+            id: 'subject',
+            rect: PixelRect(_m, bandY, 272, bandHeight),
+            fallback: stakesText ?? '',
+            paint: (c, r) {
+              if (stakesValue == null) {
+                c.type(HudFace.value, stakesLabel!, r.x, r.y + 40, _primary);
+                return;
+              }
+              if (stakesLabel != null) {
+                c.label(stakesLabel, r.x, r.y + 10);
+              }
+              c.type(HudFace.hero, stakesValue, r.x - 2, r.y + 74, _primary);
+            },
+          ),
+        _cursor(
+          _m,
+          answersY,
+          answers.length,
+          focus,
+          pitch: answerH + answerGap,
+          rowHeight: answerH,
+          armed: armed,
+        ),
+      ],
+      footer: footer,
+      footerHints: 3,
+      interactive: true,
+      cursorImageId: 'cursor',
+    );
+  }
+
+  const listY = _bodyY + _row + _u;
+  final visible = answers.sublist(
+    windowStart,
+    (windowStart + 4).clamp(0, answers.length),
+  );
+  return _scene(
+    'decision_frame',
+    'Live decision frame (list window).',
+    header: header,
+    texts: [
+      SceneText(
+        id: 'decision-prompt',
+        rect: const PixelRect(_m, _bodyY, _contentW, _row),
+        text: prompt.split('\n').first,
+      ),
+      SceneText(
+        id: 'decision-options',
+        rect: PixelRect(_m + 28, listY, _contentW - 28, windowRows * _row),
+        text: visible.join('\n'),
+        eventCapture: true,
+      ),
+    ],
+    images: [
+      // Fixed height (the shape), dots only for the rows on this window.
+      _cursor(
+        _m,
+        listY,
+        windowRows,
+        focus - windowStart,
+        armed: armed,
+        dots: visible.length,
+      ),
+    ],
+    footer: footer,
+    footerHints: paged ? 4 : 3,
     interactive: true,
     cursorImageId: 'cursor',
   );

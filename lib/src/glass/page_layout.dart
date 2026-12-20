@@ -270,6 +270,9 @@ final class LayoutElement {
     this.image,
     this.decisionId,
     this.agent,
+    this.decisionPrompt,
+    this.stakes,
+    this.decisionRisk,
     this.focusItemId,
     this.truncated = false,
   });
@@ -318,6 +321,19 @@ final class LayoutElement {
   /// always show the agent name). Null for every other kind and for
   /// decisions with no named agent.
   final String? agent;
+
+  /// The decision's prompt as the agent wrote it, unwrapped (decision
+  /// elements only). [text] keeps the cell-wrapped frame lines (stakes then
+  /// prompt) for text drivers; pixel drivers lay the prompt out themselves.
+  final String? decisionPrompt;
+
+  /// A confirm's stakes line (for example `Amount 240.00`), null otherwise.
+  /// Pixel drivers draw it as the decision frame's subject hero.
+  final String? stakes;
+
+  /// A decision's risk: `low`, `medium`, or `high`; null for choices and
+  /// non-decision elements. High risk selects the arm/answer/cancel model.
+  final String? decisionRisk;
 
   /// Id of the selected/focused sub-row, for interactive elements.
   final String? focusItemId;
@@ -406,10 +422,30 @@ final class PageLayout {
     this.focusElementId,
     this.expiresAt,
     this.footerText,
+    this.armedDecisionId,
   });
 
   /// Unique id of this compiled layout (document id + compile time).
   final String layoutId;
+
+  /// The decision a hold has armed (design system §6: high risk needs a
+  /// deliberate hold before tap answers), stamped by the arbiter so pixel
+  /// drivers can show the armed state. Null when nothing is armed.
+  final String? armedDecisionId;
+
+  /// This layout with [armedDecisionId] set to [decisionId].
+  PageLayout withArmed(String? decisionId) => PageLayout(
+    layoutId: layoutId,
+    documentId: documentId,
+    metrics: metrics,
+    pageCount: pageCount,
+    elements: elements,
+    bindings: bindings,
+    focusElementId: focusElementId,
+    expiresAt: expiresAt,
+    footerText: footerText,
+    armedDecisionId: decisionId,
+  );
 
   /// The semantic document this layout was compiled from.
   final String documentId;

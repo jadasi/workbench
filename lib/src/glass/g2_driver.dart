@@ -21,6 +21,7 @@ import 'dart:typed_data';
 
 import '../protocol/g2_display_text.dart';
 import '../protocol/g2_protocol.dart';
+import 'g2_decision_plan.dart';
 import 'g2_page_plan.dart';
 import 'glass_capabilities.dart';
 import 'glass_driver.dart';
@@ -131,6 +132,18 @@ abstract interface class G2PageSink {
   Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps);
 }
 
+/// Plans and paints a decision frame off the UI isolate (scene render and
+/// BMP encode are pure CPU work). Null when the page is not a stand-alone
+/// decision or the frame breaks a firmware limit.
+Future<(G2PagePlan, List<Uint8List>)?> paintG2DecisionInIsolate(
+  PageLayout layout,
+  int pageIndex,
+  DateTime now,
+) => Isolate.run(() {
+  final plan = planG2DecisionPage(layout, pageIndex: pageIndex, now: now);
+  return plan == null ? null : (plan, buildG2PlanBitmaps(plan));
+});
+
 /// Paints a plan's figure bitmaps off the UI isolate (raster, slice, and
 /// BMP encode are pure CPU work).
 Future<List<Uint8List>> rasterizeG2PlanInIsolate(G2PagePlan plan) =>
@@ -150,9 +163,20 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     DateTime Function()? clock,
     this.leaseRenewDuration = const Duration(seconds: 30),
     Future<List<Uint8List>> Function(G2PagePlan plan)? rasterizePlan,
+    Future<(G2PagePlan, List<Uint8List>)?> Function(
+      PageLayout layout,
+      int pageIndex,
+      DateTime now,
+    )?
+    paintDecision,
+    this.countdownInterval = const Duration(seconds: 1),
   }) : _sink = sink,
        _clock = clock ?? DateTime.now,
-       _rasterizePlan = rasterizePlan ?? rasterizeG2PlanInIsolate;
+       _rasterizePlan = rasterizePlan ?? rasterizeG2PlanInIsolate,
+       _paintDecision = paintDecision ?? paintG2DecisionInIsolate;
+
+  /// How often a decision frame's countdown repaints (one small image).
+  final Duration countdownInterval;
 
   @override
   final GlassDeviceProfile profile;
@@ -168,6 +192,14 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
   final G2PageSink _sink;
   final DateTime Function() _clock;
   final Future<List<Uint8List>> Function(G2PagePlan plan) _rasterizePlan;
+  final Future<(G2PagePlan, List<Uint8List>)?> Function(
+    PageLayout layout,
+    int pageIndex,
+    DateTime now,
+  )
+  _paintDecision;
+  Timer? _countdownTimer;
+  bool _countdownInFlight = false;
 
   final StreamController<GlassEvent> _events =
       StreamController<GlassEvent>.broadcast();
@@ -240,6 +272,8 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     await _events.close();
   }
 
@@ -574,6 +608,8 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
     if (!check.isApplied) {
       return check;
     }
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
     if (_state != GlassConnectionState.connected) {
       return _notConnected();
     }
@@ -596,6 +632,17 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
   /// rasterizes figures and the page has any (C2), otherwise as the proven
   /// full-page text surface.
   Future<void> _present(PageLayout layout, {required int pageIndex}) async {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (profile.capabilities.rasterDecisions &&
+        g2DecisionElement(layout, pageIndex) != null) {
+      final painted = await _paintDecision(layout, pageIndex, _clock());
+      if (painted != null && painted.$2.length == painted.$1.images.length) {
+        await _sink.showPlan(painted.$1, painted.$2);
+        _startCountdown(layout, pageIndex);
+        return;
+      }
+    }
     if (profile.capabilities.rasterFigures) {
       final plan = planG2Page(layout, pageIndex: pageIndex, profile: profile);
       if (plan != null) {
@@ -614,6 +661,42 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       }
     }
     await _sink.showPage(_flatten(layout, pageIndex: pageIndex));
+  }
+
+  /// Repaints the decision frame's countdown every [countdownInterval]
+  /// while [layout] stays current. The frame keeps its shape, so each tick
+  /// reaches the glasses as one small status image (in-place sink).
+  void _startCountdown(PageLayout layout, int pageIndex) {
+    final expiresAt = layout.expiresAt;
+    if (expiresAt == null || countdownInterval <= Duration.zero) {
+      return;
+    }
+    _countdownTimer = Timer.periodic(countdownInterval, (timer) {
+      if (_disposed ||
+          !identical(_currentLayout, layout) ||
+          _visiblePageIndex != pageIndex ||
+          !_clock().isBefore(expiresAt)) {
+        timer.cancel();
+        return;
+      }
+      if (_countdownInFlight || _state != GlassConnectionState.connected) {
+        return;
+      }
+      _countdownInFlight = true;
+      unawaited(
+        _paintDecision(layout, pageIndex, _clock())
+            .then((painted) async {
+              if (painted == null ||
+                  !identical(_currentLayout, layout) ||
+                  _visiblePageIndex != pageIndex) {
+                return;
+              }
+              await _sink.showPlan(painted.$1, painted.$2);
+            })
+            .catchError((Object _) {})
+            .whenComplete(() => _countdownInFlight = false),
+      );
+    });
   }
 
   // --- Flattening -------------------------------------------------------------
@@ -701,6 +784,9 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
             image: element.image,
             decisionId: element.decisionId,
             agent: element.agent,
+            decisionPrompt: element.decisionPrompt,
+            stakes: element.stakes,
+            decisionRisk: element.decisionRisk,
             focusItemId: element.focusItemId,
             truncated: element.truncated,
           );
@@ -716,6 +802,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       focusElementId: layout.focusElementId,
       expiresAt: layout.expiresAt,
       footerText: layout.footerText,
+      armedDecisionId: layout.armedDecisionId,
     );
   }
 

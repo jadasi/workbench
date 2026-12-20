@@ -833,6 +833,9 @@ final class _CompileRun {
             focusItemId: selectedId,
             decisionId: decisionValue,
             agent: agentValue,
+            decisionPrompt: prompt,
+            stakes: block is HudConfirmBlock ? block.stakes : null,
+            decisionRisk: block is HudConfirmBlock ? block.risk.name : null,
             truncated: window.truncated,
           ),
         );

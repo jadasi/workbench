@@ -540,7 +540,11 @@ final class DisplayArbiter implements HudSurface {
       _armedDecisionId = null;
       _consecutiveFocusSwipes = 0;
     }
-    final layout = compiler.compile(document, now: _now());
+    var layout = compiler.compile(document, now: _now());
+    final armed = _armedDecisionId;
+    if (armed != null) {
+      layout = layout.withArmed(armed);
+    }
     _currentDocument = document;
     _currentLayout = layout;
     _visiblePageIndex = 0;
@@ -660,12 +664,14 @@ final class DisplayArbiter implements HudSurface {
     if (interactive == null) {
       return;
     }
-    // Hold cycles focus and wraps, so every option stays reachable.
-    _moveSelection(1, wrap: true);
+    // Arm first, so the focus move's render carries the armed state to the
+    // driver (a selection move keeps the claim). Hold cycles focus and
+    // wraps, so every option stays reachable.
     final decisionId = interactive.decisionId;
     if (decisionId != null) {
       _armedDecisionId = decisionId;
     }
+    _moveSelection(1, wrap: true);
   }
 
   void _moveSelection(int delta, {bool wrap = false}) {

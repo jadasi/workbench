@@ -486,7 +486,14 @@ final class MockGlassDriver with GlassDriverDefaults implements GlassDriver {
             status: element.status,
             progress: element.progress,
             iconId: element.iconId,
+            statusIcons: element.statusIcons,
+            figure: element.figure,
+            image: element.image,
             decisionId: element.decisionId,
+            agent: element.agent,
+            decisionPrompt: element.decisionPrompt,
+            stakes: element.stakes,
+            decisionRisk: element.decisionRisk,
             focusItemId: element.focusItemId,
             truncated: element.truncated,
           );
@@ -502,6 +509,7 @@ final class MockGlassDriver with GlassDriverDefaults implements GlassDriver {
       focusElementId: layout.focusElementId,
       expiresAt: layout.expiresAt,
       footerText: layout.footerText,
+      armedDecisionId: layout.armedDecisionId,
     );
   }
 

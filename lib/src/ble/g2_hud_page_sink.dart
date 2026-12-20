@@ -72,8 +72,19 @@ final class G2HudPageSink implements G2PageSink {
     return _connection.exitFullPageText();
   }
 
+  // Plan sends run one at a time: a countdown tick and a focus move that
+  // overlap would otherwise interleave their in-place updates and leave the
+  // diff state describing neither.
+  Future<void> _planTail = Future<void>.value();
+
   @override
-  Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps) async {
+  Future<void> showPlan(G2PagePlan plan, List<Uint8List> bitmaps) {
+    final next = _planTail.then((_) => _showPlan(plan, bitmaps));
+    _planTail = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  Future<void> _showPlan(G2PagePlan plan, List<Uint8List> bitmaps) async {
     final hashes = <int, int>{
       for (var i = 0; i < plan.images.length; i++)
         plan.images[i].container.containerId: Object.hashAll(bitmaps[i]),
