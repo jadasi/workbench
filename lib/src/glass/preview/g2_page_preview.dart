@@ -133,9 +133,14 @@ GlassScene _sceneOfPlan(G2PagePlan plan, List<Uint8List> bitmaps) {
   );
 }
 
-/// The full-page text container (576×288, no border) and, on a paged
-/// document, the stable scrollbar image container the driver sends beside
-/// it.
+/// The full-page text container and, on a paged document, the stable
+/// scrollbar image container the driver sends beside it.
+///
+/// The firmware container is 576×288 with no border and a 4 px inset
+/// (`G2Protocol.fullPageTextPaddingLength`) and shows nine rows
+/// (`g2DriverProfile.metrics.rowCount`). The gallery's text painter models a
+/// 32 px line, so the inset is applied horizontally and the nine rows keep
+/// the full height instead of losing the ninth to the vertical inset.
 HudCanvas _fullPageText(G2SinkPage page) {
   final images = <SceneImage>[];
   if (page.pageCount > 1) {
@@ -157,7 +162,12 @@ HudCanvas _fullPageText(G2SinkPage page) {
     texts: <SceneText>[
       SceneText(
         id: 'poc-text',
-        rect: const PixelRect(0, 0, HudTokens.canvasWidth, HudTokens.canvasHeight),
+        rect: const PixelRect(
+          G2Protocol.fullPageTextPaddingLength,
+          0,
+          G2Protocol.fullPageTextWidth - 2 * G2Protocol.fullPageTextPaddingLength,
+          HudTokens.canvasHeight,
+        ),
         text: page.text,
       ),
     ],

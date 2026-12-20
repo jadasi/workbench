@@ -204,6 +204,12 @@ void main() {
         levels.every((l) => l <= HudTokens.firmwareTextLevel),
         isTrue,
       );
+      // The firmware container keeps its 4 px inset: nothing is lit in it.
+      for (var y = 0; y < 288; y++) {
+        for (var x = 0; x < 4; x++) {
+          expect(preview.canvas.levelAt(x, y), 0, reason: 'inset pixel $x,$y');
+        }
+      }
       expect(
         _litIn(preview.canvas, const PixelRect(0, 0, 576, 288)),
         greaterThan(0),

@@ -173,10 +173,11 @@ List<Map<String, Object?>> buildHudToolSchemas() {
     },
     tool(
       'hud_preview',
-      'Render a document to a PNG and lint findings without touching the '
-          'glasses. Accepts the same flat components, including choice and '
-          'confirm. Use it for custom layouts, at most once per screen; '
-          'lint alone catches most problems.',
+      'Render a document to a PNG of what the glasses would show, with lint '
+          'findings, without touching the glasses. Accepts the same flat '
+          'components, including choice and confirm. Use it for custom '
+          'layouts, at most once per screen; lint alone catches most '
+          'problems.',
       all,
       full: false,
     ),

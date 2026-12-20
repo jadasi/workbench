@@ -199,8 +199,9 @@ the driver's flattener). The plan is drawn through the same `GlassScene`
 painter as the reference gallery: firmware text at L8 (`firmwareTextLevel`)
 in the Inter body face with its borders and line capacity, and image
 containers decoded from the exact BMP bytes `buildG2PlanBitmaps` sends, so
-raster pixels match to the level. A paged text document also shows the
-scrollbar thumb. The result is the 576×288, 16-level canvas written as
+raster pixels match to the level. Full-page text keeps the firmware
+container's 4 px inset, and a paged text document also shows the scrollbar
+thumb. The result is the 576×288, 16-level canvas written as
 `level × 17` grayscale. Preview == glass: a change to a planner changes the
 preview and the 17 sample goldens (`test/glass/goldens/`) together, and
 `tool/render_hud_preview.dart` writes the same images. Rasterization is pure

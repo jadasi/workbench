@@ -128,10 +128,12 @@ The only component that calls driver render operations:
 in-place updates with size rejection, an operation log for audits, gesture
 injection with binding-based attribution, and battery injection.
 
-`lib/src/glass/preview/` renders any `PageLayout` to monochrome PNG with the
-public-domain 8x8 font (attribution kept in `preview_font.dart`) and a
-hand-rolled stored-deflate PNG encoder (no dart:io, no dependencies).
-`tool/render_hud_preview.dart` writes showcase samples;
-`test/glass/golden_png_test.dart` byte-compares goldens and regenerates with
-`UPDATE_GOLDENS=1`. Goldens are committed review artifacts: a diff means a
-real compiled-layout change.
+`lib/src/glass/preview/` renders any `PageLayout` the way the G2 glasses draw
+it (`previewG2Page`: decision frame, figure plan, or full-page text through
+the driver's own planners, painted by the gallery's `GlassScene` and written
+with a hand-rolled stored-deflate PNG encoder; no dart:io, no dependencies).
+The public-domain 8x8 font (attribution kept in `preview_font.dart`) still
+serves the raster marks. `tool/render_hud_preview.dart` writes showcase
+samples; `test/glass/golden_png_test.dart` byte-compares goldens and
+regenerates with `UPDATE_GOLDENS=1`. Goldens are committed review artifacts:
+a diff means a real compiled-layout or G2 plan change.
