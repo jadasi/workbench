@@ -56,11 +56,11 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     inPlaceTextUpdate: true,
     inPlaceImageUpdate: true,
     titleFooterRow: true,
-    // C2: off again. The right lens intermittently hangs after a few dozen
-    // multi-container image updates in one connection (CALIBRATION.md, C2
-    // image-path stability); figures and pictures keep their text fallback
-    // until the P25 soak qualifies the image path.
-    rasterFigures: false,
+    // C2: back on with build 226. The right-lens hang did not recur on
+    // build 225 (legacy id-1 writes blocked from multi-container pages)
+    // across P24 and P25 runs (CALIBRATION.md, C2 image-path stability).
+    rasterFigures: true,
+    rasterDecisions: true,
   ),
   cellWidthPixels: 12,
   cellHeightPixels: 32,
