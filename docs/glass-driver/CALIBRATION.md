@@ -615,3 +615,24 @@ Consequences:
 - `HudTokens.imageBytesPerSecond = 7200` matches the raw old-default
   pacing rate (7.26 KB/s), so the transfer-time estimates built on it are
   now a conservative bound rather than a match.
+
+## C1 — decision path on hardware (app 1.0.0+211)
+
+Pixel/G2 with the R1 ring, Agent HUD on, the mock voice WebSocket server on
+the computer reached through `adb reverse tcp:8787 tcp:8787`, scenario
+`decision` (contract revision 5, three options, 300 s TTL).
+
+- `ui.capabilities` arrived on ready with `contract_revision=5`,
+  `slice_mode=true`, 23 components; the decision rendered with lint 0.
+- Swipe down then swipe up on a one-page decision moved focus down and back
+  (design system §6, v3.2); the highlight visibly followed.
+- Single tap answered the focused option. The server received
+  `decision.response` with `choice_id=go` and a request ID, and acked it.
+- The glasses showed the receipt `go · sending`, then `go · sent`, and
+  cleared it after about 2 s. The wearer confirmed every step.
+
+Earlier on 1.0.0+210 the tap answered with no visible feedback and swipe did
+not move focus, which produced the v3.2 amendment (receipts, hold wrap,
+one-page swipe focus). Still open in C1: hold-wrap focus, >4-option paging,
+TTL expiry, the slice-mode off cycle, screen-locked survival, `ui.update`
+ticks, blank-page reliability, and the speech-pipeline regression check.
