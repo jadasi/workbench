@@ -3344,5 +3344,861 @@
     ]
    }
   }
+ },
+ {
+  "id": "range-gauge-01",
+  "intent": "range-gauge",
+  "prompt": "Show the battery level, 64 percent, with warnings at 20 and 10 percent.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "gauge",
+   "text"
+  ],
+  "requiredTypes": [
+   "gauge"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "battery",
+   "revision": 1,
+   "root": [
+    "head",
+    "g"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Battery"
+     }
+    },
+    {
+     "id": "g",
+     "type": "gauge",
+     "props": {
+      "value": 64,
+      "min": 0,
+      "max": 100,
+      "thresholds": [
+       10,
+       20
+      ],
+      "label": "Battery",
+      "unit": "%"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "range-gauge-02",
+  "intent": "range-gauge",
+  "prompt": "The disk has 412 GB used out of 500 GB. Mark the 400 GB line.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "gauge",
+   "text"
+  ],
+  "requiredTypes": [
+   "gauge"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "disk-gauge",
+   "revision": 1,
+   "root": [
+    "head",
+    "g"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Disk"
+     }
+    },
+    {
+     "id": "g",
+     "type": "gauge",
+     "props": {
+      "value": 412,
+      "min": 0,
+      "max": 500,
+      "thresholds": [
+       400
+      ],
+      "label": "Used",
+      "unit": "GB"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "range-gauge-03",
+  "intent": "range-gauge",
+  "prompt": "Room temperature is 23.5 degrees on a 10 to 35 scale; comfortable is 20 to 25.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "gauge",
+   "text"
+  ],
+  "requiredTypes": [
+   "gauge"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "room-temp",
+   "revision": 1,
+   "root": [
+    "head",
+    "g"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Room"
+     }
+    },
+    {
+     "id": "g",
+     "type": "gauge",
+     "props": {
+      "value": 23.5,
+      "min": 10,
+      "max": 35,
+      "thresholds": [
+       20,
+       25
+      ],
+      "label": "Temp",
+      "unit": "C"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "time-axis-01",
+  "intent": "time-axis",
+  "prompt": "Show the deploy pipeline on a timeline over the next hour: Build at minute 0, Test at 12, Deploy at 30, Verify at 45. It is minute 20 now.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "timeline",
+   "text"
+  ],
+  "requiredTypes": [
+   "timeline"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "pipeline",
+   "revision": 1,
+   "root": [
+    "head",
+    "tl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Pipeline"
+     }
+    },
+    {
+     "id": "tl",
+     "type": "timeline",
+     "props": {
+      "events": [
+       {
+        "t": 0,
+        "label": "Build",
+        "emphasis": "primary"
+       },
+       {
+        "t": 12,
+        "label": "Test",
+        "emphasis": "primary"
+       },
+       {
+        "t": 30,
+        "label": "Deploy",
+        "emphasis": "focus"
+       },
+       {
+        "t": 45,
+        "label": "Verify",
+        "emphasis": "secondary"
+       }
+      ],
+      "window": [
+       0,
+       60
+      ],
+      "now": 20,
+      "startLabel": "0 min",
+      "endLabel": "60 min"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "time-axis-02",
+  "intent": "time-axis",
+  "prompt": "Lay out today's travel on a timeline from 06:00 to 14:00: depart at 07:10, land at 11:40, connection at 13:20.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "timeline",
+   "text"
+  ],
+  "requiredTypes": [
+   "timeline"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "travel",
+   "revision": 1,
+   "root": [
+    "head",
+    "tl"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Travel"
+     }
+    },
+    {
+     "id": "tl",
+     "type": "timeline",
+     "props": {
+      "events": [
+       {
+        "t": 7.17,
+        "label": "Depart",
+        "emphasis": "primary"
+       },
+       {
+        "t": 11.67,
+        "label": "Land",
+        "emphasis": "primary"
+       },
+       {
+        "t": 13.33,
+        "label": "Connect",
+        "emphasis": "focus"
+       }
+      ],
+      "window": [
+       6,
+       14
+      ],
+      "startLabel": "06:00",
+      "endLabel": "14:00"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "time-axis-03",
+  "intent": "time-axis",
+  "prompt": "Show my calendar for today between 8:00 and 18:00: standup 9:00-9:30, review 10:00-11:30, lunch 12:00-13:00, planning 15:00-16:30.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "daystrip",
+   "text"
+  ],
+  "requiredTypes": [
+   "daystrip"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "today",
+   "revision": 1,
+   "root": [
+    "head",
+    "ds"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Today"
+     }
+    },
+    {
+     "id": "ds",
+     "type": "daystrip",
+     "props": {
+      "range": [
+       8,
+       18
+      ],
+      "blocks": [
+       {
+        "start": 9,
+        "end": 9.5,
+        "label": "Standup",
+        "emphasis": "primary"
+       },
+       {
+        "start": 10,
+        "end": 11.5,
+        "label": "Review",
+        "emphasis": "primary"
+       },
+       {
+        "start": 12,
+        "end": 13,
+        "label": "Lunch",
+        "emphasis": "secondary"
+       },
+       {
+        "start": 15,
+        "end": 16.5,
+        "label": "Planning",
+        "emphasis": "primary"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "time-axis-04",
+  "intent": "time-axis",
+  "prompt": "Show the afternoon from 12:00 to 18:00 with focus time 13:00-15:00 and a call with Team B 15:30-16:00. It is 14:00.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "daystrip",
+   "text"
+  ],
+  "requiredTypes": [
+   "daystrip"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "afternoon",
+   "revision": 1,
+   "root": [
+    "head",
+    "ds"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Afternoon"
+     }
+    },
+    {
+     "id": "ds",
+     "type": "daystrip",
+     "props": {
+      "range": [
+       12,
+       18
+      ],
+      "blocks": [
+       {
+        "start": 13,
+        "end": 15,
+        "label": "Focus time",
+        "emphasis": "focus"
+       },
+       {
+        "start": 15.5,
+        "end": 16,
+        "label": "Team B call",
+        "emphasis": "primary"
+       }
+      ],
+      "now": 14
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "scan-code-01",
+  "intent": "scan-code",
+  "prompt": "Show a QR code for https://example.invalid/pair so I can pair the tablet.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "qr",
+   "text"
+  ],
+  "requiredTypes": [
+   "qr"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "pair-qr",
+   "revision": 1,
+   "root": [
+    "head",
+    "q"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Pair tablet"
+     }
+    },
+    {
+     "id": "q",
+     "type": "qr",
+     "props": {
+      "data": "https://example.invalid/pair"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "scan-code-02",
+  "intent": "scan-code",
+  "prompt": "Display a join code for the open guest network named Guest: WIFI:T:nopass;S:Guest;;",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "qr",
+   "text"
+  ],
+  "requiredTypes": [
+   "qr"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "guest-wifi",
+   "revision": 1,
+   "root": [
+    "head",
+    "q"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Guest Wi-Fi"
+     }
+    },
+    {
+     "id": "q",
+     "type": "qr",
+     "props": {
+      "data": "WIFI:T:nopass;S:Guest;;"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "scan-code-03",
+  "intent": "scan-code",
+  "prompt": "Put my meeting link on screen as a scannable code: https://example.invalid/meet/standup",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "qr",
+   "text"
+  ],
+  "requiredTypes": [
+   "qr"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "meet-qr",
+   "revision": 1,
+   "root": [
+    "head",
+    "q"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Meeting"
+     }
+    },
+    {
+     "id": "q",
+     "type": "qr",
+     "props": {
+      "data": "https://example.invalid/meet/standup"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "multi-select-01",
+  "intent": "multi-select",
+  "prompt": "Ask which of these reports to include in the digest; any number: sales, ops, security, billing, support.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "digest-reports",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Include which reports?",
+      "options": [
+       {
+        "optionId": "sales",
+        "label": "Sales"
+       },
+       {
+        "optionId": "ops",
+        "label": "Ops"
+       },
+       {
+        "optionId": "security",
+        "label": "Security"
+       },
+       {
+        "optionId": "billing",
+        "label": "Billing"
+       },
+       {
+        "optionId": "support",
+        "label": "Support"
+       }
+      ],
+      "multiple": true,
+      "decisionId": "digest-reports",
+      "nonce": "n-digest-reports",
+      "ttl": 90
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "multi-select-02",
+  "intent": "multi-select",
+  "prompt": "Ask which two days work for the review: Mon, Tue, Wed, Thu. Exactly two.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "review-days",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Which two days?",
+      "options": [
+       {
+        "optionId": "mon",
+        "label": "Mon"
+       },
+       {
+        "optionId": "tue",
+        "label": "Tue"
+       },
+       {
+        "optionId": "wed",
+        "label": "Wed"
+       },
+       {
+        "optionId": "thu",
+        "label": "Thu"
+       }
+      ],
+      "multiple": true,
+      "minSelected": 2,
+      "maxSelected": 2,
+      "decisionId": "review-days",
+      "nonce": "n-review-days",
+      "ttl": 90
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "multi-select-03",
+  "intent": "multi-select",
+  "prompt": "Ask which channels to notify on: email, sms, push. At least one.",
+  "tool": "hud_decide",
+  "acceptableTypes": [
+   "choice"
+  ],
+  "requiredTypes": [
+   "choice"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 1,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "notify-channels",
+   "revision": 1,
+   "root": [
+    "ask"
+   ],
+   "components": [
+    {
+     "id": "ask",
+     "type": "choice",
+     "props": {
+      "prompt": "Notify by?",
+      "options": [
+       {
+        "optionId": "email",
+        "label": "Email"
+       },
+       {
+        "optionId": "sms",
+        "label": "Sms"
+       },
+       {
+        "optionId": "push",
+        "label": "Push"
+       }
+      ],
+      "multiple": true,
+      "minSelected": 1,
+      "decisionId": "notify-channels",
+      "nonce": "n-notify-channels",
+      "ttl": 90
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "live-stat-01",
+  "intent": "live-stat",
+  "prompt": "Show CPU load as a big number that I will update every few seconds with hud_update. It starts at 38 percent.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "stat",
+   "text"
+  ],
+  "requiredTypes": [
+   "stat"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "cpu-live",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "CPU"
+     }
+    },
+    {
+     "id": "n",
+     "type": "stat",
+     "props": {
+      "label": "Load",
+      "unit": "%"
+     },
+     "bind": "cpu.load"
+    }
+   ],
+   "dataModel": {
+    "cpu": {
+     "load": 38
+    }
+   }
+  }
+ },
+ {
+  "id": "live-stat-02",
+  "intent": "live-stat",
+  "prompt": "Put the queue depth on screen; it is 12 now and will change, so I will patch it later.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "stat",
+   "text"
+  ],
+  "requiredTypes": [
+   "stat"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "queue-live",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Queue"
+     }
+    },
+    {
+     "id": "n",
+     "type": "stat",
+     "props": {
+      "label": "Depth",
+      "unit": "jobs"
+     },
+     "bind": "queue.depth"
+    }
+   ],
+   "dataModel": {
+    "queue": {
+     "depth": 12
+    }
+   }
+  }
+ },
+ {
+  "id": "live-stat-03",
+  "intent": "live-stat",
+  "prompt": "Show the cabin temperature, 21.5 degrees, up 0.5 since the last reading. I will tick it with updates.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "stat",
+   "text"
+  ],
+  "requiredTypes": [
+   "stat"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "cabin-live",
+   "revision": 1,
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Cabin"
+     }
+    },
+    {
+     "id": "n",
+     "type": "stat",
+     "props": {
+      "label": "Temp",
+      "unit": "C",
+      "delta": "+0.5"
+     },
+     "bind": "cabin.temp"
+    }
+   ],
+   "dataModel": {
+    "cabin": {
+     "temp": 21.5
+    }
+   }
+  }
  }
 ]
