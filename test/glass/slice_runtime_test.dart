@@ -82,9 +82,17 @@ void main() {
       );
       final document = runtime.arbiter!.currentDocument!;
       expect(document.documentId, ambientStatusDocumentId);
+      // The first render waits for the asynchronous lease grant.
+      await pumpEventQueue();
       expect(
         driver.lastOperationOfType(MockDriverOperationKind.renderPage),
         isNotNull,
+      );
+      // Regression (C1 hardware, build 213): the ambient render raced the
+      // lease and was rejected with no retry, leaving the glasses blank.
+      expect(
+        logs.where((line) => line.contains('render rejected')),
+        isEmpty,
       );
     });
 

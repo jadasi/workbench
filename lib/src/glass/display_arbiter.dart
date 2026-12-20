@@ -521,6 +521,15 @@ final class DisplayArbiter implements HudSurface {
     _currentDocument = document;
     _currentLayout = layout;
     _visiblePageIndex = 0;
+    if (_lease == null && _started) {
+      // start() acquires the lease asynchronously; the first render (the
+      // ambient document on activation) must wait for it instead of being
+      // rejected with no retry, which left the glasses blank.
+      await _ensureLease();
+      if (_disposed || !identical(_currentDocument, document)) {
+        return;
+      }
+    }
     final result = await driver.renderPage(
       layout,
       leaseId: _lease?.leaseId,

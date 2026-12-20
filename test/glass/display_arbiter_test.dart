@@ -135,6 +135,7 @@ void main() {
       );
       bare.start();
       bare.submit(textDoc());
+      await pumpEventQueue();
       expect(unleased.currentLayout, isNotNull);
       bare.dispose();
       await unleased.dispose();
