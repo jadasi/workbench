@@ -615,6 +615,16 @@ final class DisplayArbiter implements HudSurface {
     return false;
   }
 
+  /// Forgets the replay keys of every document id that passes [test], so a
+  /// document that left the glasses without a wearer answer can be sent
+  /// again with the same nonce.
+  void _forgetNonceKeys(bool Function(String documentId) test) {
+    _recentNonceKeys.removeWhere((key) {
+      final cut = key.lastIndexOf('#');
+      return test(cut < 0 ? key : key.substring(0, cut));
+    });
+  }
+
   void _removeQueued(String documentId) {
     final queue = _queues[hudEndpointOf(documentId)];
     queue?.removeWhere((queued) => queued.document.documentId == documentId);
@@ -870,6 +880,7 @@ final class DisplayArbiter implements HudSurface {
     }
     _queues.removeWhere((_, queue) => queue.isEmpty);
     _dismissedUntil.removeWhere((id, _) => test(id));
+    _forgetNonceKeys(test);
     for (final id in _widgets.keys.where(test).toList()) {
       _removeWidget(id, refresh: false);
     }
@@ -907,6 +918,7 @@ final class DisplayArbiter implements HudSurface {
     for (final queue in _queues.values) {
       for (final queued in queue.where((q) => removable(q.document))) {
         removed.add(queued.document);
+        _forgetNonceKeys((id) => id == queued.document.documentId);
       }
       queue.removeWhere((queued) => removable(queued.document));
     }

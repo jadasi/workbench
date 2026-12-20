@@ -680,6 +680,28 @@ void main() {
       expect(arbiter.widgetCount, 0);
     });
 
+    test('dismissMatching frees a queued document\'s replay key', () async {
+      HudDocument nonced(String documentId) => HudDocument(
+        documentId: documentId,
+        nonce: 'n1',
+        blocks: <HudBlock>[HudTextBlock(elementId: id('t'), text: 'hi')],
+      );
+      arbiter.submit(textDoc(scoped('h1', 'first')));
+      await pump();
+      expect(
+        arbiter.submit(nonced(scoped('h1', 'second'))),
+        HudSubmitOutcome.queued,
+      );
+      arbiter.dismissMatching((documentId) => documentId.startsWith('h1'));
+      await pump();
+      // The endpoint restarted and sends the same document and nonce again:
+      // the old replay key must not swallow it.
+      expect(
+        arbiter.submit(nonced(scoped('h1', 'second'))),
+        isNot(HudSubmitOutcome.ignored),
+      );
+    });
+
     test('dismissMatching removes an endpoint\'s widgets only', () async {
       arbiter.submit(widgetDoc(scoped('h1', 'w1'), 'a'));
       arbiter.submit(widgetDoc(scoped('h2', 'w1'), 'b'));
