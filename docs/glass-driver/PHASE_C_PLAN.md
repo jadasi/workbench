@@ -11,7 +11,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | Slice | State | Where |
 |---|---|---|
 | C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
-| C1 hardware validation | In progress: decision tap, swipe focus, and receipts pass on 211 | `CALIBRATION.md` § C1 |
+| C1 hardware validation | In progress: decisions, focus, paging, TTL, slice cycle pass on 215 | `CALIBRATION.md` § C1 |
 | C2 image path | Not started; rendering waits on C1 | — |
 | C3 token finalization | Owner-gated on C1 | — |
 | C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |

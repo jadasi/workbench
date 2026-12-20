@@ -633,6 +633,46 @@ the computer reached through `adb reverse tcp:8787 tcp:8787`, scenario
 
 Earlier on 1.0.0+210 the tap answered with no visible feedback and swipe did
 not move focus, which produced the v3.2 amendment (receipts, hold wrap,
-one-page swipe focus). Still open in C1: hold-wrap focus, >4-option paging,
-TTL expiry, the slice-mode off cycle, screen-locked survival, `ui.update`
-ticks, blank-page reliability, and the speech-pipeline regression check.
+one-page swipe focus).
+
+### C1 round 2 (app 1.0.0+212 to 1.0.0+215)
+
+Passed, wearer-confirmed:
+
+- Hold moves focus and wraps from the last option to the first; a tap
+  answers (`choice_id=halt` received and acked).
+- Six-option decision (`choices`) pages four options at a time; the answer
+  reached the server.
+- TTL expiry falls back to the ambient document.
+- A 20-line titled document (`paged`) shows every line, a blank row between
+  lines, the title on the last row, and swipe paging with the indicator.
+- The ambient status page appears as soon as Agent HUD turns on.
+
+Defects found and fixed in this round:
+
+- 212: live transcripts drew over the Agent HUD. The status queue had one
+  pause owner, and the memo/history sync that runs on every connection and
+  battery change released the slice pause. Slice mode now holds the queue
+  with its own flag. While Agent HUD was on, six transcript updates were
+  suppressed and none reached the glasses.
+- 212: turning Agent HUD off left the last HUD page up until the next legacy
+  write. Off now takes the page down and redraws the legacy state; observed
+  about 0.3 s after the switch.
+- 213: the compiler used all nine rows while the G2 driver keeps the last
+  for the title, so the last line of every titled page disappeared (lines 4,
+  9, 14, and 19 of 20). New `titleFooterRow` capability.
+- 214: paged documents lost the separator row when only one row was left.
+  Multi-page documents now keep every separator; one-page documents still
+  pack tight; decisions never page for spacing. The `mixed_dashboard` golden
+  changed (its stat line moves to page 2).
+- 215: the ambient render on activation raced the asynchronous lease grant
+  and was rejected with no retry, leaving the glasses blank until the next
+  battery or connection change. A render without a lease now acquires one.
+
+Test-rig notes: an `adb reverse` rule is lost whenever the phone's USB
+debugging link drops, and reapplying it with more than one device attached
+needs an explicit `-s <android-serial>`. The mock now waits for
+`ui.capabilities` with `sliceMode: true` before pushing.
+
+Still open in C1: screen-locked survival, `ui.update` ticks, blank-page
+reliability under many rebuilds, and the speech-pipeline regression check.
