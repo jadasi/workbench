@@ -6,8 +6,14 @@
 /// bytes. All values are synthetic; nothing here may carry a personal
 /// identifier.
 ///
-/// Pure Dart, no Flutter or dart:io imports.
+/// Pure Dart, no Flutter or dart:io imports (`package:image` builds the
+/// synthetic test picture).
 library;
+
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:image/image.dart' as img;
 
 /// A status card render: header, a `stat` text line, and a body note. The
 /// `stat` element is the `ui.update` tick target.
@@ -217,6 +223,57 @@ Map<String, Object?> figuresRenderJson({
   };
 }
 
+/// A synthetic test picture (C2 `image`): a soft radial disc with rings on
+/// black, 240×180, as a PNG data URI. Procedural, never a photo or capture.
+String syntheticPictureDataUri() {
+  final picture = img.Image(width: 240, height: 180, numChannels: 1);
+  for (var y = 0; y < picture.height; y++) {
+    for (var x = 0; x < picture.width; x++) {
+      final dx = x - 120.0;
+      final dy = y - 90.0;
+      final r = math.sqrt(dx * dx + dy * dy);
+      final disc = r < 80 ? (1 - r / 80) * 255 : 0.0;
+      final ring = (r % 24) < 3 && r < 88 ? 180.0 : 0.0;
+      final v = math.max(disc, ring).round().clamp(0, 255);
+      picture.setPixelRgb(x, y, v, v, v);
+    }
+  }
+  return 'data:image/png;base64,${base64.encode(img.encodePng(picture))}';
+}
+
+/// An image page (C2): a header, the synthetic picture, and a note that
+/// `ui.update` ticks in place beside it.
+Map<String, Object?> imageRenderJson({
+  String documentId = 'image-doc',
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Picture',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'pic',
+          'type': 'image',
+          'props': <String, Object>{
+            'src': syntheticPictureDataUri(),
+            'alt': 'Test pattern: rings on a disc',
+          },
+        },
+        <String, Object>{
+          'id': 'note',
+          'type': 'text',
+          'props': <String, Object>{'text': 'Tick 0'},
+        },
+      ],
+    },
+  };
+}
+
 /// Releases a document's surface.
 Map<String, Object?> clearJson(String documentId) {
   return <String, Object?>{
@@ -329,6 +386,24 @@ List<HudScenarioStep>? hudScenarioScript(
             <String, Object?>{
               'type': 'ui.update',
               'documentId': 'figures-doc',
+              'revision': r + 1 + i,
+              'patches': <Map<String, Object>>[
+                <String, Object>{'id': 'note', 'text': 'Tick $i'},
+              ],
+            },
+          ),
+      ];
+    case 'image':
+      // C2: an agent picture as image containers, then [liveTicks] in-place
+      // text ticks beside it.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, imageRenderJson(revision: r + 1)),
+        for (var i = 1; i <= liveTicks; i++)
+          HudScenarioStep(
+            i,
+            <String, Object?>{
+              'type': 'ui.update',
+              'documentId': 'image-doc',
               'revision': r + 1 + i,
               'patches': <Map<String, Object>>[
                 <String, Object>{'id': 'note', 'text': 'Tick $i'},
