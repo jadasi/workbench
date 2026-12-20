@@ -1102,6 +1102,21 @@ void main() {
       },
     );
 
+    test('a preference removal never takes the answer receipt', () async {
+      final (a, _) = await make(receiptHold: const Duration(seconds: 5));
+      a.submit(choiceDoc());
+      await pump();
+      await answerFirstOption(a);
+      expect(text(a), contains('Yes · sending'));
+      final removed = a.removeDocumentsWhere((_) => true);
+      await pump();
+      expect(removed, isEmpty);
+      expect(text(a), contains('Yes · sending'));
+      a.reportDecisionDelivery('choice-doc', 'decision-1', delivered: true);
+      await pump();
+      expect(text(a), contains('Yes · sent'));
+    });
+
     test('undelivered report shows not delivered', () async {
       final (a, _) = await make();
       a.submit(choiceDoc());

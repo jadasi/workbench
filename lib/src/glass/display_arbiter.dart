@@ -897,6 +897,9 @@ final class DisplayArbiter implements HudSurface {
     bool removable(HudDocument document) =>
         document.documentId != seedDocumentId &&
         !document.hasDecision &&
+        // The receipt is the answer to a decision, which a preference never
+        // removes; it ends on its own once delivery settles.
+        _receipt?.documentId != document.documentId &&
         shouldRemove(document);
     final removed = <HudDocument>[];
     // Queued first, so dismissing the current document cannot promote a
