@@ -16,6 +16,66 @@ one screen by itself (the seed). Everything else comes from agents.
 
 Each slice names the fixed-floor contract it extends (charter rule).
 
+## Progress
+
+| Slice | Status | Notes |
+|---|---|---|
+| D0 — the seed | Done in code (2026-12-20); hardware hour pending | `seed.dart`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
+| D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware run pending | Arbiter rules, widgets, Agent HUD default on and persisted |
+| D2 — wire revision 8 | Done (2026-12-20) | `space`, `ui.event`, `deferred`/`muted`, capabilities spaces; guide, schema, eval updated. `muted` is defined but produced only by D4 |
+| D3 to D8 | Not started | |
+
+### Decisions made during D0 to D2 (owner asleep; review on return)
+
+1. **Seed rendering.** The seed goes through the normal compile path as
+   firmware text: one three-line status block (time, links, capture and
+   agent counts) plus a footer row (reach hint, and the widget position).
+   Not a raster direction-B scene: the text path already updates in place,
+   keeps container shape stable, and costs no image round trip each minute.
+   A direction-B raster seed can replace it later without changing the
+   contract. The seed goldens are `test/glass/goldens/seed/`; the owner-approved
+   scene goldens did not change.
+2. **Phone link** is the phone's Bluetooth radio being ready. **`n queued`**
+   counts unanswered decisions: the one on the glasses plus any waiting.
+3. **Reach hint.** No agent wake phrase is configured anywhere in the app
+   (the only constant is the memo phrase), so the seed says
+   `Say "Hey" and an agent name` until a phrase is plumbed into
+   `SeedStatus.wakePhrase`.
+4. **`space` lives on the document** (`doc.space`, like `priority`), and the
+   flat tool form takes it as a top-level key. A decision is always
+   `interrupt`; a `p0`/`p1` document with no `space` is `interrupt`; an
+   explicit `focus` clamps priority to `p2`, so spaces never overlap.
+5. **Preempted documents wait, not vanish.** A stronger space displacing a
+   weaker document puts the weaker one back at the front of its endpoint's
+   queue (it returns when the stronger one ends). The old arbiter dropped
+   it. The queue also now advances before the fallback; before, a fallback
+   document stranded everything queued.
+6. **Last-interacted ties.** The newest request from the endpoint the wearer
+   last touched takes the display from another endpoint's document of the
+   same tier, except a pending decision. Without an interaction, equal tiers
+   queue. Across endpoints the display picks strongest tier, then
+   last-interacted endpoint, then oldest.
+7. **Dismiss cool-down** applies to every non-decision document the wearer
+   double-taps away (focus and interrupt), not agent `ui.clear`. A render in
+   the window reports `deferred`.
+8. **Widgets.** Three components and one home-screen page at most (checked by
+   compiling the home screen), ids not starting `seed-`, 8 per endpoint, 24
+   in total. Swipe down is next, swipe up previous, both wrap. Tap sends
+   `ui.event open`. The home screen is the only place a widget shows;
+   widget feedback is `deferred` until it shows, then `rendered`.
+9. **`ui.event` kinds:** `open`, `page`, `dismiss`, `widget_focus`.
+10. **Capabilities** `spaces` is a snapshot at `connection.ready` and on slice
+    mode change, not re-sent on every space change. `preferences` and
+    `templates` are fixed-shape placeholders.
+11. **Every endpoint down** expires a decision on the glasses ("Decision ·
+    expired", then the seed) and drops waiting decisions; one endpoint still
+    up leaves them alone.
+12. **Agent HUD** is on by default and persists (`agent_hud_enabled`). At
+    startup it comes up even before the glasses connect; the seed appears
+    when the link does. The legacy branches stay for slice mode off (D6).
+13. **Eval.** Seven new golden cases (widgets, spaces, decision-not-widget);
+    the scorer checks the requested space and widget limits.
+
 ## Slices
 
 ### D0 — the seed (contract: shell §1)
@@ -41,11 +101,11 @@ priorities, with per-endpoint queues and no global ordering.
   `queued`, contract revision 7).
 - A wearer dismiss (double-tap) holds that `documentId` out of `focus` for
   60 s unless it is a decision.
-- Glance: one rotating line. Each endpoint owns at most one item; the line
-  shows one item at a time at full width, rotating on a new token
-  (proposed 8 s); a single item does not rotate. Rotation is an in-place
-  text update. Open design question for D1: where the line sits (on the
-  seed only, or also as a strip under `focus`).
+- Glance: home-screen widgets (owner decision 2026-12-20, superseding the
+  earlier rotating line): the seed shows one widget at a time, the wearer
+  swipes between them, a widget refreshes at most every 8 s, and any
+  endpoint may own several (8 per endpoint, 24 in total). Widgets show on
+  the home screen only.
 - Verify: arbiter unit tests for every ordering rule; two mock endpoints on
   hardware contending for each space.
 

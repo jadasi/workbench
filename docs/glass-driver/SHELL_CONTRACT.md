@@ -1,8 +1,10 @@
 # Shell and seed contract
 
 STATUS: v1 — owner-reviewed (2026-12-20). Phase C5 deliverable; the owner's
-answers to the v0 open questions are in section 8. No code lands from this
-document in Phase C; Phase D builds the shell on it.
+answers to the v0 open questions are in section 8. Phase D builds the shell
+on it: D0 to D2 (seed, spaces, widgets, wire revision 8) are implemented;
+the implementation choices are listed in `PHASE_D_PLAN.md` ("Decisions
+made during D0 to D2").
 Governing direction: `INTERFACE_CHARTER.md`.
 
 The shell is not a designed app. It is the small fixed frame that

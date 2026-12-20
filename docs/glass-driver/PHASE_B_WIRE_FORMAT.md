@@ -168,6 +168,7 @@ timeout cancels the decision with no response), optional `nonce`, and
 | `title` | string | Anchored as the footer row |
 | `revision` | int ≥ 0 | Must equal envelope `revision` |
 | `dataModel` | object | Bound values resolve against it |
+| `space` | `interrupt`\|`focus`\|`glance` | Contract revision 8. Where the document lives; see "Spaces" below. Default `focus`, or `interrupt` for a `p0`/`p1` priority. Decisions are always `interrupt`. `glance` with a decision is `invalidDocument` |
 
 ## Components
 
@@ -333,8 +334,21 @@ glasses; `warnings[]` carries a `queued:` explanation). A queued document
 gets a second `ui.rendered` with `rendered` or `degraded` when it reaches
 the glasses. It can also leave the queue without showing (TTL expiry,
 queue overflow, `ui.clear`, or a fresh server session), in which case no
-second message follows. `lint[]` entries are
-`{code, severity, message, elementId?}`.
+second message follows. Contract revision 8 adds two statuses:
+
+- `deferred`: valid, but a space rule holds it back for now. A widget that
+  is not the one on the home screen, a widget refresh inside the 8 s widget
+  refresh limit (the latest content is kept and applied when the limit
+  allows), or a document the wearer dismissed less than 60 s ago. A
+  widget gets `rendered` for the same id when it shows or its refresh
+  lands. A document inside the dismiss cool-down never shows; resend it
+  after the cool-down.
+- `muted`: the wearer's preferences hide it (Phase D4). The status is
+  defined now so agents can handle it; nothing produces it yet. The agent
+  is told the effect, never the preference.
+
+A widget over a limit is `rejected` with a `space-limit` warning. `lint[]`
+entries are `{code, severity, message, elementId?}`.
 
 ### `ui.preview.result`
 
@@ -383,12 +397,33 @@ past its decision TTL is dropped with no delivery claim. The TTL is the block `t
 The queue is bounded to 8 responses per endpoint; the oldest is dropped.
 Timeout retries never close the socket.
 
+### `ui.event`
+
+Contract revision 8. A wearer action that is not a decision, sent only to
+the endpoint that owns the document. It carries no content, only what
+happened.
+
+```json
+{"type": "ui.event", "documentId": "widget-build", "kind": "open"}
+{"type": "ui.event", "documentId": "menu", "kind": "open", "elementId": "item-2"}
+```
+
+| `kind` | When |
+|---|---|
+| `open` | The wearer tapped a list row (`elementId` is the row's item id) or tapped the widget shown on the home screen |
+| `page` | The wearer turned a page of a multi-page document |
+| `dismiss` | The wearer double-tapped the document away (never sent for a decision) |
+| `widget_focus` | The wearer swiped to this widget on the home screen |
+
+Events are best-effort and never acknowledged. Document ids are the ones the
+agent sent, never the phone's scoped ids.
+
 ### `ui.capabilities`
 
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 6,
+  "contractRevision": 8,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
@@ -415,14 +450,73 @@ Timeout retries never close the socket.
     "maxImageBytes": 262144,
     "maxImagePixels": 4000000,
     "maxImageSidePx": 4096
-  }
+  },
+  "spaces": {
+    "interrupt": {"owner": "none"},
+    "focus": {"owner": "yours"},
+    "glance": {"owner": "none", "widgetsOwned": 1,
+      "maxWidgetsPerEndpoint": 8, "maxWidgetsTotal": 24,
+      "widgetRefreshMinMs": 8000}
+  },
+  "preferences": {"effect": "none",
+    "allowedSpaces": ["interrupt", "focus", "glance"]},
+  "templates": {"owned": [], "maxPerEndpoint": 32}
 }
 ```
+
+`spaces` (revision 8) reports who holds each space right now: `yours`,
+`other`, or `none`. An endpoint never learns which other endpoint holds a
+space. It is a snapshot when the message is sent, not a subscription.
+`preferences` and `templates` are placeholders with fixed shape: the
+wearer's preference effect for this endpoint (Phase D4) and the templates it
+owns (Phase D3).
 
 Lets an agent discover what the HUD supports before it renders. The phone
 sends it on every `connection.ready`, including after a resume, and again
 whenever slice mode changes. It is sent per endpoint. It carries no device
 identifiers, battery state, or user content. Limit values mirror `HudDocument`.
+
+## Spaces (contract revision 8)
+
+One display, many endpoints. A document lives in one space, strongest
+first: `interrupt` (decisions and urgent alerts, `p0`/`p1`), `focus` (the
+surface the wearer is working in), `glance` (home-screen widgets), and the
+phone's own seed underneath. Set it with `doc.space`.
+
+- A stronger space preempts a weaker one. The displaced document waits in
+  its endpoint's queue and returns when the stronger one ends.
+- Within a space the newest request from the endpoint the wearer last
+  interacted with takes the display. Everything else waits in its own
+  endpoint's queue (`queued`). A pending decision is never displaced by an
+  equal-tier request.
+- Each endpoint has its own queue (8 documents). One endpoint never fills,
+  evicts, or reorders another's.
+- A wearer dismiss (double-tap) keeps that `documentId` off the display for
+  60 s, except decisions. A render in that time is `deferred` and never
+  shows.
+- With every endpoint down, any decision on the glasses or waiting is shown
+  as expired and dropped.
+
+### Widgets (`space: "glance"`)
+
+A widget is a small document shown only on the home screen (the seed), one
+at a time, full width under the seed's chrome. Widgets belong to projects
+more than agents: one endpoint may own several. The wearer swipes up and
+down between them; nothing rotates by itself. Tap reports `ui.event open`.
+
+| Limit | Value |
+|---|---|
+| Widgets per endpoint | 8 |
+| Widgets in total | 24 |
+| Components per widget | 3, and it must fit one page: about two short lines |
+| Refresh | At most one per 8 s per widget; faster refreshes coalesce to the latest |
+| Element ids | Must not start with `seed-` |
+| Decisions | Not allowed; use `decision.request` |
+
+A widget is replaced by rendering the same `documentId` with a higher
+revision, or changed with `ui.update`. `ui.clear` removes it, and a `ttl`
+expires it. A widget that is not the one showing reports `deferred`, then
+`rendered` when the wearer swipes to it.
 
 ## Slice mode off
 
@@ -497,7 +591,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (6 as of the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 

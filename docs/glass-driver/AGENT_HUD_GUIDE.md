@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 7 (2026-12-19). This is the agent-facing guide to
+STATUS: contract revision 8 (2026-12-20). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -52,6 +52,57 @@ their children by id. Do not nest objects.
   ]
 }
 ```
+
+## Where it shows: spaces and widgets
+
+Every `hud_render` has a `space`:
+
+| `space` | Use it for | Notes |
+|---|---|---|
+| `focus` (default) | The surface the wearer is working in | One at a time; others wait |
+| `interrupt` | An urgent alert that must break in, with no question | Give it a `ttl`. Decisions are always interrupts, so use `hud_decide` |
+| `glance` | A home-screen widget | Shown only on the home screen, one at a time |
+
+`ui.capabilities.spaces` tells you who holds each space (`yours`, `other`,
+`none`), how many widgets you own, and the limits.
+
+**Make a widget.** Render with `space: "glance"`, at most 3 components that
+fit about two short lines, and ids that do not start with `seed-`. A widget
+belongs to a project: publish several, one per project or topic, each with
+its own `documentId` (up to 8 yours, 24 in all). The wearer swipes through
+them on the home screen. You cannot rotate them or pick which shows.
+
+```json
+{
+  "documentId": "widget-build",
+  "revision": 1,
+  "space": "glance",
+  "root": ["title", "value"],
+  "components": [
+    {"id": "title", "type": "text", "props": {"text": "Build"}},
+    {"id": "value", "type": "text", "props": {"text": "passing, 41 tests"}}
+  ]
+}
+```
+
+Refresh a widget with `hud_update` or a higher revision, at most once every
+8 seconds. Faster updates are coalesced to the latest and you get
+`deferred`, then `rendered` when it lands. Do not poll faster. Clear a
+widget with `ui.clear`, or give it a `ttl`.
+
+**Hear the wearer.** The phone sends `ui.event {documentId, kind,
+elementId?}` for actions that are not decisions: `open` (a list row or the
+widget was tapped), `page`, `dismiss` (the wearer double-tapped it away),
+and `widget_focus` (the wearer swiped to your widget). Answer with a
+`focus` surface if you want to open something. Events are hints, not
+acknowledgements.
+
+**If the wearer dismisses it.** A non-decision document the wearer
+double-taps away cannot return for 60 seconds; a render in that time is
+`deferred` and does not show. Do not resend it in a loop.
+
+**Do not ask in a widget.** A question is always `hud_decide`; it
+interrupts and is never a widget.
 
 ## The decision ladder
 
@@ -240,6 +291,11 @@ Every render is answered with `ui.rendered {status, warnings, lint}`.
 - `rendered`: it worked.
 - `degraded`: it rendered with changes. Read `lint`.
 - `rejected`: nothing rendered. Read `warnings` for the error code.
+- `deferred`: valid, but a space rule holds it back: a widget that is not
+  showing, a widget refresh inside the 8 s limit, or a document the wearer
+  just dismissed. Do not resend it faster.
+- `muted`: the wearer's preferences hide it. Nothing sends this yet; treat
+  it like `deferred` and do not retry.
 - `queued`: it is valid but waiting. Another document of equal or higher
   priority holds the glasses, often your own earlier one. You get
   `rendered` (or `degraded`) for the same id when it shows. Do not resend
