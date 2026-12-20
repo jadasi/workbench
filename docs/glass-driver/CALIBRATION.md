@@ -748,3 +748,25 @@ Consequences:
   `rasterFigures: true`.
 - A 32 px-tall text container renders one firmware text line.
 - Gestures keep working on multi-container pages.
+
+### C2 figure page on hardware (app 1.0.0+219 to 1.0.0+221)
+
+`figures` scenario: a full-width trend stat and a three-bar horizontal chart
+(four 288×96 image containers), a text note ticked in place 30 times at 2 s,
+and the title row.
+
+- 219–220, defect: the right lens went dark at the first draw and the link
+  dropped about 20 s later (the beep). The right lens acknowledged only two
+  of the four images, then sent nothing (no text acks, heartbeats, or status)
+  until the link timed out. In both failures the image page rebuild went
+  out about 100 ms after the ambient text page rebuild; a static run whose
+  previous page had been up for 25 s acknowledged all four images and
+  survived 74 s. Text updates and the missing container name were not the
+  cause (a text page answers every update with the same code 8).
+- 221, fixed and passed: a multi-container rebuild now waits at least 1 s
+  after the previous page rebuild, and a text or visualizer rebuild waits the
+  same after a multi-container one. Both charts rendered, all 30 ticks
+  updated the note in place, all 31 messages were acknowledged, and the link
+  stayed up. Image writes took 19–46 ms each.
+- Multi-container text upgrades now carry the container name (SDK contract)
+  as well as the id.

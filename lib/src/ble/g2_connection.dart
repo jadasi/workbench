@@ -99,6 +99,14 @@ final class G2Connection {
   // The current multi-container page, kept up to date by its in-place
   // updates so a firmware page restore re-sends what the wearer last saw
   // instead of falling back to the visualizer page.
+  // When the last page rebuild of any kind went out, and whether it was a
+  // multi-container page. A rebuild that lands while the right lens is
+  // still applying the previous one hung it on image containers and
+  // dropped the link (C2 hardware, build 219-220), so multi-container
+  // rebuilds keep [_pageRebuildGap] from the previous rebuild.
+  DateTime? _lastPageRebuildAt;
+  bool _lastRebuildWasMultiContainer = false;
+  static const Duration _pageRebuildGap = Duration(milliseconds: 1000);
   List<G2TextContainer>? _multiContainerTexts;
   List<(G2ImageContainer, Uint8List)>? _multiContainerImages;
   bool _fullPageTextIndicatorActive = false;
@@ -560,6 +568,23 @@ final class G2Connection {
   /// True while a multi-container page (C2) owns the display.
   bool get isMultiContainerPageCurrent => _multiContainerPageActive;
 
+  /// Waits until [_pageRebuildGap] has passed since the last page rebuild.
+  Future<void> _awaitPageRebuildGap() async {
+    final last = _lastPageRebuildAt;
+    if (last == null) {
+      return;
+    }
+    final wait = _pageRebuildGap - DateTime.now().difference(last);
+    if (wait > Duration.zero) {
+      await Future<void>.delayed(wait);
+    }
+  }
+
+  void _notePageRebuild({required bool multiContainer}) {
+    _lastPageRebuildAt = DateTime.now();
+    _lastRebuildWasMultiContainer = multiContainer;
+  }
+
   bool get _multiContainerPageActive {
     final generation = _multiContainerGeneration;
     return generation != null && _isDisplayGenerationCurrent(generation);
@@ -580,6 +605,12 @@ final class G2Connection {
         _isDisplayGenerationCurrent(generation) &&
         !_memoDisplayActive &&
         !_fullPageTextActive;
+    if (_lastRebuildWasMultiContainer) {
+      await _awaitPageRebuildGap();
+      if (!isCurrent()) {
+        return;
+      }
+    }
     await _sendPayload(
       G2Ids.serviceEvenHub,
       _protocol.createTextPage(''),
@@ -599,6 +630,7 @@ final class G2Connection {
       reserveFlag: true,
       shouldContinue: isCurrent,
     );
+    _notePageRebuild(multiContainer: false);
     if (!isCurrent()) {
       return;
     }
@@ -866,6 +898,12 @@ final class G2Connection {
         return;
       }
     }
+    if (_lastRebuildWasMultiContainer) {
+      await _awaitPageRebuildGap();
+      if (!isCurrent()) {
+        return;
+      }
+    }
     await _sendPayload(
       G2Ids.serviceEvenHub,
       _protocol.rebuildTextPage(
@@ -881,6 +919,7 @@ final class G2Connection {
       priority: AsyncWritePriority.high,
       shouldContinue: isCurrent,
     );
+    _notePageRebuild(multiContainer: false);
     if (!isCurrent()) {
       return;
     }
@@ -1322,12 +1361,17 @@ final class G2Connection {
         List<(G2ImageContainer, Uint8List)>.of(images);
     _fullPageTextActive = false;
     bool isCurrent() => _isDisplayGenerationCurrent(generation);
+    await _awaitPageRebuildGap();
+    if (!isCurrent()) {
+      return const <int>[];
+    }
     await _sendPayload(
       G2Ids.serviceEvenHub,
       rebuild,
       reserveFlag: true,
       shouldContinue: isCurrent,
     );
+    _notePageRebuild(multiContainer: true);
     _pageCreated = true;
     await Future<void>.delayed(const Duration(milliseconds: 750));
     final times = <int>[];
@@ -1390,9 +1434,23 @@ final class G2Connection {
     if (generation == null || !_isDisplayGenerationCurrent(generation)) {
       throw StateError('No multi-container page is current.');
     }
+    // The SDK matches text upgrades on id AND name. The single-container
+    // pages get by with the id alone, but on a page with image containers
+    // nameless upgrades dropped the right lens after about a dozen updates
+    // (C2 hardware, build 219), so multi-container upgrades carry the name.
+    String? containerName;
+    for (final t in _multiContainerTexts ?? const <G2TextContainer>[]) {
+      if (t.containerId == containerId) {
+        containerName = t.name;
+      }
+    }
     await _sendPayload(
       G2Ids.serviceEvenHub,
-      _protocol.updateContainerText(content, containerId: containerId),
+      _protocol.updateContainerText(
+        content,
+        containerId: containerId,
+        containerName: containerName,
+      ),
       reserveFlag: true,
       priority: AsyncWritePriority.high,
       shouldContinue: () => _isDisplayGenerationCurrent(generation),
