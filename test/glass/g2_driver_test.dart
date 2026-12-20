@@ -858,6 +858,17 @@ void main() {
         expect(shown, contains('log line $i'), reason: 'line $i dropped');
       }
       for (final page in sink.pages) {
+        // Every content line keeps its blank separator row (no two log
+        // lines are adjacent), and the title anchors the last row.
+        final rows = page.text.split('\n');
+        for (var r = 1; r < rows.length - 1; r++) {
+          expect(
+            rows[r].startsWith('log line') &&
+                rows[r - 1].startsWith('log line'),
+            isFalse,
+            reason: 'adjacent lines without a gap: ${page.text}',
+          );
+        }
         expect(page.text.split('\n').last, 'Log');
         expect(
           page.text.split('\n').length,

@@ -124,6 +124,22 @@ final class HudCompiler {
   /// with an ellipsis marker) according to [GlassCapabilities].
   PageLayout compile(HudDocument document, {DateTime? now}) {
     final clock = now ?? DateTime.now();
+    final packed = _compile(document, clock, keepSeparators: false);
+    if (packed.pageCount <= 1) {
+      // A document that fits on one page packs tight: dropping a separator
+      // to avoid a second page beats keeping the rhythm.
+      return packed;
+    }
+    // Already paged: keep every separator row, breaking to a new page when
+    // only the separator would fit, so each page reads the same way.
+    return _compile(document, clock, keepSeparators: true);
+  }
+
+  PageLayout _compile(
+    HudDocument document,
+    DateTime clock, {
+    required bool keepSeparators,
+  }) {
     // Decision pre-pass (design system §6): the fixed decision frame always
     // shows the agent and a countdown, and the header status strip carries
     // the high-risk tag. Only documents that contain a decision block get a
@@ -155,6 +171,15 @@ final class HudCompiler {
       // One blank separator row between top-level blocks when space allows.
       if (blockIndex != blocks.length - 1 && run.availableRows() > 1) {
         run.cursor += 1;
+      } else if (keepSeparators &&
+          blockIndex != blocks.length - 1 &&
+          run.availableRows() == 1 &&
+          run.paging &&
+          decisionStatus == null) {
+        // Only the separator would fit: start the next block on a new page
+        // instead of butting it against this one. Decision documents never
+        // page for spacing, so the decision frame keeps its packing.
+        run.newPage();
       }
     }
 
