@@ -29,7 +29,7 @@ active (`sliceMode`). If `sliceMode` is false, renders are rejected with
 | `hud_render` | Show information | `ui.render` |
 | `hud_decide` | Ask the wearer to approve or choose | `decision.request` |
 | `hud_update` | Change values on a rendered document without a rebuild | `ui.update` |
-| `hud_preview` | See a PNG and lint findings before rendering | `ui.preview` |
+| `hud_preview` | See a PNG of what the glasses will show, and lint findings, before rendering | `ui.preview` |
 
 Only `hud_decide` may carry `choice` or `confirm`. Nothing else collects a
 decision.
@@ -253,7 +253,10 @@ each `fix` and render again with a higher revision. `IMAGE_UNSTYLED` has no
 names the nearest valid prop. Do not invent props.
 
 Preview custom layouts with `hud_preview` before rendering them, at most
-once per screen. Lint catches most problems without a preview.
+once per screen. Lint catches most problems without a preview. The PNG is
+the glasses, not a mock-up: a 576×288 black canvas where black is
+see-through, firmware text is dim gray, and figures and decision frames are
+the same pixels the glasses draw. Judge it as the wearer would see it.
 
 ## Exemplars
 

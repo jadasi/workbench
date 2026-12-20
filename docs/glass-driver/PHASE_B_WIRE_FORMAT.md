@@ -109,9 +109,14 @@ a later render of the same id at revision 1 is accepted again.
 {"type": "ui.preview", "doc": {"documentId": "preview-doc", "blocks": [...]}}
 ```
 
-The phone renders through the pure-Dart preview renderer and answers with
-`ui.preview.result`; it never touches the glasses. No envelope id or
-revision: a preview is not a surface.
+The phone compiles the document with the G2 profile and answers with
+`ui.preview.result`, an image of what the G2 glasses would show: the
+decision frame for a stand-alone decision, text and image containers for a
+page with figures or pictures, and the full-page firmware text otherwise.
+It is drawn by the same planners the driver uses (design system §3), so the
+preview matches the glasses, including firmware text at its measured
+brightness. It never touches the glasses. No envelope id or revision: a
+preview is not a surface.
 
 ### `decision.request`
 
@@ -343,8 +348,9 @@ second message follows. `lint[]` entries are
 ```
 
 `png` is the rendered preview image; the glasses are never touched. Over the
-bridge it is a `data:image/png;base64,` URI (576×288), because a remote agent
-cannot open a phone path. Local tools may still return a file path.
+bridge it is a `data:image/png;base64,` URI (576×288, 8-bit grayscale of the
+glasses' 16 levels, black is see-through), because a remote agent cannot
+open a phone path. Local tools may still return a file path.
 
 ### `decision.response`
 

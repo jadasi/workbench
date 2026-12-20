@@ -28,8 +28,10 @@ limitation to apologize for.
   (cells, elements, bindings). Device-blind.
 - `lib/src/glass/page_layout.dart` — layout primitives (`CellRect`,
   `LayoutElement`, element kinds, statuses).
-- `lib/src/glass/preview/hud_preview_renderer.dart` — pure-Dart renderer:
-  layouts → monochrome pixel buffer → PNG. This is what the goldens are.
+- `lib/src/glass/preview/g2_page_preview.dart` — pure-Dart G2 preview:
+  layouts → the driver's decision-frame, figure-plan, or full-page-text path
+  → 576×288 level canvas → PNG. This is what the 17 sample goldens are (the
+  former cell-grid `hud_preview_renderer.dart` was retired in C3).
 - `lib/src/glass/preview/preview_samples.dart` — the 17-key showcase
   gallery (`previewSampleKeys`).
 - `lib/src/glass/hud_lint.dart` — design-system lint codes;
@@ -112,7 +114,7 @@ Look at `test/glass/goldens/` yourself, but these are the known defects:
 ## Workflow
 
 1. Read the three docs, `hud_tokens.dart`, `page_layout.dart`,
-   `hud_document.dart`, `hud_compiler.dart`, `hud_preview_renderer.dart`,
+   `hud_document.dart`, `hud_compiler.dart`, `g2_page_preview.dart`,
    `hud_lint.dart`, and the current goldens.
 2. Iterate fast without committing artifacts:
    `dart run tool/render_hud_preview.dart "$(mktemp -d)/hud"` writes PNGs

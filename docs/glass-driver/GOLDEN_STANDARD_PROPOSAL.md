@@ -17,7 +17,8 @@ What exists today, precisely:
   example, the home screen gains a clock and the high-risk confirm gains a
   stakes amount.
 - The old pipeline is unchanged: the 17 `HudDocument` samples, the
-  compiler, `HudPreviewRenderer`, and the committed goldens.
+  compiler, the preview renderer (now `previewG2Page`), and the committed
+  goldens.
   `tool/render_hud_preview.dart` still reports its old findings
   (`GLYPH_DROPPED`, `NO_FOOTER_ACTION`) on those samples.
 - "Zero findings" means `GlassScene.check()`: firmware limits plus the lint

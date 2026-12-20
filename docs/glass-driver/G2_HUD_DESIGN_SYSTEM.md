@@ -179,7 +179,7 @@ Wire types (additive; unknown inbound types keep today's swallow behavior):
 | `ui.render` | in | `{documentId, revision, doc}` — full tree + initial data |
 | `ui.update` | in | `{documentId, revision, patches[]}` — data-model patches by bound path / component id; maps to `updateText`/`updateImage` |
 | `ui.clear` | in | `{documentId}` — release the surface |
-| `ui.preview` | in | `{doc}` — phone renders via the Phase A preview renderer; never touches the glasses |
+| `ui.preview` | in | `{doc}` — phone renders what the G2 glasses would show (the driver's own planners); never touches the glasses |
 | `ui.preview.result` | out | `{png, lint[], budget}` |
 | `ui.rendered` | out | `{documentId, status: rendered\|degraded\|rejected, warnings[], lint[]}` |
 | `decision.request` | in | decision document (§6) |
@@ -189,11 +189,24 @@ Wire types (additive; unknown inbound types keep today's swallow behavior):
 `ui.render` is exercised in B's mock scenarios, but the split is designed now
 because changing it after agents ship payloads is expensive.
 
-`ui.preview` reuses the Phase A golden-preview renderer and
-`tool/render_hud_preview.dart`. Rasterization: pure Dart (`package:image` +
-bundled bitmap font) is the default. `dart:ui` off-screen rendering
-(`PictureRecorder` → `toImage`) under a locked phone with the foreground
-service is unverified; a test proving it must land before it may be used.
+`ui.preview` is the glasses, not a lookalike: `previewG2Page`
+(`lib/src/glass/preview/g2_page_preview.dart`) compiles the document with the
+G2 profile and takes the driver's own decision path in the driver's order: a
+stand-alone decision becomes the decision frame (`planG2DecisionPage`), a
+page with figures or pictures becomes the figure plan (`planG2Page`), and
+every other page is the full-page firmware text surface (`flattenG2Page`,
+the driver's flattener). The plan is drawn through the same `GlassScene`
+painter as the reference gallery: firmware text at L8 (`firmwareTextLevel`)
+in the Inter body face with its borders and line capacity, and image
+containers decoded from the exact BMP bytes `buildG2PlanBitmaps` sends, so
+raster pixels match to the level. A paged text document also shows the
+scrollbar thumb. The result is the 576×288, 16-level canvas written as
+`level × 17` grayscale. Preview == glass: a change to a planner changes the
+preview and the 17 sample goldens (`test/glass/goldens/`) together, and
+`tool/render_hud_preview.dart` writes the same images. Rasterization is pure
+Dart (bundled atlas faces). `dart:ui` off-screen rendering (`PictureRecorder`
+→ `toImage`) under a locked phone with the foreground service is unverified;
+a test proving it must land before it may be used.
 
 Degradation order (the compiler applies it deterministically, so output stays
 consistent):
@@ -371,8 +384,9 @@ tiles. Beyond those limits, degrade to text with a "view on phone" hint.
 
 The mechanism behind "on the fly, always looks good":
 
-- `ui.preview {doc}` → `ui.preview.result {png, lint[], budget}`. Uses the
-  Phase A golden-preview renderer; never touches the glasses. Multimodal
+- `ui.preview {doc}` → `ui.preview.result {png, lint[], budget}`. Renders
+  what the G2 glasses would show (§3: the driver's decision-frame, figure-plan,
+  and full-page-text paths); never touches the glasses. Multimodal
   agents should preview any custom composition before rendering it. B6's
   `hud_preview` tool exposes this to real agents.
 
