@@ -204,7 +204,14 @@ final class _QueuedDocument {
   _QueuedDocument(this.document, this.submittedAt);
 
   final HudDocument document;
+
+  /// When the agent submitted it. A displaced document keeps its original
+  /// time, so its lifetime never restarts when it returns.
   final DateTime submittedAt;
+
+  /// The deadline compiled from [submittedAt], resolved once on first use.
+  DateTime? deadline;
+  bool deadlineResolved = false;
 }
 
 /// One home-screen widget (the `glance` space).
@@ -300,6 +307,10 @@ final class DisplayArbiter implements HudSurface {
   /// Scoped document ids the wearer dismissed, with the time the cool-down
   /// ends. A cooled document cannot reclaim the display.
   final Map<String, DateTime> _dismissedUntil = <String, DateTime>{};
+
+  /// When each agent document was last submitted: the anchor its TTL and
+  /// decision deadline count from, however long it waited or was displaced.
+  final Map<String, DateTime> _submittedAt = <String, DateTime>{};
   final StreamController<ArbiterEvent> _events =
       StreamController<ArbiterEvent>.broadcast();
   final List<String> _recentNonceKeys = <String>[];
@@ -472,6 +483,13 @@ final class DisplayArbiter implements HudSurface {
       return HudSubmitOutcome.deferred;
     }
 
+    if (!isSeed) {
+      _submittedAt[document.documentId] = _now();
+      while (_submittedAt.length > 64) {
+        _submittedAt.remove(_submittedAt.keys.first);
+      }
+    }
+
     // Replay protection applies only to documents that carry a nonce.
     // Without one every re-render of an id shared the key `id#`, so all
     // renders after the first were dropped as duplicates (C1 hardware:
@@ -599,7 +617,10 @@ final class DisplayArbiter implements HudSurface {
     final endpoint = hudEndpointOf(document.documentId);
     _removeQueued(document.documentId);
     final queue = _queues.putIfAbsent(endpoint, () => <_QueuedDocument>[]);
-    final entry = _QueuedDocument(document, _now());
+    final entry = _QueuedDocument(
+      document,
+      _submittedAt[document.documentId] ?? _now(),
+    );
     final tier = _effectivePriority(document).index;
     // Stable: behind equal or stronger tiers, ahead of weaker ones. A
     // displaced document goes ahead of its equals so it returns first.
@@ -641,8 +662,16 @@ final class DisplayArbiter implements HudSurface {
   }
 
   bool _queuedExpired(_QueuedDocument entry, DateTime now) {
-    final ttl = entry.document.ttl;
-    return ttl != null && !now.isBefore(entry.submittedAt.add(ttl));
+    if (!entry.deadlineResolved) {
+      // The compiler folds the document and any decision block TTL into one
+      // deadline counted from the original submission.
+      entry.deadline = compiler
+          .compile(entry.document, now: entry.submittedAt)
+          .expiresAt;
+      entry.deadlineResolved = true;
+    }
+    final deadline = entry.deadline;
+    return deadline != null && !now.isBefore(deadline);
   }
 
   bool _betterQueued(_QueuedDocument a, _QueuedDocument b) {
@@ -874,7 +903,12 @@ final class DisplayArbiter implements HudSurface {
       _armedDecisionId = null;
       _consecutiveFocusSwipes = 0;
     }
-    var layout = compiler.compile(document, now: _now());
+    var layout = compiler.compile(
+      document,
+      // Count lifetimes from the original submission, so a document that
+      // waited or was displaced never gets a fresh countdown.
+      now: _submittedAt[document.documentId] ?? _now(),
+    );
     // Armed state for pixel drivers: a hold claim, or (hold reserved for a
     // future menu) two consecutive focus swipes on a decision.
     var armed = _armedDecisionId;
@@ -1716,6 +1750,9 @@ final class DisplayArbiter implements HudSurface {
           _emitEvent(next, 'widget_focus');
           refreshHome();
         }
+        return true;
+      case GestureKind.doubleTap:
+        // Already home: a rebuild here would only clear the images.
         return true;
       case GestureKind.singleTap:
         final shown = _selectedWidget;

@@ -53,21 +53,23 @@ HudDocument listDoc(String documentId) => HudDocument(
 HudDocument widgetDoc(String documentId, String text) =>
     textDoc(documentId, space: HudSpace.glance, text: text, blockId: 'v');
 
-HudDocument choiceDoc(String documentId, {HudSpace? space}) => HudDocument(
-  documentId: documentId,
-  space: space,
-  blocks: <HudBlock>[
-    HudChoiceBlock(
-      elementId: id('c'),
-      prompt: 'Send it?',
-      options: <HudChoiceOption>[
-        HudChoiceOption(optionId: id('yes'), label: 'Yes'),
-        HudChoiceOption(optionId: id('no'), label: 'No'),
+HudDocument choiceDoc(String documentId, {HudSpace? space, Duration? ttl}) =>
+    HudDocument(
+      documentId: documentId,
+      space: space,
+      ttl: ttl,
+      blocks: <HudBlock>[
+        HudChoiceBlock(
+          elementId: id('c'),
+          prompt: 'Send it?',
+          options: <HudChoiceOption>[
+            HudChoiceOption(optionId: id('yes'), label: 'Yes'),
+            HudChoiceOption(optionId: id('no'), label: 'No'),
+          ],
+          decisionId: 'd-$documentId',
+        ),
       ],
-      decisionId: 'd-$documentId',
-    ),
-  ],
-);
+    );
 
 InputEvent gesture(GestureKind kind, DateTime at) =>
     InputEvent(kind: kind, surface: InputSurface.glassTemple, occurredAt: at);
@@ -230,6 +232,72 @@ void main() {
         expect(arbiter.queuedCount, 0);
       },
     );
+
+    test('a displaced decision keeps its original deadline', () async {
+      final start = clock;
+      arbiter.submit(
+        choiceDoc(scoped('h1', 'ask'), ttl: const Duration(seconds: 30)),
+      );
+      await pump();
+      clock = start.add(const Duration(seconds: 10));
+      arbiter.submit(
+        textDoc(
+          scoped('h2', 'alert'),
+          space: HudSpace.interrupt,
+          priority: HudPriority.p0Interrupt,
+        ),
+      );
+      await pump();
+      expect(arbiter.pendingDecisionCount, 1, reason: 'still waiting');
+      // The alert clears after the decision's deadline (t0 + 30 s).
+      clock = start.add(const Duration(seconds: 35));
+      arbiter.dismiss(scoped('h2', 'alert'));
+      await pump();
+      expect(shown(), seedDocumentId, reason: 'the decision must not return');
+      expect(arbiter.pendingDecisionCount, 0);
+    });
+
+    test('a displaced decision returns with the time it had left', () async {
+      final start = clock;
+      arbiter.submit(
+        choiceDoc(scoped('h1', 'ask'), ttl: const Duration(seconds: 30)),
+      );
+      await pump();
+      clock = start.add(const Duration(seconds: 10));
+      arbiter.submit(
+        textDoc(
+          scoped('h2', 'alert'),
+          space: HudSpace.interrupt,
+          priority: HudPriority.p0Interrupt,
+        ),
+      );
+      await pump();
+      clock = start.add(const Duration(seconds: 20));
+      arbiter.dismiss(scoped('h2', 'alert'));
+      await pump();
+      expect(shown(), scoped('h1', 'ask'));
+      expect(
+        arbiter.currentLayout!.expiresAt,
+        start.add(const Duration(seconds: 30)),
+        reason: 'counted from the original submission, not from the return',
+      );
+    });
+
+    test('a queued document counts its lifetime from submission', () async {
+      final start = clock;
+      arbiter.submit(textDoc(scoped('h1', 'current')));
+      await pump();
+      arbiter.submit(
+        textDoc(scoped('h2', 'waiting'), ttl: const Duration(seconds: 30)),
+      );
+      clock = start.add(const Duration(seconds: 10));
+      arbiter.dismiss(scoped('h1', 'current'));
+      await pump();
+      expect(
+        arbiter.currentLayout!.expiresAt,
+        start.add(const Duration(seconds: 30)),
+      );
+    });
 
     test('the seed returns when an agent surface ends', () async {
       arbiter.submit(textDoc(scoped('h1', 'a')));
@@ -458,6 +526,20 @@ void main() {
         await sub.cancel();
       },
     );
+
+    test('double-tap on the home screen does nothing', () async {
+      arbiter.submit(widgetDoc(scoped('h1', 'w1'), 'first'));
+      await pump();
+      final total = renderCount() + updateCount();
+      final events = <ArbiterEvent>[];
+      final sub = arbiter.events.listen(events.add);
+      arbiter.onGesture(gesture(GestureKind.doubleTap, clock));
+      await pump();
+      expect(renderCount() + updateCount(), total, reason: 'no rebuild');
+      expect(shown(), seedDocumentId);
+      expect(events, isEmpty);
+      await sub.cancel();
+    });
 
     test('a swipe reports widget_focus to the newly shown widget', () async {
       final events = <ArbiterEvent>[];
