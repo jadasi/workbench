@@ -364,6 +364,12 @@ final class HudTemplateParams {
           'Parameter "$name" enum needs 1 to 16 values.',
         );
       }
+      if (enumRaw.any((v) => v is! String && v is! num && v is! bool)) {
+        throw HudTemplateException(
+          'params',
+          'Parameter "$name" enum values must be text, numbers or booleans.',
+        );
+      }
       enumValues = List<Object>.unmodifiable(enumRaw.cast<Object>());
     }
     num? numberOrNull(String key) {

@@ -94,6 +94,27 @@ void main() {
       expect(result.status, 'saved', reason: '${result.warnings}');
     });
 
+    test('an enum holding null or an object is rejected, never thrown', () {
+      final registry = HudTemplateRegistry();
+      for (final values in <List<Object?>>[
+        <Object?>[null, 'y'],
+        <Object?>[<String, Object?>{}],
+        <Object?>[<Object?>[]],
+      ]) {
+        final result = save(
+          registry,
+          p: <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{
+              'title': <String, dynamic>{'type': 'string', 'enum': values},
+            },
+            'required': <String>['title'],
+          },
+        );
+        expect(result.status, 'rejected', reason: '$values');
+      }
+    });
+
     test('names and versions are validated', () {
       final registry = HudTemplateRegistry();
       for (final name in <String>['Gauge', '1gauge', 'a b', 'a/b', '']) {
