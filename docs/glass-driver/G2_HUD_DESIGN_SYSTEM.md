@@ -236,7 +236,7 @@ budget is exhausted.
 | `timeline` | `events[{t, label, emphasis}]`, `window` | C |
 | `daystrip` | calendar blocks for a time range | C |
 | `qr` | `data` | C |
-| `image` | `src` (PNG/JPEG), `fit` | C; dithered; lint marks it unstyled |
+| `image` | `src` (PNG/JPEG data URI), `alt`, `fit` | C2, contract revision 6; dithered; lint marks it unstyled (`IMAGE_UNSTYLED`). Limits and rejection codes: `PHASE_B_WIRE_FORMAT.md` |
 
 Multiple series are separated by intensity (`primary`, `secondary`, `rule`)
 and by dash pattern, never by colour.
@@ -330,7 +330,8 @@ validator can.
    `rect`, `arc`, `path`, `label`) in a tile's coordinate space, token styles
    only, lint budget applied. Tagged custom in telemetry so the catalog's
    gaps are visible. (Schema slot reserved in B, rejected `NOT_YET_SUPPORTED`.)
-7. Real imagery only: `image`.
+7. Real imagery only: `image` (C2: a PNG or JPEG data URI the wearer needs to
+   see, with required `alt` text; never for data).
 
 Custom becomes premade: a custom layout saved as a template has a name, a
 params schema, a composition body, and a version. It must pass lint to be
@@ -372,6 +373,8 @@ code):
 - `STALE_REVISION`: an `ui.update`/`ui.render` revision older than or equal
   to the last applied revision for that `documentId` (dropped, warning to the
   sender)
+- `IMAGE_UNSTYLED`: an `image` component (warning, always; the one raster
+  outside house style, dithered and unmarked)
 
 Reference gallery: the adopted standard is the 24-screen `GlassScene`
 gallery in `test/glass/goldens/scenes/`, rendered at 576×288 and levels

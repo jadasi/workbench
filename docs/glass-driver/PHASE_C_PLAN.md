@@ -12,15 +12,15 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 |---|---|---|
 | C0 bridge wiring | Done, hardware-free | `hud_bridge_router.dart`, `voice_websocket_hud_bridge.dart`, tests `hud_bridge_*`, `voice_websocket_hud_test.dart` |
 | C1 hardware validation | Passed on 217 except the formal connect/disconnect preflight (item 1) | `CALIBRATION.md` § C1 |
-| C2 image path | In progress: multi-container pages qualified (P23); figure rasters live on G2 | `g2_page_plan.dart`, `hud_figure_raster.dart`, CALIBRATION P23 |
+| C2 image path | In progress: multi-container pages qualified (P23); figure rasters live on G2; `image` component landed hardware-free (contract revision 6), hardware check pending | `g2_page_plan.dart`, `hud_figure_raster.dart`, `hud_image_source.dart`, `hud_image_raster.dart`, CALIBRATION P23 |
 | C3 token finalization | Owner-gated; C1 findings are in | — |
 | C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
 | C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |
-| C4d eval | Offline layer done (50 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
+| C4d eval | Offline layer done (53 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
 | C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
 
-Contract revision is 5.
+Contract revision is 6.
 
 C4d model baseline (2026-12-19, local Qwen4-35B-A3B, IQ4_XS, OpenAI-compatible
 server, temperature 0, 2 repairs, contract revision 5):
@@ -71,7 +71,7 @@ Phase C closes the three gaps Phase B deliberately left open:
    exercised in-process and by the mock server.
 2. Real-hardware validation was deferred out of Phase B by design.
 3. The image path (tiles/cards packing, decision subject raster, figure
-   rasters) has no `HudImageBlock` yet.
+   rasters) had no `HudImageBlock`; it landed in contract revision 6.
 4. Nothing tells a real model how to use the catalog well. Generative UI is
    only as good as the model's ability and instructions to use it, and today
    the decision ladder (design system §7) exists only as prose.
@@ -182,7 +182,8 @@ a local record; repo copies use generic placeholders).
 The raster machinery Phase B reserved schema slots for:
 
 - `HudImageBlock` (wire type + codec + compiler support; previously rejected
-  with `NOT_YET_SUPPORTED`).
+  with `NOT_YET_SUPPORTED`). **Landed, contract revision 6** (hardware-free;
+  see "Image component" below).
 - Tile/card packing: 2×2 tile grid from the design system, packed into the
   `img-10` container family with the proven fragment discipline (single owner
   per container — the pulse race lesson is a hard rule here).
@@ -194,6 +195,44 @@ The raster machinery Phase B reserved schema slots for:
 - Image transfer stays on 0/40 ms pacing with LZ4 mode 2; non-image writes
   keep the 8 ms default.
 - `updateImage` remains in-place-only with `rejectedTooLarge` rejection.
+
+### Image component (landed in contract revision 6)
+
+Charter contract: this change extends the **catalog** (a new Tier 2
+component) and the **wire** (new props, rejection codes, capabilities
+limits). It adds no screen and no fork interface.
+
+- Wire `image {src, alt, fit}`: `src` is a PNG or JPEG data URI only (no
+  network fetch), `alt` is required, `fit` is `contain` (default) or `cover`.
+- Safety limits, enforced at parse time before any decode: 256 KiB of image
+  data (`maxImageBytes` 262144), 4,000,000 source pixels, 4096 px per side,
+  at most 4 images per document, `alt` at most 80 characters. The limits come
+  from the G2 image budget (at most four 288×144 containers, ~20 KB each)
+  and a decoded-pixel bound: 4,000,000 pixels keeps the raster isolate's
+  transient buffers (decoded image, RGBA copy, luminance) near 40 MB. Width and height are read
+  by hand from the PNG `IHDR` and JPEG `SOFn`; a PNG `IDAT` stream is dry
+  inflated into a counting sink so a small file cannot expand past the
+  declared size. Rejections have their own wire codes (`invalidImageSource`,
+  `imageTooLarge`, `invalidImageFormat`, `imageDimensionsExceeded`).
+- Decode and raster (`hud_image_raster.dart`, pure Dart `package:image`, MIT):
+  explicit PNG/JPEG decoder, first frame only, luminance with alpha over
+  black, area-average shrink or bilinear enlarge, then Floyd–Steinberg to 16
+  levels. This is the only dithering the design system allows. It runs inside
+  `rasterizeG2PlanInIsolate`; the planner never decodes. A body that fails to
+  decode shows its `alt` text instead of a blank container.
+- Compiler: four rows (128 px), full width, with the alt text as the text
+  fallback; one row on drivers without raster figures.
+- Planner: a `contain` picture gets a container sized to the fitted picture
+  and centered (a 4:3 picture needs one container, not two); `cover` fills the
+  area and splits at 288 px. Pictures share the four-container budget with
+  figures. Over budget, on a decision page, or on a text-only driver, the alt
+  text shows. The driver reuses the last paint across in-place text ticks
+  (`G2PagePlan.bitmapKey`) so a ticking note does not re-decode the picture.
+- Lint: `IMAGE_UNSTYLED` (warning, every image).
+- Eval: three offline picture cases (53 total).
+- Open: validate an image page on the Pixel/G2 pair (decode time, transfer
+  time at 0/40 ms pacing, and how a dithered picture reads at 16 levels),
+  then record it in `CALIBRATION.md`. Not yet done.
 
 ## C3 — token finalization and golden review (owner-gated)
 
@@ -394,7 +433,8 @@ debug APKs.
 - The C1 checklist above passes on the Pixel/G2 pair with no capture
   regression, and blank-page behavior is characterized.
 - `HudImageBlock`, tile packing, decision subject raster, and the first
-  figure rasters render on hardware with goldens.
+  figure rasters render on hardware with goldens. (`HudImageBlock` has landed
+  in code; its hardware check is open.)
 - Tokens are final and goldens are owner-reviewed.
 - The agent contract (C4a) is checked in with a generated tool schema. The
   offline eval layer is green. A recorded model baseline shows zero

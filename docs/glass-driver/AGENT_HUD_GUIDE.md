@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 5 (2026-12-19). This is the agent-facing guide to
+STATUS: contract revision 6 (2026-12-19). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -72,7 +72,9 @@ Work down this list and stop at the first match.
    `progress`.
 9. **State of something?** Use `status`, with one of `neutral`, `active`,
    `success`, `warning`, `critical`.
-10. **Anything else?** Use `text`. Plain text is a good answer.
+10. **A picture the wearer needs to see?** Use `image`, only when you were
+    given the picture. See Pictures. Never use it for data.
+11. **Anything else?** Use `text`. Plain text is a good answer.
 
 Prefer `data` over choosing a chart type yourself. Choosing the wrong chart
 is the most common failure in generated charts, and `data` lets the phone
@@ -133,7 +135,41 @@ degraded, and the lint finding tells you which.
 | `footer` | Gesture hints, source, freshness | The screen has no gestures and no source | `hints` `[{gesture, label}]` |
 | `badge` | A count | The count is the main content (use `data`) | `count`, `label` |
 | `stat`, `spark`, `line`, `bar` | You must fix the figure yourself | A `data` shape fits | `bar` ≤12 bars, `line` ≤3 series; charts need ≥3 points (bars ≥2) |
+| `image` | The wearer needs to see a picture you were given | Showing data (use `data`), decoration, or you have no picture | `src` (`data:image/png;base64,…` or `data:image/jpeg;base64,…`, ≤256 KiB, ≤4,000,000 px, ≤4096 px a side), `alt` (required, ≤80 characters), `fit` (`contain` default or `cover`); ≤4 per document |
 | `stack`, `row`, `tiles`, `card` | A real layout need | Decoration | `row` has 2 children and a `split`; `tiles` has 1–4 |
+
+## Pictures
+
+Use `image` only for a picture the wearer needs to see, such as a sketch, a
+label, or a photo they asked for. For anything with numbers, use `data` or a
+figure: figures are drawn in house style and stay crisp; a picture of a
+chart does not.
+
+- `src` is a `data:image/png;base64,…` or `data:image/jpeg;base64,…` URI.
+  The phone never fetches a URL, so a URL is rejected.
+- Keep it small. The display shows at most 576×128 pixels of picture and 16
+  grey levels, so a picture larger than about 600×300 pixels only costs
+  upload time. The hard limits are 256 KiB of image data, 4,000,000
+  pixels, and 4096 pixels on a side. Anything over a limit is rejected
+  before it is decoded.
+- `alt` is required. It is the text fallback on text-only glasses and when a
+  screen already has four image containers, and the wearer sees it if the
+  picture cannot be decoded. Write what the picture shows in a few words.
+- `fit: "contain"` (default) shows the whole picture. `fit: "cover"` fills
+  the area and crops the overflow. The picture is converted to grey and
+  dithered; dark areas disappear on the display, so avoid pictures that are
+  mostly black.
+- Every `image` gets the lint warning `IMAGE_UNSTYLED`: it is the one thing
+  that does not follow the house style. That is expected, not a defect.
+- A picture uses image containers and arrives slowly. Send it once, and
+  update text around it with `hud_update` instead of re-rendering.
+- A screen that holds a decision stays text only, so a picture on it shows
+  its `alt` text. A picture is not patched in place: re-render with a larger
+  `revision` to change it.
+
+Rejections name their reason: `invalidImageSource` (not a PNG or JPEG data
+URI), `imageTooLarge`, `invalidImageFormat` (not a valid PNG or JPEG), and
+`imageDimensionsExceeded`.
 
 ## Decisions (`hud_decide`)
 

@@ -189,6 +189,7 @@ is supported on `text` components only — binding any other type is
 | `spark` | `series`, `label`, `range` |
 | `line` | `series`, `xLabel`, `yLabel` |
 | `bar` | `bars`, `orientation` |
+| `image` | `src`, `alt`, `fit` |
 | `stack` | `children` |
 | `row` | `split`, `children` |
 | `tiles` | `children` |
@@ -200,6 +201,52 @@ is supported on `text` components only — binding any other type is
 Enums: `status.state` is `neutral|active|success|warning|critical`;
 `text.style` is `title|body|caption|mono`; `confirm.risk` is `low|high`
 (high risk requires hold-to-focus before a tap can answer).
+
+### `image` (contract revision 6)
+
+`image {src, alt, fit}` shows a picture. It is a pinned block, not a
+composition, and the only component whose payload is binary.
+
+| Prop | Rule |
+|---|---|
+| `src` | Required. Exactly `data:image/png;base64,<payload>` or `data:image/jpeg;base64,<payload>`. No URL is ever fetched. |
+| `alt` | Required, non-blank, at most 80 characters, no control characters. The text fallback for text-only drivers, for a page past its four image containers, and for a body that cannot be decoded. |
+| `fit` | Optional. `contain` (default) scales the whole picture into the area; `cover` fills it and center-crops. |
+
+Agent bytes are bounded at parse time, before anything is decoded. The
+parser checks, in this order: the data-URI prefix; the base64 text length;
+base64 validity; the decoded size; the magic bytes against the declared
+type; the width and height read by hand from the PNG `IHDR` or the first
+JPEG `SOF0`/`SOF1`/`SOF2` header (JPEG segments are walked with bounds
+checks; arithmetic and lossless JPEG are refused); and for a PNG, a dry
+inflate of the `IDAT` stream into a counting sink that stops at the size the
+header allows (so a small file cannot expand into a huge buffer). Decoding
+happens later, only in the raster step, in a background isolate.
+
+| Limit | Value | `ui.capabilities` key |
+|---|---|---|
+| Decoded image bytes | 262144 (256 KiB) | `maxImageBytes` |
+| Source pixels | 4000000 | `maxImagePixels` |
+| Source width or height | 4096 | `maxImageSidePx` |
+| `image` components per document | 4 | `maxImageBlocks` |
+| `alt` characters | 80 | `maxImageAltCharacters` |
+
+Rejections use their own wire codes and fixed messages that never echo the
+payload: `invalidImageSource` (not a PNG or JPEG data URI, or bad base64),
+`imageTooLarge`, `invalidImageFormat` (bad header, a type that does not match
+the declared MIME, an `IDAT` stream that expands beyond its declared size, or
+an unsupported JPEG kind), and `imageDimensionsExceeded`. A missing or blank
+`alt` or `src` is `malformed`; an unknown `fit` or prop is `unknownProp`; an
+over-long `alt` or a fifth image is `invalidDocument`.
+
+On the G2 the page planner gives a `contain` picture an image container the
+size of the fitted picture, centered in its four-row (128 px) area, so a 4:3
+picture needs one 288 px container instead of two. A `cover` picture fills the
+area and splits across two containers at 288 px. The raster converts to
+luminance (alpha over black), fits, and dithers to 16 levels with
+Floyd–Steinberg, the only dithering the design system allows. Lint marks every
+`image` `IMAGE_UNSTYLED` (a warning). `bind` is not supported on `image`, and
+`ui.update` cannot patch it: re-render with a larger revision.
 
 ### Compositions (C4b)
 
@@ -329,11 +376,11 @@ Timeout retries never close the socket.
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 1,
+  "contractRevision": 6,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
-    "spark", "line", "bar", "stack", "row", "tiles", "card"],
+    "spark", "line", "bar", "image", "stack", "row", "tiles", "card"],
   "display": {
     "widthPx": 576,
     "heightPx": 288,
@@ -350,7 +397,12 @@ Timeout retries never close the socket.
     "maxListItems": 32,
     "maxLineSeries": 3,
     "maxBarEntries": 12,
-    "maxContainerDepth": 3
+    "maxContainerDepth": 3,
+    "maxImageBlocks": 4,
+    "maxImageAltCharacters": 80,
+    "maxImageBytes": 262144,
+    "maxImagePixels": 4000000,
+    "maxImageSidePx": 4096
   }
 }
 ```
@@ -398,6 +450,10 @@ Nothing is rendered.
 | `invalidDocument` | Structure parsed but document validation rejected it |
 | `documentIdMismatch` | Envelope `documentId` differs from the document's |
 | `revisionMismatch` | Envelope `revision` differs from the document's |
+| `invalidImageSource` | `image` `src` is not a `data:image/png|jpeg;base64,` URI, or its base64 is invalid |
+| `imageTooLarge` | `image` payload is larger than 256 KiB |
+| `invalidImageFormat` | `image` bytes are not a well-formed PNG or JPEG of a supported kind |
+| `imageDimensionsExceeded` | `image` declares more than 4,000,000 pixels or 4096 pixels on a side |
 
 ## Lint codes
 
@@ -407,13 +463,14 @@ codes (severity `warning` unless noted):
 `MULTIPLE_FOCUS`, `LIT_BUDGET`, `TRUNCATED`, `GLYPH_DROPPED`,
 `CONTAINER_BUDGET`, `FIGURE_DENSITY`, `RAW_STYLE`, `DECISION_EMBEDDED`,
 `NO_FOOTER_ACTION`, `IMAGE_UPDATE_RATE`, `STALE_REVISION`,
-`CHART_UNWARRANTED`, `DUPLICATE_STATUS`.
+`CHART_UNWARRANTED`, `DUPLICATE_STATUS`, `IMAGE_UNSTYLED`.
 
 `CHART_UNWARRANTED` (document level): a `spark` with fewer than 3 samples, a
 `line` whose every series has fewer than 3 points, or a `bar` with fewer than
 2 bars. `DUPLICATE_STATUS` (document level): two `status` components with the
 same label (trimmed, case-insensitive), or a `status` whose label equals the
-header title.
+header title. `IMAGE_UNSTYLED` (document level): every `image` component. It is
+informational: it always appears and never makes a document invalid.
 
 Each lint entry may also carry these optional fields (additive; absent when
 not applicable, so older consumers are unaffected):
@@ -426,7 +483,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports `contractRevision` 2.
+`ui.capabilities` reports `contractRevision` 6.
 
 ## Validation harness
 
