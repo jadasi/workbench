@@ -689,7 +689,29 @@ needs an explicit `-s <android-serial>`. The mock now waits for
   only about five minutes of app lines under audio logging. Later runs
   stream the app log to a file.
 
-Still open in C1: blank-page reliability under many rebuilds, and the
-speech-pipeline regression check (run together, with the log streamed).
+### C1 round 4 (app 1.0.0+216 to 1.0.0+217)
+
+- 216, defect fixed in 217: the arbiter's replay protection keyed every
+  submission on `documentId#nonce`, so plain `ui.render` documents (no
+  nonce) all shared `id#` and every re-render after the first was ignored
+  (119 of 120). Only nonce-bearing documents are deduped now; revision
+  ordering stays in the wire layer.
+- 217, passed: `stress` scenario, 120 full page rebuilds at 1 s alternating
+  two layouts (a card and a six-line paged log) on one document id. All 120
+  acknowledged `rendered`; no duplicate drops, render rejections, or write
+  failures; the wearer saw no blank or near-white page and the page changed
+  every time. This closes the B0b blank-page concern for this rate and
+  firmware.
+- 217, speech pipeline during the same window (app log streamed to a
+  temporary file, deleted after analysis): four VAD turns, VAD end to
+  transcription queued in 5–6 ms, STT decode 1.6–3.7 s for 11.8–17.1 s
+  windows (round 3 without HUD writes: 1.8–2.9 s for 15–18 s windows), no
+  capture gap over the 5 s summary interval, and conversation analysis
+  queued independently. The glass path did not wait on or block the speech
+  pipeline.
+
+C1 status: every checklist item passed on 1.0.0+217 except item 1, the
+formal audio-test connect/disconnect preflight, which was not run as part of
+these HUD rounds.
 Open contract question: a queued render currently sends no `ui.rendered`;
 a `queued` status would need a contract revision.
