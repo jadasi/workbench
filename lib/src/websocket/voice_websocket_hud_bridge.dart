@@ -49,9 +49,13 @@ final class VoiceWebSocketHudBridge
   /// Attaches the slice runtime's arbiter (slice mode on) or detaches it.
   void attachArbiter(DisplayArbiter? arbiter) => router.attachArbiter(arbiter);
 
-  /// Re-sends `ui.capabilities` to every ready endpoint (the wearer's
-  /// preferences or the loaded templates changed).
+  /// Re-sends `ui.capabilities` to every ready endpoint (the loaded
+  /// templates changed).
   void refreshCapabilities() => router.refreshCapabilities();
+
+  /// The wearer changed a display preference: withdraw what may no longer
+  /// show and announce the new effect to every ready endpoint.
+  void preferencesChanged() => router.preferencesChanged();
 
   @override
   void hudEnvelope(String endpointId, Map<String, dynamic> envelope) =>

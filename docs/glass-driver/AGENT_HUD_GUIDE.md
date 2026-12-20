@@ -375,7 +375,11 @@ Every render is answered with `ui.rendered {status, warnings, lint}`.
   turned off for you). It is not shown later. Do not retry in a loop; the
   `preferences` field of `ui.capabilities` says what can show right now.
   A `deferred` during the wearer's quiet hours also means "not now": send it
-  again later if it still matters.
+  again later if it still matters. These can also arrive for a document
+  that was already showing: when the wearer mutes you or quiet hours start,
+  the phone removes your surfaces and widgets and tells you per
+  `documentId`. Nothing comes back by itself; render again when
+  `ui.capabilities` says the effect lifted.
 - `queued`: it is valid but waiting. Another document of equal or higher
   priority holds the glasses, often your own earlier one. You get
   `rendered` (or `degraded`) for the same id when it shows. Do not resend

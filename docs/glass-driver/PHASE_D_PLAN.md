@@ -125,17 +125,23 @@ Each slice names the fixed-floor contract it extends (charter rule).
    `writeHudDocument`) restricted to the exact names
    `workbench-hud-templates.json` and
    `workbench-template-candidate-<slug>.json`, JSON with `version: 1`, at
-   most 2.6 million characters. **They are not compile-verified here**
-   (no Android build was run): build once and run the shared-folder flow on
-   the device before relying on the mirror.
+   most 2.6 million characters. The Kotlin compiles
+   (`./gradlew :app:compileDebugKotlin`, no APK built), but the
+   shared-folder flow has not run on a device: run it once (choose a folder,
+   save a template, check the mirror file, delete the app-private copy,
+   restart) before relying on the mirror.
 8. **Preferences semantics.** Mute and a disallowed space report `muted`;
    quiet hours report `deferred` and only `interrupt` shows during them.
    A decision is always allowed. Nothing is queued or replayed after a
-   preference lifts, a hidden document does not use up its revision, and
-   `ui.update` to a document already showing is not gated. Capabilities
-   carry only the effect (`none`, `restricted`, `quietHours`, `muted`) and
-   the spaces that can show now; they are re-sent when the wearer changes a
-   setting, not when a quiet-hours boundary passes (no timer).
+   preference lifts, and a hidden document does not use up its revision.
+   Preferences also act on what is already showing: on a setting change
+   and on a 30 s check while the HUD is on, the router removes the
+   endpoint's non-decision documents (current, queued, widgets) that may no
+   longer show, via the agent-clear path (no cool-down, no `ui.event`),
+   tells the agent `muted`/`deferred` per id and forgets its revision. The
+   check also re-sends capabilities when an endpoint's effect changed, so a
+   quiet-hours boundary is announced within 30 s. A quiet-hours end
+   restores nothing: agents send again.
 9. **Telemetry keys** (see shell contract §5): by template name only, per
    contract revision, so a revision bump restarts candidate counting.
 10. **Save and delete work with slice mode off** (they only touch storage);

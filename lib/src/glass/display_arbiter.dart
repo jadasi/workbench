@@ -839,6 +839,49 @@ final class DisplayArbiter implements HudSurface {
     }
   }
 
+  /// Removes every non-decision document (queued, widget, or current) that
+  /// passes [shouldRemove], and returns the removed documents.
+  ///
+  /// This is the agent-clear path, not a wearer dismiss: no cool-down starts
+  /// and no `ui.event dismiss` is emitted. The bridge router uses it when the
+  /// wearer's preferences stop an endpoint's documents from showing (a mute,
+  /// a hidden space, quiet hours). A decision is never removed.
+  List<HudDocument> removeDocumentsWhere(
+    bool Function(HudDocument document) shouldRemove,
+  ) {
+    if (_disposed) {
+      return const <HudDocument>[];
+    }
+    bool removable(HudDocument document) =>
+        document.documentId != seedDocumentId &&
+        !document.hasDecision &&
+        shouldRemove(document);
+    final removed = <HudDocument>[];
+    // Queued first, so dismissing the current document cannot promote a
+    // queued document that is about to go as well.
+    for (final queue in _queues.values) {
+      for (final queued in queue.where((q) => removable(q.document))) {
+        removed.add(queued.document);
+      }
+      queue.removeWhere((queued) => removable(queued.document));
+    }
+    _queues.removeWhere((_, queue) => queue.isEmpty);
+    for (final entry in _widgets.entries.toList()) {
+      if (removable(entry.value.document)) {
+        removed.add(entry.value.document);
+        _removeWidget(entry.key, refresh: false);
+      }
+    }
+    final current = _currentDocument;
+    if (current != null && removable(current)) {
+      removed.add(current);
+      dismiss(current.documentId);
+    } else if (current?.documentId == seedDocumentId) {
+      refreshHome();
+    }
+    return removed;
+  }
+
   // --- Expiry -----------------------------------------------------------------
 
   /// Expires the current document (and prunes expired queue entries) at

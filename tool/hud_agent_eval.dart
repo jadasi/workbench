@@ -362,10 +362,14 @@ HudEvalResult _scoreTemplateCall(
   final componentChoiceOk =
       !isSave ||
       (types.every(allowed.contains) && c.requiredTypes.every(types.contains));
-  final space = input['space'];
-  final spaceOk = !isSave && toolName != hudEvalRenderTemplate
-      ? true
-      : (space ?? c.expectedSpace ?? 'focus') == (c.expectedSpace ?? 'focus');
+  // A save asks for its space explicitly; a render may leave it to the
+  // template's default, which is the saved template's own `space`.
+  final templateSpace = c.template?['space'];
+  final requested = isSave
+      ? input['space']
+      : input['space'] ?? templateSpace;
+  final spaceOk =
+      (requested ?? 'focus') == (c.expectedSpace ?? 'focus');
   return HudEvalResult(
     caseId: c.id,
     schemaValid: schemaValid,

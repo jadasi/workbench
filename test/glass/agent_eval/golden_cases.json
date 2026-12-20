@@ -3289,6 +3289,7 @@
   ],
   "maxComponents": 2,
   "riskHigh": false,
+  "expectedSpace": "glance",
   "template": {
    "name": "trend-card",
    "version": 1,

@@ -450,7 +450,7 @@ base class WearableController extends ChangeNotifier
     _sharedAudioExportStore.addListener(_sharedStorageChanged);
     _runtime = AppRuntimeCoordinator(log: addLog);
     _hudShell = HudShellState(
-      onPreferencesChanged: () => _hudBridge.refreshCapabilities(),
+      onPreferencesChanged: () => _hudBridge.preferencesChanged(),
       onChanged: _safeNotify,
       log: (message) => addLog('Glass HUD', message),
     );

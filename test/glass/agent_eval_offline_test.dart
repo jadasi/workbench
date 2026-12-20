@@ -121,6 +121,30 @@ void main() {
       expect(r.passed, isFalse);
     });
 
+    test('a widget template saved without its space fails', () {
+      final c = byId('template-save-02');
+      final input = deepCopy(c.reference)..remove('space');
+      final r = scoreHudToolCall(c, toolName: hudEvalTemplateSave, input: input);
+      expect(r.spaceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('a render of a widget template may inherit its space', () {
+      final c = byId('template-render-03');
+      final r = scoreHudToolCall(
+        c,
+        toolName: hudEvalRenderTemplate,
+        input: deepCopy(c.reference),
+      );
+      expect(r.spaceOk, isTrue);
+      final moved = deepCopy(c.reference)..['space'] = 'focus';
+      expect(
+        scoreHudToolCall(c, toolName: hudEvalRenderTemplate, input: moved)
+            .spaceOk,
+        isFalse,
+      );
+    });
+
     test('a render of the wrong template name fails', () {
       final c = byId('template-render-01');
       final input = deepCopy(c.reference)..['template'] = 'other';

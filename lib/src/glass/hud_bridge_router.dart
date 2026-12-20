@@ -113,6 +113,16 @@ final class HudBridgeRouter {
   int _nextToken = 0;
   int _nextSession = 0;
 
+  /// How often preferences are re-evaluated while the HUD is on: a quiet
+  /// hours boundary passing removes or restores what may show.
+  static const Duration preferenceCheckInterval = Duration(seconds: 30);
+
+  Timer? _preferenceTimer;
+
+  /// The `ui.capabilities` preference signature each ready endpoint last
+  /// heard, so a tick re-sends only when the effect changed.
+  final Map<String, String> _announcedEffects = <String, String>{};
+
   DisplayArbiter? _arbiter;
   StreamSubscription<ArbiterRender>? _renderSub;
   StreamSubscription<ArbiterDecision>? _decisionSub;
@@ -138,7 +148,13 @@ final class HudBridgeRouter {
     _decisionSub = null;
     _eventSub = null;
     _arbiter = arbiter;
+    _preferenceTimer?.cancel();
+    _preferenceTimer = null;
     if (arbiter != null) {
+      _preferenceTimer = Timer.periodic(
+        preferenceCheckInterval,
+        (_) => tickPreferences(),
+      );
       _renderSub = arbiter.renders.listen(_routeRender);
       _decisionSub = arbiter.decisions.listen(_routeDecision);
       _eventSub = arbiter.events.listen(_routeEvent);
@@ -277,6 +293,78 @@ final class HudBridgeRouter {
     }
   }
 
+  /// The wearer changed a preference: documents that may no longer show
+  /// leave the glasses, and every ready endpoint hears the new effect.
+  void preferencesChanged() {
+    applyPreferences();
+    refreshCapabilities();
+  }
+
+  /// Called every [preferenceCheckInterval] while the HUD is on, and by tests
+  /// with a controlled clock. Removes documents a quiet-hours start now
+  /// holds back and re-sends capabilities to endpoints whose effect changed.
+  /// A quiet-hours end restores nothing by itself: agents send again.
+  void tickPreferences() {
+    if (_disposed) {
+      return;
+    }
+    applyPreferences();
+    for (final endpointId in _readyEndpoints.toList(growable: false)) {
+      if (_announcedEffects[endpointId] != _effectSignature(endpointId)) {
+        _sendCapabilities(endpointId);
+      }
+    }
+  }
+
+  /// Removes, for [onlyEndpointId] or every endpoint, the non-decision
+  /// documents the wearer's preferences no longer let show: the current
+  /// surface, queued documents, and home-screen widgets. The owning agent
+  /// hears `ui.rendered` `muted` or `deferred` for each. Nothing else about
+  /// the document is remembered, so it can be sent again later.
+  void applyPreferences([String? onlyEndpointId]) {
+    final arbiter = _arbiter;
+    final prefs = preferences;
+    if (_disposed || arbiter == null || prefs == null) {
+      return;
+    }
+    for (final entry in _tokens.entries.toList(growable: false)) {
+      final endpointId = entry.key;
+      if (onlyEndpointId != null && endpointId != onlyEndpointId) {
+        continue;
+      }
+      final prefix = '${entry.value}$hudScopeSeparator';
+      final verdicts = <String, HudPreferenceVerdict>{};
+      final removed = arbiter.removeDocumentsWhere((document) {
+        if (!document.documentId.startsWith(prefix)) {
+          return false;
+        }
+        final verdict = prefs.verdictFor(endpointId, document);
+        if (verdict == HudPreferenceVerdict.allow) {
+          return false;
+        }
+        verdicts[document.documentId] = verdict;
+        return true;
+      });
+      final session = _endpoints[endpointId]?.session;
+      for (final document in removed) {
+        final verdict = verdicts[document.documentId];
+        if (session != null && verdict != null) {
+          session.withhold(
+            document.documentId.substring(prefix.length),
+            verdict,
+          );
+        }
+      }
+    }
+  }
+
+  String _effectSignature(String endpointId) {
+    final effect = preferences?.effectFor(endpointId);
+    return effect == null
+        ? 'none'
+        : '${effect.effect}|${effect.allowedSpaces.join(',')}';
+  }
+
   /// Previews and the template store never touch the glasses, so they work
   /// with slice mode off. Everything else needs the arbiter.
   static bool _worksWithoutArbiter(Object? type) =>
@@ -305,6 +393,7 @@ final class HudBridgeRouter {
       return;
     }
     attachArbiter(null);
+    _preferenceTimer?.cancel();
     _disposed = true;
     final endpoints = _endpoints.values.toList(growable: false);
     _endpoints.clear();
@@ -373,6 +462,7 @@ final class HudBridgeRouter {
   }
 
   void _sendCapabilities(String endpointId) {
+    _announcedEffects[endpointId] = _effectSignature(endpointId);
     _outbound.sendFeedback(
       endpointId,
       hudCapabilitiesJson(

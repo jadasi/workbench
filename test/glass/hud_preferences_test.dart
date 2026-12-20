@@ -361,12 +361,139 @@ void main() {
       expect((caps['preferences']! as Map)['effect'], 'muted');
     });
 
-    test('ui.update to a document already showing is not gated', () async {
+    test('muting removes what the endpoint already shows', () async {
+      await send('ep-a', cardRenderJson());
+      expect(arbiter.currentDocument, isNotNull);
+      outbound.feedback.clear();
+      prefs.set('ep-a', const HudEndpointPreferences(muted: true));
+      router.preferencesChanged();
+      await Future<void>.delayed(Duration.zero);
+      expect(arbiter.currentDocument, isNull);
+      final rendered = outbound.of('ep-a', 'ui.rendered').single;
+      expect(rendered['documentId'], 'status-card');
+      expect(rendered['status'], 'muted');
+      // The agent is told nothing but the effect, and no wearer dismiss
+      // event or cool-down follows an agent-side removal.
+      expect(outbound.of('ep-a', 'ui.event'), isEmpty);
+      prefs.set('ep-a', const HudEndpointPreferences());
+      outbound.feedback.clear();
+      await send('ep-a', cardRenderJson());
+      expect(statuses('ep-a'), isNot(contains('deferred')));
+      expect(statuses('ep-a'), isNot(contains('rejected')));
+      expect(arbiter.currentDocument, isNotNull);
+    });
+
+    test('muting removes the endpoint\'s widgets and queued documents',
+        () async {
+      await send('ep-a', widgetRenderJson(documentId: 'w1', title: 'A', value: 'x'));
+      await send('ep-a', widgetRenderJson(documentId: 'w2', title: 'B', value: 'y'));
+      await send('ep-a', cardRenderJson(documentId: 'first'));
+      await send('ep-a', cardRenderJson(documentId: 'second'));
+      expect(arbiter.widgetCountFor('h1'), 2);
+      outbound.feedback.clear();
+      prefs.set('ep-a', const HudEndpointPreferences(muted: true));
+      router.preferencesChanged();
+      await Future<void>.delayed(Duration.zero);
+      expect(arbiter.widgetCountFor('h1'), 0);
+      expect(arbiter.currentDocument, isNull);
+      expect(
+        {for (final m in outbound.of('ep-a', 'ui.rendered')) m['documentId']},
+        <Object?>{'w1', 'w2', 'first', 'second'},
+      );
+      expect(statuses('ep-a').toSet(), <Object?>{'muted'});
+    });
+
+    test('muting keeps a decision and leaves other endpoints alone', () async {
+      await send('ep-a', decisionRequestJson());
+      await send('ep-b', cardRenderJson());
+      await send('ep-b', widgetRenderJson(documentId: 'w', title: 'T', value: 'v'));
+      outbound.feedback.clear();
+      prefs.set('ep-a', const HudEndpointPreferences(muted: true));
+      router.preferencesChanged();
+      await Future<void>.delayed(Duration.zero);
+      expect(arbiter.currentDocument?.hasDecision, isTrue);
+      expect(outbound.of('ep-a', 'ui.rendered'), isEmpty);
+      expect(outbound.of('ep-b', 'ui.rendered'), isEmpty);
+      expect(arbiter.widgetCountFor('h2'), 1);
+    });
+
+    test('hiding a space removes only that space', () async {
+      await send('ep-a', widgetRenderJson(documentId: 'w', title: 'T', value: 'v'));
+      await send('ep-a', cardRenderJson());
+      outbound.feedback.clear();
+      prefs.set(
+        'ep-a',
+        const HudEndpointPreferences(allowedSpaces: {HudSpace.focus}),
+      );
+      router.preferencesChanged();
+      await Future<void>.delayed(Duration.zero);
+      expect(arbiter.widgetCountFor('h1'), 0);
+      expect(arbiter.currentDocument?.documentId, endsWith('status-card'));
+      expect(
+        outbound.of('ep-a', 'ui.rendered').single['documentId'],
+        'w',
+      );
+    });
+
+    test('quiet hours starting removes focus but keeps an interrupt alert',
+        () async {
+      prefs.set('ep-a', quiet(22 * 60, 7 * 60));
+      router.endpointReady('ep-a', resumed: true);
+      await send('ep-a', cardRenderJson());
+      expect(arbiter.currentDocument, isNotNull);
+      outbound.feedback.clear();
+
+      // Not yet quiet: a tick changes nothing and re-sends nothing.
+      router.tickPreferences();
+      expect(arbiter.currentDocument, isNotNull);
+      expect(outbound.feedback, isEmpty);
+
+      clock = DateTime(2026, 1, 1, 22, 1);
+      router.tickPreferences();
+      await Future<void>.delayed(Duration.zero);
+      expect(arbiter.currentDocument, isNull);
+      expect(outbound.of('ep-a', 'ui.rendered').single['status'], 'deferred');
+      final caps = outbound.of('ep-a', 'ui.capabilities').single;
+      expect((caps['preferences']! as Map)['effect'], 'quietHours');
+
+      // A second tick inside the same effect re-sends nothing.
+      outbound.feedback.clear();
+      router.tickPreferences();
+      expect(outbound.feedback, isEmpty);
+
+      // An interrupt alert still shows, and a tick leaves it alone.
+      await send('ep-a', alertRenderJson());
+      expect(arbiter.currentDocument, isNotNull);
+      outbound.feedback.clear();
+      router.tickPreferences();
+      expect(arbiter.currentDocument, isNotNull);
+      expect(outbound.of('ep-a', 'ui.rendered'), isEmpty);
+
+      // Quiet hours ending announces the lifted effect.
+      clock = DateTime(2026, 1, 2, 7, 1);
+      router.tickPreferences();
+      final lifted = outbound.of('ep-a', 'ui.capabilities').single;
+      expect((lifted['preferences']! as Map)['effect'], 'none');
+    });
+
+    test('ui.update to a removed document is rejected like any unknown one',
+        () async {
       await send('ep-a', cardRenderJson());
       prefs.set('ep-a', const HudEndpointPreferences(muted: true));
+      router.preferencesChanged();
+      await Future<void>.delayed(Duration.zero);
       outbound.feedback.clear();
-      await send('ep-a', statTickJson());
-      expect(statuses('ep-a'), isNot(contains('muted')));
+      await send('ep-a', statTickJson(revision: 2));
+      expect(statuses('ep-a'), <Object?>['rejected']);
+    });
+
+    test('the periodic check runs only while the HUD is attached', () async {
+      expect(HudBridgeRouter.preferenceCheckInterval, lessThanOrEqualTo(
+        const Duration(minutes: 1),
+      ));
+      router.attachArbiter(null);
+      // Detached: nothing to apply, nothing throws.
+      router.tickPreferences();
     });
   });
 }

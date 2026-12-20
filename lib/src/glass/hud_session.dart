@@ -232,6 +232,32 @@ final class HudSession {
     }
   }
 
+  /// Tells the agent that the wearer's preferences removed [documentId] from
+  /// the glasses after it was admitted (a mute, a hidden space, or quiet
+  /// hours began). The revision sequence and pending feedback for the id are
+  /// forgotten, so the agent can render it again once the preference lifts.
+  void withhold(String documentId, HudPreferenceVerdict verdict) {
+    if (_disposed) {
+      return;
+    }
+    _revisions.forget(documentId);
+    _pendingFeedback.remove(documentId);
+    final muted = verdict == HudPreferenceVerdict.muted;
+    _send(
+      hudRenderedJson(
+        documentId: documentId,
+        status: muted ? HudRenderStatus.muted : HudRenderStatus.deferred,
+        warnings: <String>[
+          muted
+              ? 'muted: the wearer\'s preferences removed this document '
+                    'from the glasses'
+              : 'deferred: quiet hours began and removed this document from '
+                    'the glasses. Send it again later if it still matters',
+        ],
+      ),
+    );
+  }
+
   /// Component types of the raw `doc.blocks`, for telemetry.
   List<String> _typesOf(Map<String, dynamic> json) {
     final doc = json['doc'];
@@ -369,14 +395,16 @@ final class HudSession {
       );
       return true;
     }
-    final accepted = _submitVersioned(
+    // Use is counted only once the document passes the wearer's preferences
+    // and the revision check, so a muted or stale render never makes a
+    // template look popular.
+    return _submitVersioned(
       message.documentId,
       message.revision,
       document,
       componentTypes: template.componentTypes,
+      templateName: template.name,
     );
-    _telemetry?.recordTemplateRender(template.name, sessionKey: _sessionKey);
-    return accepted;
   }
 
   bool _submitVersioned(
@@ -384,6 +412,7 @@ final class HudSession {
     int revision,
     HudDocument document, {
     List<String> componentTypes = const <String>[],
+    String? templateName,
   }) {
     // The wearer's preferences hide a document before it reaches the
     // arbiter. The agent hears only the effect, never the setting. A hidden
@@ -414,6 +443,9 @@ final class HudSession {
       return true;
     }
     _telemetry?.recordComponents(componentTypes);
+    if (templateName != null) {
+      _telemetry?.recordTemplateRender(templateName, sessionKey: _sessionKey);
+    }
     // Document-level lint (for example CHART_UNWARRANTED) is not part of
     // the layout lint the agent gets back, but the catalog should still see
     // how often agents reach for a chart that is not warranted.

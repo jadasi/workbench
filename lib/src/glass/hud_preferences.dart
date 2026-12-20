@@ -18,8 +18,15 @@
 ///    (`deferred`). The agent re-sends when it still matters. Nothing is
 ///    held back and replayed later.
 ///
-/// A document already on the glasses is not touched by a later change, and
-/// `ui.update` patches to it are not gated: preferences decide admission.
+/// A preference change also reaches documents already admitted: the bridge
+/// router removes an endpoint's non-decision documents that may no longer
+/// show (the current surface, queued documents, and home-screen widgets)
+/// when the wearer changes a setting and every 30 seconds while the HUD is
+/// on, which is how a quiet-hours start takes effect. Each removal is told
+/// to the agent as `muted` or `deferred`, and the document's revision is
+/// forgotten so the agent can send it again. Removal is the agent-clear
+/// path: no dismiss cool-down starts and no `ui.event` is sent. A quiet-hours
+/// end restores nothing by itself.
 ///
 /// Quiet hours are local wall-clock minutes. A range whose start is after
 /// its end crosses midnight (22:00 to 07:00). Equal start and end means

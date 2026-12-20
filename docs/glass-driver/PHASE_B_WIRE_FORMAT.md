@@ -692,9 +692,18 @@ Applied to a new `ui.render` before it reaches the arbiter:
    midnight; equal start and end means off.
 
 Nothing is queued or replayed after a preference lifts: send the document
-again when it still matters. A document already showing is unaffected, and
-`ui.update` patches are not gated. `ui.capabilities` is re-sent when the
-wearer changes a setting.
+again when it still matters. Preferences also reach what is already
+showing. When the wearer changes a setting, and every 30 seconds while the
+HUD is on (which is how a quiet-hours start takes effect), the phone removes
+your non-decision documents that may no longer show: the current surface,
+queued documents, and home-screen widgets. You get one `ui.rendered` with
+`muted` or `deferred` for each removed `documentId`. Removal is not a wearer
+dismiss: no 60 s cool-down starts and no `ui.event` is sent. The revision
+for that id is forgotten, so you can render it again (even at revision 1)
+once the preference lifts. A later `ui.update` to a removed document is
+`rejected` like any update to a document that is not showing. A decision is
+never removed. `ui.capabilities` is re-sent whenever the effect changes,
+including when quiet hours start or end.
 
 ## Telemetry (local only)
 
