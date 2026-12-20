@@ -132,7 +132,6 @@ void main() {
       expect(text[5], G2Protocol.fullPageTextBorderWidth);
       expect(text[6], G2Protocol.fullPageTextBorderColor);
       expect(text[8], G2Protocol.fullPageTextPaddingLength);
-      expect(text[4]! as int, greaterThan(G2Protocol.visualizerTextHeight));
       expect(update, containsAllInOrder(utf8.encode('world')));
     });
 
@@ -419,52 +418,6 @@ void main() {
       expect(page[1], 2);
       expect(page[4], isNull);
       expect(body[3], G2Protocol.fullPageTextWidth);
-    });
-
-    test('builds a memo page with a persistent double-tap action header', () {
-      final protocol = G2Protocol();
-      final create = protocol.createMemoPage(
-        'Project note\nRemember the second item.',
-        status: 'Updating',
-      );
-      final update = protocol.updateMemoPage(
-        'Project note\nRemember the final item.',
-        status: 'Finalizing',
-      );
-
-      expect(create, containsAllInOrder(utf8.encode('Double Tap to finish')));
-      expect(create, containsAllInOrder(utf8.encode('Updating')));
-      expect(create, containsAllInOrder(utf8.encode('Remember the second')));
-      expect(update, containsAllInOrder(utf8.encode('Finalizing')));
-      expect(update, containsAllInOrder(utf8.encode('Remember the final')));
-    });
-
-    test('paginates a long live Memo into fixed-height swipe pages', () {
-      final note = List<String>.generate(
-        120,
-        (index) => 'memo${index.toString().padLeft(3, '0')}',
-      ).join(' ');
-      final pages = G2Protocol.memoPageContents(note, status: 'Updating');
-
-      expect(pages.length, greaterThan(1));
-      expect(pages.first, contains('[ Double Tap to finish ]'));
-      expect(pages.first, contains('[ 1/${pages.length} · Swipe to scroll ]'));
-      expect(pages.last, contains('memo119'));
-      expect(pages.last.split('\n'), hasLength(10));
-      expect(
-        pages.last,
-        contains('[ ${pages.length}/${pages.length} · Swipe to scroll ]'),
-      );
-    });
-
-    test('clears text with the firmware-compatible newline update', () {
-      final protocol = G2Protocol();
-      final command = protocol.clearText();
-      final fields = ProtoReader(command).readFields();
-      final update = ProtoReader(fields[9]! as Uint8List).readFields();
-
-      expect(update[4], 1);
-      expect(utf8.decode(update[5]! as Uint8List), '\n');
     });
 
     test('encodes the immediate native foreground exit response', () {
@@ -804,81 +757,6 @@ void main() {
       }
     });
 
-    test('builds the blank visualizer page with text right of the pulse', () {
-      final protocol = G2Protocol();
-      final command = protocol.rebuildAudioVisualizerPage();
-      final outer = ProtoReader(command).readFields();
-      final page = ProtoReader(outer[7]! as Uint8List).readFields();
-      final gesture = ProtoReader(page[3]! as Uint8List).readFields();
-      final image = ProtoReader(page[4]! as Uint8List).readFields();
-
-      expect(outer[1], 7);
-      expect(page[1], 3);
-      expect(gesture[1], G2Protocol.visualizerTextX);
-      expect(gesture[2], G2Protocol.visualizerTextY);
-      expect(gesture[3], G2Protocol.visualizerTextWidth);
-      expect(gesture[4], G2Protocol.visualizerTextHeight);
-      expect(utf8.decode(gesture[12]! as Uint8List), '\n');
-      expect(image[1], G2Protocol.visualizerPulseX);
-      expect(image[2], G2Protocol.visualizerPulseY);
-      expect(image[3], G2Protocol.visualizerPulseWidth);
-      expect(image[4], G2Protocol.visualizerPulseHeight);
-      expect(
-        gesture[1]! as int,
-        greaterThanOrEqualTo((image[1]! as int) + (image[3]! as int)),
-      );
-      expect(gesture[2], image[2]);
-    });
-
-    test('renders a dim-to-bright quantized LC3 activity pulse', () {
-      final stopped = G2Bitmap.audioActivityPulse(
-        level: 255,
-        streaming: false,
-        width: G2Protocol.visualizerPulseWidth,
-        height: G2Protocol.visualizerPulseHeight,
-      );
-      final quiet = G2Bitmap.audioActivityPulse(
-        level: 0,
-        streaming: true,
-        width: G2Protocol.visualizerPulseWidth,
-        height: G2Protocol.visualizerPulseHeight,
-      );
-      final active = G2Bitmap.audioActivityPulse(
-        level: 255,
-        streaming: true,
-        width: G2Protocol.visualizerPulseWidth,
-        height: G2Protocol.visualizerPulseHeight,
-      );
-      final protocol = G2Protocol();
-      final packets = protocol.frame(
-        G2Ids.serviceEvenHub,
-        protocol.updateImage(active),
-        reserveFlag: true,
-      );
-      final header = ByteData.sublistView(active);
-
-      expect(active.length, lessThan(600));
-      expect(packets.length, lessThan(4));
-      expect(
-        header.getInt32(18, Endian.little),
-        G2Protocol.visualizerPulseWidth,
-      );
-      expect(
-        header.getInt32(22, Endian.little),
-        G2Protocol.visualizerPulseHeight,
-      );
-      expect(_litPulsePixels(stopped), 0);
-      expect(_litPulsePixels(quiet), greaterThan(0));
-      expect(_litPulsePixels(active), greaterThan(_litPulsePixels(quiet)));
-      expect(_brightestPulseShade(quiet), 5);
-      expect(_brightestPulseShade(active), 15);
-      expect(active, isNot(orderedEquals(quiet)));
-      expect(G2Bitmap.audioActivityPulseState(31), 0);
-      expect(G2Bitmap.audioActivityPulseState(32), 1);
-      expect(G2Bitmap.audioActivityPulseState(223), 4);
-      expect(G2Bitmap.audioActivityPulseState(224), 5);
-    });
-
     test('extracts global gain from a 40-byte G2 LC3 frame', () {
       const expectedGain = 178;
       final frame = Uint8List(40);
@@ -901,26 +779,4 @@ void main() {
       expect(protocol.disableHeyEven(), isNotEmpty);
     });
   });
-}
-
-int _litPulsePixels(Uint8List bitmap) {
-  final dataOffset = ByteData.sublistView(bitmap).getUint32(10, Endian.little);
-  var count = 0;
-  for (final byte in bitmap.skip(dataOffset)) {
-    if ((byte >> 4) != 0) count++;
-    if ((byte & 0x0f) != 0) count++;
-  }
-  return count;
-}
-
-int _brightestPulseShade(Uint8List bitmap) {
-  final dataOffset = ByteData.sublistView(bitmap).getUint32(10, Endian.little);
-  var brightest = 0;
-  for (final byte in bitmap.skip(dataOffset)) {
-    final high = byte >> 4;
-    final low = byte & 0x0f;
-    if (high > brightest) brightest = high;
-    if (low > brightest) brightest = low;
-  }
-  return brightest;
 }

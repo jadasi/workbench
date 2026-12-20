@@ -325,57 +325,6 @@ abstract final class G2Bitmap {
     return build4Bit(width: width, height: height, grayscale: pixels);
   }
 
-  /// Draws a quantized grayscale audio-activity pulse for the G2.
-  ///
-  /// The direct BLE transport receives compressed LC3 rather than PCM, so
-  /// [level] is an activity estimate derived from LC3 frame gain. Quantizing
-  /// the radius and shade keeps the dot stable and avoids redundant bitmap
-  /// writes for insignificant noise-floor changes.
-  static Uint8List audioActivityPulse({
-    required int level,
-    required bool streaming,
-    int width = 32,
-    int height = 24,
-  }) {
-    if (width < 5 || height < 5) {
-      throw ArgumentError('Pulse dimensions must be at least 5x5.');
-    }
-    final pixels = List<int>.filled(width * height, 0);
-    if (!streaming) {
-      return build4Bit(width: width, height: height, grayscale: pixels);
-    }
-
-    final state = audioActivityPulseState(level);
-    const radii = <int>[2, 3, 4, 5, 7, 9];
-    const shades = <int>[0x55, 0x77, 0x99, 0xbb, 0xdd, 0xff];
-    final maximumRadius = ((width < height ? width : height) - 2) ~/ 2;
-    final radius = radii[state].clamp(1, maximumRadius);
-    final radiusSquared = radius * radius;
-    final centerX = (width - 1) / 2;
-    final centerY = (height - 1) / 2;
-    for (var y = 0; y < height; y++) {
-      final deltaY = y - centerY;
-      for (var x = 0; x < width; x++) {
-        final deltaX = x - centerX;
-        if ((deltaX * deltaX) + (deltaY * deltaY) <= radiusSquared) {
-          pixels[y * width + x] = shades[state];
-        }
-      }
-    }
-
-    return build4Bit(width: width, height: height, grayscale: pixels);
-  }
-
-  /// Maps the adaptive 0-255 activity signal to six stable visual states.
-  static int audioActivityPulseState(int level) {
-    final clamped = level.clamp(0, 255);
-    if (clamped < 32) return 0;
-    if (clamped < 80) return 1;
-    if (clamped < 128) return 2;
-    if (clamped < 176) return 3;
-    if (clamped < 224) return 4;
-    return 5;
-  }
 }
 
 final class ProtoWriter {
@@ -825,18 +774,6 @@ final class G2Protocol {
   static const int fullPageIndicatorY =
       (fullPageTextHeight - fullPageIndicatorHeight) ~/ 2;
   static const int fullPageIndicatorMinimumThumbHeight = 8;
-  static const int maximumMemoRunes = 4096;
-  static const int memoLineRunes = 48;
-  static const int memoBodyLinesPerPage = 7;
-  static const int visualizerPulseX = 16;
-  static const int visualizerPulseY = 12;
-  static const int visualizerPulseWidth = 32;
-  static const int visualizerPulseHeight = 24;
-  static const int visualizerTextX =
-      visualizerPulseX + visualizerPulseWidth + 8;
-  static const int visualizerTextY = visualizerPulseY;
-  static const int visualizerTextWidth = 576 - visualizerTextX;
-  static const int visualizerTextHeight = 64;
 
   int _syncId = 0;
   int _magicRandom = 0;
@@ -1331,99 +1268,6 @@ final class G2Protocol {
     }
   }
 
-  Uint8List createMemoPage(String note, {required String status}) {
-    return createTextPage(memoPageContent(note, status: status));
-  }
-
-  Uint8List updateMemoPage(String note, {required String status}) {
-    return updateText(memoPageContent(note, status: status));
-  }
-
-  static String memoPageContent(String note, {required String status}) {
-    return memoPageContents(note, status: status).first;
-  }
-
-  static List<String> memoPageContents(String note, {required String status}) {
-    final normalizedStatus = status.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final normalizedNote = note
-        .replaceAll(
-          RegExp(r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]'),
-          '',
-        )
-        .trim();
-    final boundedNote = _truncateRunes(normalizedNote, maximumMemoRunes);
-    final wrapped = _wrapDisplayLines(boundedNote, memoLineRunes);
-    final bodyLines = wrapped.isEmpty ? const <String>[''] : wrapped;
-    final chunks = <List<String>>[];
-    for (
-      var start = 0;
-      start < bodyLines.length;
-      start += memoBodyLinesPerPage
-    ) {
-      final end = (start + memoBodyLinesPerPage).clamp(0, bodyLines.length);
-      chunks.add(bodyLines.sublist(start, end));
-    }
-    return List<String>.generate(chunks.length, (index) {
-      final lines = <String>[
-        '[ Double Tap to finish ]',
-        _truncateRunes(normalizedStatus, memoLineRunes),
-        ...chunks[index],
-      ];
-      while (lines.length < memoBodyLinesPerPage + 2) {
-        lines.add('');
-      }
-      lines.add(
-        chunks.length == 1
-            ? ''
-            : '[ ${index + 1}/${chunks.length} · Swipe to scroll ]',
-      );
-      return lines.join('\n');
-    }, growable: false);
-  }
-
-  static List<String> _wrapDisplayLines(String value, int maximumRunes) {
-    final words = value
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty);
-    final lines = <String>[];
-    var line = '';
-    for (final sourceWord in words) {
-      var remaining = sourceWord;
-      while (remaining.runes.length > maximumRunes) {
-        if (line.isNotEmpty) {
-          lines.add(line);
-          line = '';
-        }
-        final runes = remaining.runes.toList(growable: false);
-        lines.add(String.fromCharCodes(runes.take(maximumRunes)));
-        remaining = String.fromCharCodes(runes.skip(maximumRunes));
-      }
-      if (remaining.isEmpty) {
-        continue;
-      }
-      final candidate = line.isEmpty ? remaining : '$line $remaining';
-      if (candidate.runes.length <= maximumRunes) {
-        line = candidate;
-      } else {
-        lines.add(line);
-        line = remaining;
-      }
-    }
-    if (line.isNotEmpty) {
-      lines.add(line);
-    }
-    return lines;
-  }
-
-  static String _truncateRunes(String value, int maximumRunes) {
-    final runes = value.runes.toList(growable: false);
-    if (runes.length <= maximumRunes) {
-      return value;
-    }
-    return '${String.fromCharCodes(runes.take(maximumRunes - 1))}…';
-  }
-
   Uint8List updateText(String content) {
     content = sanitizeG2DisplayText(content);
     final update = ProtoWriter()
@@ -1437,13 +1281,6 @@ final class G2Protocol {
       subMessage: update.takeBytes(),
     );
   }
-
-  /// Clears the text container by forcing the glasses to repaint a blank.
-  ///
-  /// The G2 firmware treats a zero-length text update as a no-op, leaving the
-  /// previously rendered text on screen. A newline is the firmware-compatible
-  /// blank used to replace retained text without rebuilding the page.
-  Uint8List clearText() => updateText('\n');
 
   /// Rebuilds the active page with a text container and a 64x64 image slot.
   Uint8List rebuildPageWithImage({
@@ -1501,21 +1338,6 @@ final class G2Protocol {
       command: 7,
       subField: 7,
       subMessage: page.takeBytes(),
-    );
-  }
-
-  /// Rebuilds the Hub page with gesture text to the right of the audio pulse.
-  Uint8List rebuildAudioVisualizerPage({String gesture = ''}) {
-    return rebuildPageWithImage(
-      content: gesture,
-      imageX: visualizerPulseX,
-      imageY: visualizerPulseY,
-      imageWidth: visualizerPulseWidth,
-      imageHeight: visualizerPulseHeight,
-      textX: visualizerTextX,
-      textY: visualizerTextY,
-      textWidth: visualizerTextWidth,
-      textHeight: visualizerTextHeight,
     );
   }
 

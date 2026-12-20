@@ -949,12 +949,9 @@ final class _HomePageState extends State<HomePage> {
           children: <Widget>[
             Text('Diagnostics', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 10),
-            Text('Hub page: ${g2.pageSessionStatus}'),
+            Text('Glasses page: ${g2.pageSessionStatus}'),
             Text('R1: ${g2.ringLinkStatus ?? 'waiting for Tri-Sync activity'}'),
-            Text(
-              'Audio: ${g2.audioPackets} packets • '
-              '${g2.pulseUpdates} pulse updates',
-            ),
+            Text('Audio: ${g2.audioPackets} packets'),
             Text(
               'Recovery: ${g2.pageExitEvents} exits • '
               '${g2.pageRestoreAttempts} attempts',

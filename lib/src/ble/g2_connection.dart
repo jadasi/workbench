@@ -27,8 +27,6 @@ final class G2PairingException implements Exception {
 }
 
 final class G2Connection {
-  static const Duration _pulseRefreshInterval = Duration(milliseconds: 350);
-  static const Duration _gestureDisplayHoldoff = Duration(milliseconds: 500);
   static const Duration _pageReplacementSettleInterval = Duration(
     milliseconds: 750,
   );
@@ -76,25 +74,14 @@ final class G2Connection {
   Timer? _reconnectTimer;
   Timer? _pageRestoreTimer;
   Timer? _inferredHoldAudioTimer;
-  Timer? _pulseTimer;
   Timer? _visibleGestureTimer;
   G2PairCandidate? _target;
   bool _manualDisconnect = false;
   bool _pageCreated = false;
   String _lastPageContent = '';
-  bool _memoDisplayActive = false;
   bool _fullPageTextActive = false;
-  // Set while a B0b calibration probe is rebuilding a page or streaming
-  // image fragments into the shared `img-10` container. The Hub visualizer
-  // pulse writes `updateImage` to the same container on every audio-level
-  // change; interleaving those writes with a probe's fragment stream
-  // corrupts firmware reassembly and blanks the image container. Suspending
-  // pulses for the duration of a probe send removes that race (the next
-  // audio-analysis snapshot reschedules pulses automatically).
-  bool _calibrationDisplayActive = false;
-  // Display generation that owns a multi-container page (C2). While it is
-  // current the visualizer pulse must not write `img-10`; any other display
-  // path starts a new generation and releases the hold automatically.
+  // Display generation that owns a multi-container page (C2); any other
+  // display path starts a new generation and releases the hold automatically.
   int? _multiContainerGeneration;
   String _multiContainerOwner = '';
 
@@ -103,7 +90,7 @@ final class G2Connection {
   int multiContainerImagesSinceConnect = 0;
   // The current multi-container page, kept up to date by its in-place
   // updates so a firmware page restore re-sends what the wearer last saw
-  // instead of falling back to the visualizer page.
+  // instead of falling back to the blank page.
   // When the last page rebuild of any kind went out, and whether it was a
   // multi-container page. A rebuild that lands while the right lens is
   // still applying the previous one hung it on image containers and
@@ -120,26 +107,16 @@ final class G2Connection {
   int _fullPageTextBorderWidth = G2Protocol.fullPageTextBorderWidth;
   int _fullPageTextBorderColor = G2Protocol.fullPageTextBorderColor;
   int _fullPageTextPaddingLength = G2Protocol.fullPageTextPaddingLength;
-  String _memoDisplayNote = '';
-  String _memoDisplayStatus = '';
-  List<String> _memoDisplayPages = const <String>[];
-  int _memoDisplayPageIndex = 0;
   Uint8List? _lastAudioPacket;
   String? _activeAudioSource;
   DateTime? _lastAudioSummaryAt;
   int _audioSummaryBytes = 0;
   int _audioSummaryFrames = 0;
-  double? _audioNoiseFloor;
-  DateTime? _lastPulseUpdateAt;
-  int? _lastPulseSignature;
-  bool _pulseUpdateInFlight = false;
-  bool _pulseUpdatePending = false;
   bool _audioRecoveryInFlight = false;
   DateTime? _lastAudioRecoveryAt;
   DateTime? _lastGestureEventAt;
   DateTime? _lastTypedUserInputAt;
   String? _lastGestureSignature;
-  String? _visibleGesturePageLabel;
   DateTime? _lastR1SourceActivityAt;
   DateTime? _lastPageExitAt;
   DateTime? _lastForegroundExitAt;
@@ -194,22 +171,16 @@ final class G2Connection {
   bool doubleTapTogglesHubAudio = false;
   bool inferredHoldAudioActive = false;
   String hubHoldStatus =
-      'Hub visualizer: continuous LC3; hold is inferred from Menu takeover';
+      'Continuous LC3; hold is inferred from Menu takeover';
   int pageExitEvents = 0;
   int pageRestoreAttempts = 0;
   String pageSessionStatus = 'not started';
-  int pulseUpdates = 0;
-  int pulseUpdatesSkipped = 0;
-  int? lastPulseWriteDurationMs;
-  int? lastGestureDisplayLatencyMs;
   int audioActivityLevel = 0;
   int? lastLc3GlobalGain;
   int? batteryLevel;
   bool? batteryCharging;
-  String pulseStatus = 'waiting for LC3 audio';
 
   bool get isConnected => state == LinkState.connected;
-  bool get isMemoDisplayActive => _memoDisplayActive;
   bool get isFullPageTextActive => _fullPageTextActive;
   String? get leftMac => _target?.leftMac;
   String? get rightMac => _target?.rightMac;
@@ -222,7 +193,7 @@ final class G2Connection {
     _target = target;
     _manualDisconnect = true;
     await _teardownLinks();
-    _resetPulseState();
+    _resetAudioState();
     batteryLevel = null;
     batteryCharging = null;
     _lastPageContent = '';
@@ -527,7 +498,7 @@ final class G2Connection {
       _protocol.disableHeyEven(),
       reserveFlag: true,
     );
-    // The visualizer is a Daily/Hub surface. Terminal is intentionally kept
+    // The app page is a Daily/Hub surface. Terminal is intentionally kept
     // off because it is mutually exclusive with this page.
     await _setTerminalMode(
       false,
@@ -545,24 +516,20 @@ final class G2Connection {
     await _requestDeviceInfo();
     audioEnabled = true;
     hubHoldStatus =
-        'Hub visualizer active: continuous LC3; ring gestures do not stop it';
+        'Continuous LC3 active; ring gestures do not stop it';
     _log(
       'G2 audio',
-      'Continuous LC3 stream requested automatically for Hub visualizer',
+      'Continuous LC3 stream requested automatically',
     );
     _onChanged();
   }
 
   int _beginDisplayGeneration(String owner) {
     _displayGeneration++;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
-    _pulseUpdatePending = false;
     _log(
       'G2 display',
       '[WorkBench][G2Display] state=generation_changed '
-          'generation=$_displayGeneration owner=$owner '
-          'pulse_in_flight=$_pulseUpdateInFlight',
+          'generation=$_displayGeneration owner=$owner',
     );
     return _displayGeneration;
   }
@@ -595,21 +562,21 @@ final class G2Connection {
     return generation != null && _isDisplayGenerationCurrent(generation);
   }
 
+  /// Puts a blank full-height text page on the glasses. This is the resting
+  /// page when no HUD document owns the display (before the HUD starts, after
+  /// it is turned off, and after a page exit); Work Bench draws nothing of its
+  /// own on it. It keeps an app page session standing so the audio stream and
+  /// page-restore recovery behave as before. Uses the rebuild command because
+  /// the startup create is only accepted once per page session.
   Future<void> _createPage(String content, {int? displayGeneration}) async {
     final generation =
-        displayGeneration ?? _beginDisplayGeneration('visualizer');
-    if (_memoDisplayActive) {
-      await _createMemoPage(displayGeneration: generation);
-      return;
-    }
+        displayGeneration ?? _beginDisplayGeneration('blank');
     if (_fullPageTextActive) {
       await _createFullPageText(content, displayGeneration: generation);
       return;
     }
     bool isCurrent() =>
-        _isDisplayGenerationCurrent(generation) &&
-        !_memoDisplayActive &&
-        !_fullPageTextActive;
+        _isDisplayGenerationCurrent(generation) && !_fullPageTextActive;
     if (_lastRebuildWasMultiContainer) {
       await _awaitPageRebuildGap();
       if (!isCurrent()) {
@@ -631,7 +598,7 @@ final class G2Connection {
     }
     await _sendPayload(
       G2Ids.serviceEvenHub,
-      _protocol.rebuildAudioVisualizerPage(gesture: content),
+      _protocol.rebuildTextPage(''),
       reserveFlag: true,
       shouldContinue: isCurrent,
     );
@@ -639,70 +606,10 @@ final class G2Connection {
     if (!isCurrent()) {
       return;
     }
-    _lastPageContent = content;
-    _pageCreated = true;
-    pageSessionStatus = 'audio visualizer page created';
-    _onChanged();
-    await Future<void>.delayed(const Duration(milliseconds: 180));
-    await _sendPulse(force: true);
-  }
-
-  Future<void> sendText(String content) async {
-    _requireConnected();
-    if (_memoDisplayActive ||
-        _fullPageTextActive ||
-        _multiContainerPageActive) {
-      // A multi-container page has its own text containers; an id-1 update
-      // written into it breaks the single-writer rule (C2 hardware, P24).
-      _log(
-        'G2 TX',
-        'Text update suppressed while a private full-page view owns the display',
-      );
-      return;
-    }
-    _lastPageContent = content;
-    if (!_pageCreated) {
-      await _createPage(content);
-    } else {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.updateText(content),
-        reserveFlag: true,
-        priority: AsyncWritePriority.high,
-      );
-    }
-    _log(
-      'G2 TX',
-      'Text update sent (${content.runes.length} characters; content private)',
-    );
-  }
-
-  Future<void> clearText() async {
-    _requireConnected();
-    if (_memoDisplayActive ||
-        _fullPageTextActive ||
-        _multiContainerPageActive) {
-      _log(
-        'G2 TX',
-        'Text clear suppressed while a private full-page view owns the display',
-      );
-      return;
-    }
-    if (!_pageCreated) {
-      return;
-    }
-    // EvenHub text updates have no ACK. Send the clear twice so a single
-    // dropped write cannot leave stale private text visible on-glass.
-    for (var send = 0; send < 2; send++) {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.clearText(),
-        reserveFlag: true,
-        priority: AsyncWritePriority.high,
-      );
-    }
     _lastPageContent = '';
-    _log('G2 TX', 'Text cleared');
+    _pageCreated = true;
+    pageSessionStatus = 'blank page created';
+    _onChanged();
   }
 
   Future<void> showFullPageText(
@@ -737,13 +644,6 @@ final class G2Connection {
       maximumTextRows: maximumTextRows,
     );
     _requireConnected();
-    if (_memoDisplayActive) {
-      _log(
-        'G2 TX',
-        'Full-page text suppressed while the private memo page owns the display',
-      );
-      return;
-    }
     final currentFrame = _fullPageTextActive
         ? G2PageRenderFrame.validate(
             content: _lastPageContent,
@@ -776,11 +676,8 @@ final class G2Connection {
     // one, which is cancelled only after the replacement fully settles.
     _pageRestoreTimer?.cancel();
     _pageRestoreTimer = null;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
     _visibleGestureTimer?.cancel();
     _visibleGestureTimer = null;
-    _visibleGesturePageLabel = null;
     _fullPageTextPageCount = nextFrame.pageCount;
     _fullPageTextPageIndex = nextFrame.pageIndex;
     _fullPageTextBorderWidth = nextFrame.borderWidth;
@@ -867,7 +764,7 @@ final class G2Connection {
     if (!_fullPageTextActive) {
       return;
     }
-    final displayGeneration = _beginDisplayGeneration('visualizer');
+    final displayGeneration = _beginDisplayGeneration('blank');
     _fullPageTextActive = false;
     _fullPageTextIndicatorActive = false;
     _fullPageTextPageIndex = 0;
@@ -882,7 +779,7 @@ final class G2Connection {
     }
     _pageCreated = false;
     await _createPage('', displayGeneration: displayGeneration);
-    _log('G2 TX', 'Full-page text closed and audio visualizer restored');
+    _log('G2 TX', 'Full-page text closed; blank page restored');
   }
 
   Future<void> _createFullPageText(
@@ -1030,176 +927,6 @@ final class G2Connection {
     _onChanged();
   }
 
-  Future<void> showMemo({required String note, required String status}) async {
-    _requireConnected();
-    _fullPageTextActive = false;
-    final wasActive = _memoDisplayActive;
-    final wasAtLastPage =
-        _memoDisplayPages.isEmpty ||
-        _memoDisplayPageIndex >= _memoDisplayPages.length - 1;
-    _memoDisplayNote = _boundedMemoText(note);
-    _memoDisplayStatus = status.replaceAll(RegExp(r'\s+'), ' ').trim();
-    _memoDisplayPages = G2Protocol.memoPageContents(
-      _memoDisplayNote,
-      status: _memoDisplayStatus,
-    );
-    if (!wasActive || wasAtLastPage) {
-      _memoDisplayPageIndex = _memoDisplayPages.length - 1;
-    } else {
-      _memoDisplayPageIndex = _memoDisplayPageIndex.clamp(
-        0,
-        _memoDisplayPages.length - 1,
-      );
-    }
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
-    _visibleGestureTimer?.cancel();
-    _visibleGestureTimer = null;
-    _visibleGesturePageLabel = null;
-    if (!_memoDisplayActive || !_pageCreated) {
-      _memoDisplayActive = true;
-      await _createMemoPage();
-    } else {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.updateText(_currentMemoPage),
-        reserveFlag: true,
-        priority: AsyncWritePriority.high,
-      );
-      _lastPageContent = _currentMemoPage;
-    }
-    _log(
-      'G2 TX',
-      'Memo page updated (${_memoDisplayNote.runes.length} private characters)',
-    );
-  }
-
-  Future<void> exitMemo() async {
-    if (!_memoDisplayActive) {
-      return;
-    }
-    final displayGeneration = _beginDisplayGeneration('visualizer');
-    _memoDisplayActive = false;
-    _memoDisplayNote = '';
-    _memoDisplayStatus = '';
-    _memoDisplayPages = const <String>[];
-    _memoDisplayPageIndex = 0;
-    _lastPageContent = '';
-    if (!isConnected || terminalModeEnabled) {
-      _pageCreated = false;
-      return;
-    }
-    _pageCreated = false;
-    await _createPage('', displayGeneration: displayGeneration);
-    _log('G2 TX', 'Memo page closed and the audio visualizer was restored');
-  }
-
-  Future<void> _createMemoPage({int? displayGeneration}) async {
-    final generation = displayGeneration ?? _beginDisplayGeneration('memo');
-    _fullPageTextActive = false;
-    bool isCurrent() =>
-        _isDisplayGenerationCurrent(generation) && _memoDisplayActive;
-    if (!_pageCreated) {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.createTextPage(_currentMemoPage),
-        reserveFlag: true,
-        priority: AsyncWritePriority.high,
-        shouldContinue: isCurrent,
-      );
-      if (!isCurrent()) {
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (!isCurrent()) {
-        return;
-      }
-    }
-    await _sendPayload(
-      G2Ids.serviceEvenHub,
-      _protocol.rebuildTextPage(_currentMemoPage),
-      reserveFlag: true,
-      priority: AsyncWritePriority.high,
-      shouldContinue: isCurrent,
-    );
-    if (!isCurrent()) {
-      return;
-    }
-    _lastPageContent = _currentMemoPage;
-    _pageCreated = true;
-    pageSessionStatus = 'memo page created';
-    _onChanged();
-  }
-
-  static String _boundedMemoText(String value) {
-    final normalized = value
-        .replaceAll(
-          RegExp(r'[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]'),
-          '',
-        )
-        .trim();
-    final runes = normalized.runes.toList(growable: false);
-    if (runes.length <= G2Protocol.maximumMemoRunes) {
-      return normalized;
-    }
-    return '${String.fromCharCodes(runes.take(G2Protocol.maximumMemoRunes - 1))}…';
-  }
-
-  String get _currentMemoPage => _memoDisplayPages.isEmpty
-      ? G2Protocol.memoPageContent(_memoDisplayNote, status: _memoDisplayStatus)
-      : _memoDisplayPages[_memoDisplayPageIndex];
-
-  Future<bool> selectPreviousMemoPage() =>
-      _selectMemoPage(_memoDisplayPageIndex - 1);
-
-  Future<bool> selectNextMemoPage() =>
-      _selectMemoPage(_memoDisplayPageIndex + 1);
-
-  Future<bool> _selectMemoPage(int index) async {
-    if (!_memoDisplayActive ||
-        index < 0 ||
-        index >= _memoDisplayPages.length ||
-        index == _memoDisplayPageIndex) {
-      return false;
-    }
-    _memoDisplayPageIndex = index;
-    // Rebuild rather than update so the firmware does not retain the native
-    // scroll offset produced by the swipe that selected this logical page.
-    await _sendPayload(
-      G2Ids.serviceEvenHub,
-      _protocol.rebuildTextPage(_currentMemoPage),
-      reserveFlag: true,
-      priority: AsyncWritePriority.high,
-    );
-    _lastPageContent = _currentMemoPage;
-    _onChanged();
-    _log(
-      'G2 TX',
-      'Memo display page ${index + 1}/${_memoDisplayPages.length} sent',
-    );
-    return true;
-  }
-
-  Future<void> sendTestDrawing() async {
-    _requireConnected();
-    _fullPageTextActive = false;
-    final bitmap = G2Bitmap.testPattern();
-    _lastPageContent = 'Flutter BLE POC\n64x64 G2 bitmap test';
-    await _sendPayload(
-      G2Ids.serviceEvenHub,
-      _protocol.rebuildPageWithImage(content: _lastPageContent),
-      reserveFlag: true,
-    );
-    _pageCreated = true;
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    await _sendPayload(
-      G2Ids.serviceEvenHub,
-      _protocol.updateImage(bitmap),
-      reserveFlag: true,
-    );
-    _log('G2 drawing TX', 'img-10 • 64x64 • ${bitmap.length} byte 4-bit BMP');
-  }
-
   /// B0b calibration probe (PHASE_B_PLAN.md B0b): sends a raw calibration
   /// page built by `G2Protocol.calibrationTextPage` without app-side
   /// sanitization, for the glyph-allowlist and textColor/zOrder probes.
@@ -1211,31 +938,26 @@ final class G2Connection {
   }) async {
     _requireConnected();
     _fullPageTextActive = false;
-    _calibrationDisplayActive = true;
-    try {
-      final payload = _protocol.calibrationTextPage(
-        rawContent: rawContent,
-        textColor: textColor,
-        zOrderIndex: zOrderIndex,
-      );
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        payload,
-        reserveFlag: true,
-      );
-      _pageCreated = true;
-      final detail = <String>[
-        if (textColor != null) 'textColor=$textColor',
-        if (zOrderIndex != null) 'zOrder=$zOrderIndex',
-      ].join(' ');
-      _log(
-        'calibration',
-        'text page $label sent (${payload.length} bytes)'
-        '${detail.isEmpty ? '' : ' • $detail'}',
-      );
-    } finally {
-      _calibrationDisplayActive = false;
-    }
+    final payload = _protocol.calibrationTextPage(
+      rawContent: rawContent,
+      textColor: textColor,
+      zOrderIndex: zOrderIndex,
+    );
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      payload,
+      reserveFlag: true,
+    );
+    _pageCreated = true;
+    final detail = <String>[
+      if (textColor != null) 'textColor=$textColor',
+      if (zOrderIndex != null) 'zOrder=$zOrderIndex',
+    ].join(' ');
+    _log(
+      'calibration',
+      'text page $label sent (${payload.length} bytes)'
+      '${detail.isEmpty ? '' : ' • $detail'}',
+    );
   }
 
   /// B0b calibration probe 4: rebuilds a page whose full-height text
@@ -1248,34 +970,29 @@ final class G2Connection {
   }) async {
     _requireConnected();
     _fullPageTextActive = false;
-    _calibrationDisplayActive = true;
-    try {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.rebuildPageWithImage(
-          content: 'Z-ORDER $textZOrderIndex',
-          imageX: (576 - 288) ~/ 2,
-          imageY: (288 - 144) ~/ 2,
-          imageWidth: 288,
-          imageHeight: 144,
-          textWidth: 576,
-          textHeight: 288,
-          textZOrderIndex: textZOrderIndex,
-        ),
-        reserveFlag: true,
-      );
-      _pageCreated = true;
-      await Future<void>.delayed(const Duration(milliseconds: 750));
-      await _sendFragments(_protocol.updateImageFragments(
-        CalibrationProbe.intensityRamp().bitmap,
-      ));
-      _log(
-        'calibration',
-        'overlay page $label sent • textZ=$textZOrderIndex over ramp image',
-      );
-    } finally {
-      _calibrationDisplayActive = false;
-    }
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      _protocol.rebuildPageWithImage(
+        content: 'Z-ORDER $textZOrderIndex',
+        imageX: (576 - 288) ~/ 2,
+        imageY: (288 - 144) ~/ 2,
+        imageWidth: 288,
+        imageHeight: 144,
+        textWidth: 576,
+        textHeight: 288,
+        textZOrderIndex: textZOrderIndex,
+      ),
+      reserveFlag: true,
+    );
+    _pageCreated = true;
+    await Future<void>.delayed(const Duration(milliseconds: 750));
+    await _sendFragments(_protocol.updateImageFragments(
+      CalibrationProbe.intensityRamp().bitmap,
+    ));
+    _log(
+      'calibration',
+      'overlay page $label sent • textZ=$textZOrderIndex over ramp image',
+    );
   }
 
   /// B0b calibration probe: rebuilds the page around an image container of
@@ -1307,47 +1024,42 @@ final class G2Connection {
   }) async {
     _requireConnected();
     _fullPageTextActive = false;
-    _calibrationDisplayActive = true;
-    try {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.rebuildPageWithImage(
-          content: content ?? 'probe $label',
-          imageX: imageX ?? (576 - imageWidth) ~/ 2,
-          imageY: imageY ?? (288 - imageHeight) ~/ 2,
-          imageWidth: imageWidth,
-          imageHeight: imageHeight,
-          textWidth: textWidth,
-          textHeight: textHeight,
-        ),
-        reserveFlag: true,
-      );
-      _pageCreated = true;
-      await Future<void>.delayed(const Duration(milliseconds: 750));
-      final stopwatch = Stopwatch()..start();
-      await _sendFragments(
-        compressMode == 0
-            // Probes measure exactly what they ask for: mode 0 stays raw.
-            ? _protocol.updateImageFragments(bitmap, compress: false)
-            : _protocol.calibrationEncodedImageFragments(
-                bitmap,
-                compressMode: compressMode,
-              ),
-        packetDelay: packetDelay,
-        fragmentDelay: fragmentDelay,
-      );
-      stopwatch.stop();
-      _log(
-        'calibration timing',
-        '$label • ${imageWidth}x$imageHeight • ${bitmap.length} bytes • '
-        'mode $compressMode • packet ${packetDelay.inMilliseconds} ms • '
-        'fragment ${fragmentDelay.inMilliseconds} ms • '
-        '${stopwatch.elapsedMilliseconds} ms write',
-      );
-      return stopwatch.elapsedMilliseconds;
-    } finally {
-      _calibrationDisplayActive = false;
-    }
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      _protocol.rebuildPageWithImage(
+        content: content ?? 'probe $label',
+        imageX: imageX ?? (576 - imageWidth) ~/ 2,
+        imageY: imageY ?? (288 - imageHeight) ~/ 2,
+        imageWidth: imageWidth,
+        imageHeight: imageHeight,
+        textWidth: textWidth,
+        textHeight: textHeight,
+      ),
+      reserveFlag: true,
+    );
+    _pageCreated = true;
+    await Future<void>.delayed(const Duration(milliseconds: 750));
+    final stopwatch = Stopwatch()..start();
+    await _sendFragments(
+      compressMode == 0
+          // Probes measure exactly what they ask for: mode 0 stays raw.
+          ? _protocol.updateImageFragments(bitmap, compress: false)
+          : _protocol.calibrationEncodedImageFragments(
+              bitmap,
+              compressMode: compressMode,
+            ),
+      packetDelay: packetDelay,
+      fragmentDelay: fragmentDelay,
+    );
+    stopwatch.stop();
+    _log(
+      'calibration timing',
+      '$label • ${imageWidth}x$imageHeight • ${bitmap.length} bytes • '
+      'mode $compressMode • packet ${packetDelay.inMilliseconds} ms • '
+      'fragment ${fragmentDelay.inMilliseconds} ms • '
+      '${stopwatch.elapsedMilliseconds} ms write',
+    );
+    return stopwatch.elapsedMilliseconds;
   }
 
   /// Minimum gap between two image sends (Even Hub SDK display docs: each
@@ -1357,10 +1069,9 @@ final class G2Connection {
   /// C2: rebuilds the page from explicit containers, waits the documented
   /// settle, then fills each image container in turn (LZ4, production
   /// pacing, at least [_imageSendFloor] between images). The page takes a
-  /// new display generation that holds the visualizer pulse off every image
-  /// container until another display path takes over. Stops early when a
-  /// newer display generation starts. Returns each image's write time in
-  /// milliseconds, in order.
+  /// new display generation until another display path takes over. Stops
+  /// early when a newer display generation starts. Returns each image's write
+  /// time in milliseconds, in order.
   Future<List<int>> sendMultiContainerPage({
     required List<G2TextContainer> texts,
     List<(G2ImageContainer, Uint8List)> images =
@@ -1628,63 +1339,25 @@ final class G2Connection {
     required String label,
   }) async {
     _requireConnected();
-    _calibrationDisplayActive = true;
-    try {
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.rebuildPageWithImage(
-          content: content,
-          imageX: (576 - imageWidth) ~/ 2,
-          imageY: (288 - imageHeight) ~/ 2,
-          imageWidth: imageWidth,
-          imageHeight: imageHeight,
-        ),
-        reserveFlag: true,
-      );
-      _log('calibration', 'same-shape rebuild $label sent (no image)');
-    } finally {
-      _calibrationDisplayActive = false;
-    }
-  }
-
-  /// Exercises the exact detail-thumb page and image sequence without opening
-  /// private history or requiring a wearable gesture.
-  Future<void> sendTestDetailThumb() async {
-    _requireConnected();
-    if (_memoDisplayActive) {
-      throw StateError(
-        'Finish the active Memo before testing the detail thumb.',
-      );
-    }
-    const content =
-        '[ Detail thumb test ]\n'
-        'Synthetic display content\n'
-        'No private history is used\n'
-        '\n'
-        '[ Test restores automatically ]';
-    try {
-      for (var pageIndex = 0; pageIndex < 3; pageIndex++) {
-        await showFullPageText(
-          content,
-          showPageIndicator: true,
-          pageIndex: pageIndex,
-          pageCount: 3,
-          borderWidth: G2Protocol.expandedTextBorderWidth,
-          borderColor: G2Protocol.expandedTextBorderColor,
-          paddingLength: G2Protocol.expandedTextPaddingLength,
-        );
-        await Future<void>.delayed(const Duration(seconds: 2));
-      }
-    } finally {
-      await exitFullPageText();
-    }
+    await _sendPayload(
+      G2Ids.serviceEvenHub,
+      _protocol.rebuildPageWithImage(
+        content: content,
+        imageX: (576 - imageWidth) ~/ 2,
+        imageY: (288 - imageHeight) ~/ 2,
+        imageWidth: imageWidth,
+        imageHeight: imageHeight,
+      ),
+      reserveFlag: true,
+    );
+    _log('calibration', 'same-shape rebuild $label sent (no image)');
   }
 
   Future<void> setTerminalMode(bool enabled) {
     _requireConnected();
     if (hubVisualizerMode && enabled) {
       throw StateError(
-        'Terminal mode is disabled while the continuous Hub visualizer is active.',
+        'Terminal mode is disabled while continuous LC3 streaming is active.',
       );
     }
     return _setTerminalModeAndRefreshPage(enabled);
@@ -1792,7 +1465,7 @@ final class G2Connection {
     if (hubVisualizerMode && !enabled) {
       _log(
         'G2 page session',
-        'Ignored page auto-restore disable request in Hub visualizer mode',
+        'Ignored page auto-restore disable request in continuous-audio mode',
       );
       return;
     }
@@ -1818,7 +1491,7 @@ final class G2Connection {
     if (hubVisualizerMode && !enabled) {
       _log(
         'G2 input mode',
-        'Ignored hold-inference disable request in Hub visualizer mode',
+        'Ignored hold-inference disable request in continuous-audio mode',
       );
       return;
     }
@@ -1930,16 +1603,14 @@ final class G2Connection {
     if (hubVisualizerMode && !enabled) {
       _log(
         'G2 audio',
-        'Ignored stop request: Hub visualizer keeps LC3 streaming continuously',
+        'Ignored stop request: LC3 streaming stays continuous',
       );
       return;
     }
     _cancelInferredHoldAudio();
     if (enabled && !_pageCreated) {
       final multiTexts = _multiContainerTexts;
-      if (_memoDisplayActive) {
-        await _createMemoPage();
-      } else if (_multiContainerPageActive && multiTexts != null) {
+      if (_multiContainerPageActive && multiTexts != null) {
         await sendMultiContainerPage(
           texts: multiTexts,
           images: _multiContainerImages ?? const <(G2ImageContainer, Uint8List)>[],
@@ -2286,9 +1957,6 @@ final class G2Connection {
             '${event.name} • $eventSource • type=${event.type} • '
             'path=${event.path.name} • consumed=$consumed',
           );
-          if (!event.isLifecycle && !consumed) {
-            _showGestureOnVisualizer(event.type, receivedAt: now);
-          }
           if (!consumed &&
               inferredHoldAudioActive &&
               !event.isLifecycle &&
@@ -2307,63 +1975,6 @@ final class G2Connection {
         }
         _handlePageLifecycle(event);
       }
-    }
-  }
-
-  void _showGestureOnVisualizer(int type, {required DateTime receivedAt}) {
-    if (_memoDisplayActive || _fullPageTextActive) {
-      return;
-    }
-    final label = switch (type) {
-      0 => 'Tap',
-      1 => 'Swipe up',
-      2 => 'Swipe down',
-      3 => 'Double tap',
-      _ => null,
-    };
-    if (label == null) {
-      return;
-    }
-    _lastPageContent = label;
-    _visibleGesturePageLabel = label;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
-    _schedulePulseUpdate();
-    if (isConnected && _pageCreated && !terminalModeEnabled) {
-      final stopwatch = Stopwatch()..start();
-      unawaited(
-        _sendPayload(
-          G2Ids.serviceEvenHub,
-          _protocol.updateText(label),
-          reserveFlag: true,
-          priority: AsyncWritePriority.high,
-        ).then<void>(
-          (_) {
-            stopwatch.stop();
-            lastGestureDisplayLatencyMs = DateTime.now()
-                .difference(receivedAt)
-                .inMilliseconds;
-            _onChanged();
-            _log(
-              'G2 gesture display',
-              '$label • priority write completed in '
-                  '${stopwatch.elapsedMilliseconds} ms • '
-                  '$lastGestureDisplayLatencyMs ms from RX',
-            );
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            stopwatch.stop();
-            _log(
-              'G2 gesture display',
-              '$label failed after ${stopwatch.elapsedMilliseconds} ms: '
-                  '$error',
-              isError: true,
-            );
-          },
-        ),
-      );
-    } else {
-      _log('G2 gesture display', '$label • page unavailable');
     }
   }
 
@@ -2548,8 +2159,6 @@ final class G2Connection {
       case 5:
       case 6:
       case 7:
-        _pulseTimer?.cancel();
-        _pulseTimer = null;
         final receivedAt = DateTime.now();
         final foregroundExitAt = _lastForegroundExitAt;
         final isNativeMenuExitSequence =
@@ -2662,7 +2271,6 @@ final class G2Connection {
       receivedAt: receivedAt,
     );
     _lastPageContent = 'Long press (inferred)';
-    _visibleGesturePageLabel = _lastPageContent;
     if (r1SourceConfirmed) {
       lastR1ViaG2Event = 'long_press opened the native G2 menu';
       lastR1ViaG2EventAt = receivedAt;
@@ -2684,7 +2292,7 @@ final class G2Connection {
     );
     if (captureLongPressForApp && keepPageActive) {
       hubHoldStatus =
-          'Inferred hold detected; restoring visualizer with audio continuous';
+          'Inferred hold detected; restoring the page with audio continuous';
       _onChanged();
       _schedulePageRestore(
         'captured controller long_press',
@@ -2783,9 +2391,7 @@ final class G2Connection {
         reserveFlag: true,
       );
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (_memoDisplayActive) {
-        await _createMemoPage();
-      } else if (_fullPageTextActive) {
+      if (_fullPageTextActive) {
         await _createFullPageText(_lastPageContent);
       } else {
         await _createPage(_lastPageContent);
@@ -2905,44 +2511,15 @@ final class G2Connection {
     lastGesture = gesture;
     lastGestureSource = source;
     lastGestureAt = receivedAt;
-    _visibleGesturePageLabel = null;
     _visibleGestureTimer = Timer(const Duration(seconds: 3), () {
       _visibleGestureTimer = null;
-      final pageLabel = _visibleGesturePageLabel;
-      _visibleGesturePageLabel = null;
       lastGesture = null;
       lastGestureSource = null;
       _onChanged();
-
-      if (pageLabel == null || _lastPageContent != pageLabel) {
-        return;
-      }
-      if (_memoDisplayActive) {
-        return;
-      }
-      _lastPageContent = '';
-      if (isConnected && _pageCreated && !terminalModeEnabled) {
-        unawaited(_clearExpiredGesture(pageLabel));
-      }
     });
   }
 
-  Future<void> _clearExpiredGesture(String pageLabel) async {
-    try {
-      await clearText();
-      _log('G2 gesture display', '$pageLabel cleared after 3 seconds');
-    } catch (error) {
-      _log(
-        'G2 gesture display',
-        'Could not clear expired event: $error',
-        isError: true,
-      );
-    }
-  }
-
-  void _resetPulseState() {
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
+  void _resetAudioState() {
     _lastAudioPacket = null;
     _activeAudioSource = null;
     _lastAudioSummaryAt = null;
@@ -2950,7 +2527,6 @@ final class G2Connection {
     _audioRecoveryInFlight = false;
     _audioSummaryBytes = 0;
     _audioSummaryFrames = 0;
-    _audioNoiseFloor = null;
     _audioAnalysisWorker.reset();
     audioPackets = 0;
     audioBytes = 0;
@@ -2958,16 +2534,7 @@ final class G2Connection {
     lastAudioAt = null;
     audioActivityLevel = 0;
     lastLc3GlobalGain = null;
-    _lastPulseUpdateAt = null;
-    _lastPulseSignature = null;
-    _pulseUpdateInFlight = false;
-    _pulseUpdatePending = false;
-    pulseStatus = 'waiting for LC3 audio';
     multiContainerImagesSinceConnect = 0;
-    pulseUpdates = 0;
-    pulseUpdatesSkipped = 0;
-    lastPulseWriteDurationMs = null;
-    lastGestureDisplayLatencyMs = null;
   }
 
   String _protoSummary(Map<int, Object> fields) {
@@ -3012,7 +2579,6 @@ final class G2Connection {
     lastAudioAt = DateTime.now();
     _onLc3Audio(packet);
     _audioAnalysisWorker.addPacket(packet);
-    _schedulePulseUpdate();
     _logAudioSummary(source, packet);
   }
 
@@ -3049,133 +2615,7 @@ final class G2Connection {
   void _handleAudioAnalysis(G2AudioAnalysisSnapshot snapshot) {
     lastLc3GlobalGain = snapshot.globalGain;
     audioActivityLevel = snapshot.activityLevel;
-    _audioNoiseFloor = snapshot.noiseFloor;
-    pulseStatus =
-        'LC3 gain ${lastLc3GlobalGain ?? '—'} • '
-        'silence ${_audioNoiseFloor?.toStringAsFixed(1) ?? '—'} • '
-        'voice $audioActivityLevel/255 • $pulseUpdates pulse updates';
-    _schedulePulseUpdate();
     _onAudioChanged();
-  }
-
-  void _schedulePulseUpdate() {
-    if (!isConnected ||
-        !audioEnabled ||
-        !_pageCreated ||
-        _memoDisplayActive ||
-        _fullPageTextActive ||
-        _calibrationDisplayActive ||
-        _multiContainerPageActive ||
-        terminalModeEnabled ||
-        _pulseTimer != null) {
-      return;
-    }
-    final now = DateTime.now();
-    final previous = _lastPulseUpdateAt;
-    final elapsed = previous == null
-        ? _pulseRefreshInterval
-        : now.difference(previous);
-    var delay = elapsed >= _pulseRefreshInterval
-        ? Duration.zero
-        : _pulseRefreshInterval - elapsed;
-    final inputAt = _lastTypedUserInputAt;
-    if (inputAt != null) {
-      final inputElapsed = now.difference(inputAt);
-      if (inputElapsed < _gestureDisplayHoldoff) {
-        final inputDelay = _gestureDisplayHoldoff - inputElapsed;
-        if (inputDelay > delay) {
-          delay = inputDelay;
-        }
-      }
-    }
-    _pulseTimer = Timer(delay, () {
-      _pulseTimer = null;
-      unawaited(
-        _sendPulse().catchError((Object error) {
-          pulseStatus = 'pulse update failed: $error';
-          _onChanged();
-          _log('G2 pulse', '$error', isError: true);
-        }),
-      );
-    });
-  }
-
-  Future<void> _sendPulse({bool force = false}) async {
-    if ((!isConnected && !force) ||
-        !_pageCreated ||
-        _memoDisplayActive ||
-        _fullPageTextActive ||
-        _calibrationDisplayActive ||
-        _multiContainerPageActive ||
-        terminalModeEnabled ||
-        (!audioEnabled && !force)) {
-      return;
-    }
-    if (_pulseUpdateInFlight) {
-      _pulseUpdatePending = true;
-      return;
-    }
-    _pulseUpdateInFlight = true;
-    try {
-      final displayGeneration = _displayGeneration;
-      bool isCurrent() =>
-          _isDisplayGenerationCurrent(displayGeneration) &&
-          _pageCreated &&
-          !_memoDisplayActive &&
-          !_fullPageTextActive &&
-          !_calibrationDisplayActive &&
-          !terminalModeEnabled;
-      final streaming = audioEnabled && lastAudioAt != null;
-      final signature = streaming
-          ? G2Bitmap.audioActivityPulseState(audioActivityLevel) + 1
-          : 0;
-      if (!force && signature == _lastPulseSignature) {
-        _lastPulseUpdateAt = DateTime.now();
-        pulseUpdatesSkipped++;
-        return;
-      }
-      final bitmap = G2Bitmap.audioActivityPulse(
-        level: audioActivityLevel,
-        streaming: streaming,
-        width: G2Protocol.visualizerPulseWidth,
-        height: G2Protocol.visualizerPulseHeight,
-      );
-      final stopwatch = Stopwatch()..start();
-      var canceled = false;
-      await _sendPayload(
-        G2Ids.serviceEvenHub,
-        _protocol.updateImage(bitmap),
-        reserveFlag: true,
-        priority: AsyncWritePriority.low,
-        shouldContinue: isCurrent,
-        onCanceled: () => canceled = true,
-      );
-      stopwatch.stop();
-      if (canceled || !isCurrent()) {
-        _log(
-          'G2 display',
-          '[WorkBench][G2Display] state=visual_canceled '
-              'generation=$displayGeneration current=$_displayGeneration',
-        );
-        return;
-      }
-      _lastPulseUpdateAt = DateTime.now();
-      _lastPulseSignature = signature;
-      lastPulseWriteDurationMs = stopwatch.elapsedMilliseconds;
-      pulseUpdates++;
-      pulseStatus =
-          'LC3 gain ${lastLc3GlobalGain ?? '—'} • '
-          'silence ${_audioNoiseFloor?.toStringAsFixed(1) ?? '—'} • '
-          'voice $audioActivityLevel/255 • $pulseUpdates pulse updates • '
-          '${lastPulseWriteDurationMs}ms last write';
-      _onChanged();
-    } finally {
-      _pulseUpdateInFlight = false;
-      if (_pulseUpdatePending) {
-        _pulseUpdatePending = false;
-        _schedulePulseUpdate();
-      }
-    }
   }
 
   bool _bytesEqual(Uint8List left, Uint8List right) {
@@ -3307,8 +2747,6 @@ final class G2Connection {
     _stopHeartbeats();
     _pageRestoreTimer?.cancel();
     _pageRestoreTimer = null;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
     _log('G2', '$side link dropped', isError: true);
     _onUnexpectedDisconnect(side);
     state = LinkState.reconnecting;
@@ -3347,11 +2785,8 @@ final class G2Connection {
     _reconnectTimer = null;
     _pageRestoreTimer?.cancel();
     _pageRestoreTimer = null;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
     _visibleGestureTimer?.cancel();
     _visibleGestureTimer = null;
-    _visibleGesturePageLabel = null;
     lastGesture = null;
     lastGestureSource = null;
     lastDecodedGesture = null;
@@ -3375,9 +2810,8 @@ final class G2Connection {
     audioEnabled = false;
     batteryLevel = null;
     batteryCharging = null;
-    _resetPulseState();
+    _resetAudioState();
     _pageCreated = false;
-    _memoDisplayActive = false;
     _fullPageTextActive = false;
     _fullPageTextIndicatorActive = false;
     _fullPageTextPageIndex = 0;
@@ -3385,10 +2819,6 @@ final class G2Connection {
     _fullPageTextBorderWidth = G2Protocol.fullPageTextBorderWidth;
     _fullPageTextBorderColor = G2Protocol.fullPageTextBorderColor;
     _fullPageTextPaddingLength = G2Protocol.fullPageTextPaddingLength;
-    _memoDisplayNote = '';
-    _memoDisplayStatus = '';
-    _memoDisplayPages = const <String>[];
-    _memoDisplayPageIndex = 0;
     _nativeMenuOpen = false;
     _awaitingNativeMenuOpenConfirm = false;
     _lastR1SourceActivityAt = null;
