@@ -27,7 +27,8 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
 | D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
 | D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
-| D7 to D8 | D7 design proposed; D8 not started | |
+| D7 — hold menu | Design proposed, owner decision pending | `HOLD_MENU_DESIGN.md`, gallery `hold_menu_*` scenes |
+| D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Pure-Dart QR encoder verified against an independent encoder. Hardware run pending (QR polarity and legibility, checkbox cursor) |
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
@@ -314,10 +315,68 @@ gesture.
 
 ### D8 — catalog and input carry-overs
 
-- Multi-select as a Tier 3 `choice` variant (deferred from C).
+Done in code, 2026-12-20 (contract revision 10). Fixed-floor contracts
+extended: wire, catalog, decisions, tokens and lint, agent contract.
+
+- Multi-select as a Tier 3 `choice` variant (deferred from C):
+  `multiple`, `minSelected`, `maxSelected`, `checkedOptionIds`; tap
+  toggles, swipe moves focus, a final `Done` row submits; the answer is
+  `choiceIds`.
 - Remaining figures: `gauge`, `timeline`, `daystrip`, `qr` on the C2
-  raster path.
-- `bind` extended to `stat` values (A2UI alignment, approved after C2).
+  raster path (painters in `hud_figure_catalog_raster.dart`, encoder in
+  `qr_encoder.dart`).
+- `bind` extended to `stat` values (A2UI alignment, approved after C2):
+  `GlassDriver.updateFigureValue`, one image repaint.
+
+### Decisions made during D8 (owner asleep; review on return)
+
+1. **One revision bump (9 to 10)** covers the four figures, multi-select, the
+   `choiceIds` response field, and `bind` on `stat`.
+2. **Number units are the agent's.** `timeline` `t` and `window` are plain
+   numbers in any unit the agent picks, and the window's end labels
+   (`startLabel`, `endLabel`) are strings the agent formats, so the phone
+   never touches a time zone. `daystrip` is the exception: it is a day, so it
+   takes hours of the day (0 to 24, fractions allowed) and labels its axis
+   itself. Events or blocks outside their window or range are rejected,
+   not clipped, so an agent finds out.
+3. **Gauge** is a horizontal track, not a dial: the same marks as a bar, far
+   cheaper to read at 11 px type. Thresholds are ticks, and reaching the last
+   one adds the warning icon, so the state is never brightness alone. A value
+   outside the range draws clamped.
+4. **QR polarity.** The code is drawn as a lit field with unlit dark modules
+   (scanners expect dark on light), at the largest whole-pixel module size
+   (at least 2 px) that fits 128 px; the quiet zone is 4 modules, shrinking to
+   2 before a module would drop below 2 px. It is the one deliberate filled
+   figure, inside the lit-pixel budget (about 8 %). Not yet tried on
+   hardware: whether a phone camera can read the glasses at all, and whether
+   the inverted polarity is better, are open hardware questions. The encoder
+   (byte mode, level M, versions 1 to 10, 213 bytes) matches an independent
+   encoder module for module. The reference encoder pads a byte-aligned
+   stream with a spurious zero byte, so the vectors were generated with that
+   one line fixed and the standard padding is pinned by the published
+   Reed-Solomon vector.
+5. **`qr` has no label.** Words are firmware text (the channel rule): the
+   agent puts a `text` beside it in a `row`. The planner gives a QR one
+   square 128 px container however wide its cell is.
+6. **Multi-select has no risk.** It is a `choice` variant; a `choice` has no
+   `risk` and a `confirm` is never multiple, so a high-risk multi-select is
+   unrepresentable rather than linted. It needs a `decisionId`.
+7. **Checkboxes are raster, in the cursor column.** A toggle and a focus move
+   each repaint the cursor image only. Text drivers show `●`/`○`. The
+   footer reads `tap select` (toggle or submit). The `Done` row label says
+   `Done (pick N more)` while below `minSelected`.
+8. **Response shape.** A multi-select `decision.response` carries `choiceIds`
+   (option order) with an empty `choiceId` and `confirmed: false`. A single
+   answer never carries `choiceIds`.
+9. **Stat bind.** A bound stat may omit its static `value`. A data patch
+   reaches the driver as `updateFigureValue`, never a rebuild; a new value
+   whose text fallback no longer fits its row is a rejected-update warning.
+   Other figures stay unpatchable.
+10. **Eval.** 16 new golden cases in five intents (`range-gauge`,
+    `time-axis`, `scan-code`, `multi-select`, `live-stat`).
+11. **Not done:** new scene-gallery entries and goldens for the four
+    figures and the multi-select frame (the owner approved the existing
+    goldens, which do not change); a hardware run.
 
 ## Carried over from Phase C
 

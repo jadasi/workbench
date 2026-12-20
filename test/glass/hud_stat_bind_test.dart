@@ -13,7 +13,6 @@ import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_patch.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
-import 'package:even_g2_r1_poc/src/glass/page_layout.dart';
 import 'package:even_g2_r1_poc/src/protocol/g2_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 

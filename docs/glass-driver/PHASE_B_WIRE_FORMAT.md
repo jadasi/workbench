@@ -89,7 +89,12 @@ rejection, never a silent no-op):
 - `{"bind": <path>, "value": <string|number|boolean|null>}` — patches the
   data model at a dot-separated path (optional `$.` prefix); every text
   component bound to the path re-resolves to its formatted new value
-  (null formats as empty text).
+  (null formats as empty text). A `stat` bound to the path (contract
+  revision 10) takes the formatted value as its `value`: on a raster page
+  only that figure's image repaints and the page keeps its shape; on a text
+  page the stat's one-row text fallback updates in place. A new value whose
+  text fallback no longer fits its row is a `driverUpdateRejected` warning,
+  and the next full render shows it.
 
 Good patches apply even when other patches warn.
 
@@ -174,8 +179,10 @@ timeout cancels the decision with no response), optional `nonce`, and
 
 Every component is `{id, type, props, bind?}`. `props` keys are pinned per
 type; unknown props are rejections. `bind` (a dot-separated data-model path)
-is supported on `text` components only — binding any other type is
-`invalidBind`.
+is supported on `text` components and on `stat` values (contract revision
+10); binding any other type is `invalidBind`. A bound `stat` may omit its
+static `value`: the data model supplies it, and a stat with neither is
+`invalidDocument`.
 
 | Type | Pinned props |
 |---|---|
@@ -184,7 +191,7 @@ is supported on `text` components only — binding any other type is
 | `status` | `label`, `state` |
 | `progress` | `fraction`, `label` |
 | `list` | `items` (`{itemId, text}`), `selectedItemId` |
-| `choice` | `prompt`, `options` (`{optionId, label}`), `selectedOptionId`, `decisionId`, `ttl`, `nonce`, `agent` |
+| `choice` | `prompt`, `options` (`{optionId, label}`), `selectedOptionId`, `decisionId`, `ttl`, `nonce`, `agent`, `multiple`, `minSelected`, `maxSelected`, `checkedOptionIds` |
 | `confirm` | `prompt`, `confirmLabel`, `cancelLabel`, `selectedOptionId`, `decisionId`, `risk`, `ttl`, `nonce`, `stakes`, `agent` |
 | `icon` | `iconId` |
 | `divider` | — |
@@ -195,6 +202,10 @@ is supported on `text` components only — binding any other type is
 | `spark` | `series`, `label`, `range` |
 | `line` | `series`, `xLabel`, `yLabel` |
 | `bar` | `bars`, `orientation` |
+| `gauge` | `value`, `min`, `max`, `thresholds`, `label`, `unit` |
+| `timeline` | `events` (`{t, label, emphasis}`), `window`, `now`, `startLabel`, `endLabel` |
+| `daystrip` | `range`, `blocks` (`{start, end, label, emphasis}`), `now` |
+| `qr` | `data` |
 | `image` | `src`, `alt`, `fit` |
 | `stack` | `children` |
 | `row` | `split`, `children` |
@@ -207,6 +218,51 @@ is supported on `text` components only — binding any other type is
 Enums: `status.state` is `neutral|active|success|warning|critical`;
 `text.style` is `title|body|caption|mono`; `confirm.risk` is `low|high`
 (high risk requires hold-to-focus before a tap can answer).
+
+### `gauge`, `timeline`, `daystrip`, `qr` (contract revision 10)
+
+Four Tier 2 figures on the C2 raster path. Each keeps a text fallback for
+text-only drivers and for a page whose four image containers are spent. All
+numbers are plain JSON numbers; the phone never formats times or time zones,
+so any readable label is the agent's own string. Labels are at most 24
+characters with no control characters.
+
+| Component | Props | Rules |
+|---|---|---|
+| `gauge` | `value` (required), `min` (default 0), `max` (default 100), `thresholds` (ascending, strictly inside `(min, max)`, at most 4), `label`, `unit` | `min < max`; `value` outside the range is drawn clamped. A reading at or past the last threshold also shows a warning mark. Text fallback `label: value unit (min-max)` |
+| `timeline` | `events` (1 to 8 of `{t, label, emphasis?}`), `window` (`[start, end]`, `start < end`), `now`, `startLabel`, `endLabel` | `t` and `now` are in the window's unit, inside the window. `emphasis` is `primary` (default), `secondary`, or `focus`. Fallback: labels in time order, `(n)` |
+| `daystrip` | `range` (`[startHour, endHour]`, `0 <= start < end <= 24`), `blocks` (1 to 12 of `{start, end, label, emphasis?}`), `now` | Hours of the day, fractions allowed (9.5 is 09:30); every block lies inside the range. Overlapping blocks stack in up to 3 lanes. Fallback `H:MM Label, ...` |
+| `qr` | `data` (required, 1 to 213 UTF-8 bytes) | Byte mode, level M, versions 1 to 10. Painted as a lit field with unlit dark modules of at least 2 px, never dithered; the quiet zone shrinks from 4 modules to 2 before a module would drop below 2 px. Fallback `QR: <data>` |
+
+Limits appear in `ui.capabilities.limits` as `maxGaugeThresholds`,
+`maxTimelineEvents`, `maxDaystripBlocks`, `maxFigureLabelCharacters`, and
+`maxQrBytes`. Violations are `invalidDocument` (or `malformed` for a wrong
+type, `unknownProp` for an extra prop such as `qr.label`). Lint
+`FIGURE_DENSITY` (warning) fires for a timeline with more than 6 events, a
+daystrip that needs more than 3 lanes, and a `qr` payload over 62 bytes (its
+modules drop under 3 px). None of the four binds (`invalidBind`) and
+`ui.update` cannot patch them: re-render with a larger revision. A `qr` is
+sized to one square 128 px container; put words beside it with a `row`.
+
+### Multi-select `choice` (contract revision 10)
+
+`choice` with `multiple: true` asks for any number of answers. Extra props:
+
+| Prop | Rule |
+|---|---|
+| `multiple` | `true` for the multi-select form. Needs a `decisionId`; send it with `hud_decide`. A `confirm` has no `multiple`, and a `choice` has no `risk`: a high-risk multi-select cannot be expressed |
+| `minSelected` | Fewest options that must be checked before `Done` answers (default 0, at most the option count) |
+| `maxSelected` | Most options that may be checked (default every option, at least 1) |
+| `checkedOptionIds` | Options that start checked, each an option id, within `maxSelected` |
+
+The wearer swipes to move focus, taps the focused option to toggle it, and
+taps the final `Done` row to submit (the gesture grammar is unchanged: tap
+selects, swipe moves focus, double-tap goes back). A check past
+`maxSelected` and a `Done` below `minSelected` are ignored; the `Done` label
+reads `Done (pick N more)` while short. The decision frame shows a checkbox
+for every option in the cursor column, so a toggle and a focus move each
+repaint that one image. The answer is a `decision.response` carrying
+`choiceIds` (see below).
 
 ### `image` (contract revision 6)
 
@@ -388,6 +444,24 @@ Emitted when the user resolves the decision on the glass. `nonce` echoes
 the decision block's nonce for correlation (empty string when the block
 carries none). Expired or replaced decisions never emit a response.
 
+A multi-select answer (contract revision 10) adds `choiceIds`, the checked
+option ids in option order (possibly empty when `minSelected` is 0), and
+sends an empty `choiceId` and `confirmed: false`:
+
+```json
+{
+  "type": "decision.response",
+  "decisionId": "decision-2",
+  "nonce": "nonce-2",
+  "choiceId": "",
+  "choiceIds": ["sales", "ops"],
+  "confirmed": false,
+  "request_id": "req-2"
+}
+```
+
+A single answer never carries `choiceIds`.
+
 `request_id` is generated by the phone. It is reused across ambiguous
 retries after an acknowledgement timeout or connection loss. The bridge
 answers with one of:
@@ -428,11 +502,12 @@ agent sent, never the phone's scoped ids.
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 9,
+  "contractRevision": 10,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
-    "spark", "line", "bar", "image", "stack", "row", "tiles", "card"],
+    "spark", "line", "bar", "gauge", "timeline", "daystrip", "qr", "image",
+    "stack", "row", "tiles", "card", "table", "checklist", "data"],
   "display": {
     "widthPx": 576,
     "heightPx": 288,
@@ -449,6 +524,11 @@ agent sent, never the phone's scoped ids.
     "maxListItems": 32,
     "maxLineSeries": 3,
     "maxBarEntries": 12,
+    "maxGaugeThresholds": 4,
+    "maxTimelineEvents": 8,
+    "maxDaystripBlocks": 12,
+    "maxFigureLabelCharacters": 24,
+    "maxQrBytes": 213,
     "maxContainerDepth": 3,
     "maxImageBlocks": 4,
     "maxImageAltCharacters": 80,
@@ -748,7 +828,7 @@ Nothing is rendered.
 | `malformed` | Missing required field or wrong JSON type |
 | `unknownBlockType` | Component `type` is not a pinned block name |
 | `unknownProp` | Field not in the pinned schema (component, props, patch) |
-| `invalidBind` | Bad bind path grammar, or bind on a non-text component |
+| `invalidBind` | Bad bind path grammar, or bind on a component that is neither text nor a stat |
 | `invalidDocument` | Structure parsed but document validation rejected it |
 | `documentIdMismatch` | Envelope `documentId` differs from the document's |
 | `revisionMismatch` | Envelope `revision` differs from the document's |
@@ -787,7 +867,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 

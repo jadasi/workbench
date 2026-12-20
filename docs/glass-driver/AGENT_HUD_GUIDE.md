@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 9 (2026-12-20). This is the agent-facing guide to
+STATUS: contract revision 10 (2026-12-20). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -130,9 +130,14 @@ Work down this list and stop at the first match.
    `progress`.
 10. **State of something?** Use `status`, with one of `neutral`, `active`,
    `success`, `warning`, `critical`.
-11. **A picture the wearer needs to see?** Use `image`, only when you were
+11. **A value against a range?** Use `gauge` (battery, disk, temperature),
+    with `thresholds` for the lines that matter.
+12. **Events on a time axis?** Use `timeline`. **Calendar blocks across a
+    day?** Use `daystrip`.
+13. **Something the wearer should scan?** Use `qr`.
+14. **A picture the wearer needs to see?** Use `image`, only when you were
     given the picture. See Pictures. Never use it for data.
-12. **Anything else?** Use `text`. Plain text is a good answer.
+15. **Anything else?** Use `text`. Plain text is a good answer.
 
 Prefer `data` over choosing a chart type yourself. Choosing the wrong chart
 is the most common failure in generated charts, and `data` lets the phone
@@ -155,19 +160,25 @@ follow the limits below.
 
 ## Live values
 
-Only text can be patched in place today. Pick by how often the value
-changes:
+Text and `stat` values can be patched in place. Pick by how often the
+value changes:
 
 - **It ticks (every few seconds): use `hud_update`.** Render the number as
-  a `text` component with a `bind`, not as `data`, then patch the bind:
+  a `text` component or a `stat` with a `bind`, not as `data`, then patch
+  the bind:
   1. `hud_render` with `"dataModel": {"metrics": {"queue": 3}}` and a
      component `{"id": "queue", "type": "text", "bind": "metrics.queue",
-     "props": {"text": "Queue 3"}}`.
+     "props": {"text": "Queue 3"}}`. For a big number use
+     `{"id": "load", "type": "stat", "bind": "cpu.load", "props":
+     {"label": "CPU", "unit": "%"}}` with `"dataModel": {"cpu": {"load":
+     38}}`; the stat's `value` comes from the data model.
   2. `hud_update` with `{"bind": "metrics.queue", "value": 4}` and a larger
-     `revision`.
+     `revision`. A bound stat repaints only its own figure; a new value
+     that makes the stat's one-row text longer than the row is rejected
+     with a warning, so keep ticking numbers short.
 - **It changes now and then: re-render.** Send `hud_render` again with the
-  same `documentId` and a larger `revision`. This is how `data`, figures,
-  and lists change, because they cannot be patched yet.
+  same `documentId` and a larger `revision`. This is how `data`, the
+  other figures, and lists change, because they cannot be patched yet.
 
 A `{"id": <componentId>, "text": ...}` patch replaces the text of a text
 component, including a `table` with three or four columns and a
@@ -193,6 +204,10 @@ degraded, and the lint finding tells you which.
 | `footer` | Gesture hints, source, freshness | The screen has no gestures and no source | `hints` `[{gesture, label}]` |
 | `badge` | A count | The count is the main content (use `data`) | `count`, `label` |
 | `stat`, `spark`, `line`, `bar` | You must fix the figure yourself | A `data` shape fits | `bar` ≤12 bars, `line` ≤3 series; charts need ≥3 points (bars ≥2) |
+| `gauge` | One value against a known range | You have no range (use `stat`) or want a trend | `value`, `min` (0), `max` (100), `thresholds` (≤4, ascending, inside the range), `label`, `unit`; a value outside the range draws clamped |
+| `timeline` | A few events on one time axis | More than six events, or a trend (use `line`) | `events` `[{t, label, emphasis?}]` (1–8, labels ≤24 characters), `window` `[start, end]`, `now`, `startLabel`, `endLabel`; `t` and `now` in the window's unit, inside it |
+| `daystrip` | Calendar blocks across a day | A list of events without durations (use `table`) | `range` `[startHour, endHour]` within 0–24, `blocks` `[{start, end, label, emphasis?}]` (1–12, hours of the day, inside the range), `now`; three overlap lanes at most |
+| `qr` | The wearer should scan a link or code | The payload is long or secret; it needs words (put a `text` beside it in a `row`) | `data` (≤213 UTF-8 bytes; above 62 is hard to scan and lints) |
 | `image` | The wearer needs to see a picture you were given | Showing data (use `data`), decoration, or you have no picture | `src` (`data:image/png;base64,…` or `data:image/jpeg;base64,…`, ≤256 KiB, ≤4,000,000 px, ≤4096 px a side), `alt` (required, ≤80 characters), `fit` (`contain` default or `cover`); ≤4 per document |
 | `stack`, `row`, `tiles`, `card` | A real layout need | Decoration | `row` has 2 children and a `split`; `tiles` has 1–4 |
 
@@ -238,6 +253,14 @@ URI), `imageTooLarge`, `invalidImageFormat` (not a valid PNG or JPEG), and
   largest number on screen.
 - `choice`: `prompt`, `options` `[{optionId, label}]`. Up to 4 options show
   inline and 5–8 page. For more, split the decision.
+- Several answers: set `multiple: true` on a `choice`, with optional
+  `minSelected` (default 0), `maxSelected` (default every option), and
+  `checkedOptionIds` (start checked). The wearer swipes to move, taps to
+  toggle, and taps the final `Done` row to answer. The answer is
+  `decision.response {decisionId, nonce, choiceId: "", choiceIds: [...],
+  confirmed: false}`, with the checked ids in option order. Never use it for
+  anything destructive: a `confirm` is never multiple, and a `choice` has no
+  `risk`, so a high-risk multi-select does not exist.
 - Always set the top-level `decisionId` (your name for the question) and
   `ttl` (seconds you will wait). The phone adds the replay `nonce`, so you
   never invent one. The answer comes back as `decision.response
@@ -266,6 +289,31 @@ then `text` for the total and the state:
 
 Use `closed` or `provisional` in place of `open` as appropriate. Keep it to
 6 options or fewer.
+
+**A day at a glance.** Use `daystrip` with hours of the day, then a `gauge`
+or `stat` only if a number matters:
+
+```json
+[
+  {"id": "h", "type": "header", "props": {"title": "Today"}},
+  {"id": "d", "type": "daystrip", "props": {"range": [8, 18], "now": 12.5,
+    "blocks": [
+      {"start": 9, "end": 9.5, "label": "Standup"},
+      {"start": 10, "end": 11.5, "label": "Review", "emphasis": "focus"}
+    ]}}
+]
+```
+
+**A code to scan.** Put the `qr` beside the words in a `row`; the `qr`
+takes a square 128 px, so a third-width column is plenty:
+
+```json
+[
+  {"id": "r", "type": "row", "props": {"split": "third"}, "children": ["code", "words"]},
+  {"id": "code", "type": "qr", "props": {"data": "https://example.invalid/pair"}},
+  {"id": "words", "type": "text", "props": {"text": "Scan to pair the tablet"}}
+]
+```
 
 **Single number with context.** Use `data` with `value`, `unit`, `label`,
 and `delta`, for example 41 % CPU, "+3".

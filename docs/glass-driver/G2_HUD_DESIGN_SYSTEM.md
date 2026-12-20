@@ -1,6 +1,9 @@
 # G2 HUD design system (SCREAMING_SNAKE_CASE)
 
-STATUS: v3.4 — owner-approved (2026-12-20). C3 finalized the tokens (v3.3);
+STATUS: v3.4 — owner-approved (2026-12-20); D8 (2026-12-20, contract
+revision 10) implemented the `gauge`, `timeline`, `daystrip`, and `qr`
+rows of §5.2, the multi-select decision, and `bind` on `stat`, all inside
+the v3.4 rules and pending the owner's golden review. C3 finalized the tokens (v3.3);
 v3.4 takes hold out of the input model (§6): tap = select, swipe = focus,
 double-tap = back, and hold is reserved for a future menu. v3.1 was
 owner-approved (2026-12-17); v3.2 added decision receipts and reachable
@@ -271,14 +274,19 @@ budget is exhausted.
 | `line` | `series[{name, points}]` (≤3), `x`, `y` axis hints | B |
 | `bar` | `bars[{label, value}]` (≤12), `orientation` | B |
 | `icon` | `name`, `size` | B (from §2.5) |
-| `gauge` | `value`, `min`, `max`, `thresholds?` | C |
-| `timeline` | `events[{t, label, emphasis}]`, `window` | C |
-| `daystrip` | calendar blocks for a time range | C |
-| `qr` | `data` | C |
+| `gauge` | `value`, `min`, `max`, `thresholds?`, `label?`, `unit?` | D8, contract revision 10 (implemented). Outlined track filled to the value, threshold ticks that notch the fill, reading above, range ends below; a reading at the last threshold adds the warning icon so state never rides on brightness alone |
+| `timeline` | `events[{t, label, emphasis}]`, `window`, `now?`, `startLabel?`, `endLabel?` | D8, contract revision 10 (implemented). Discs on a 2 px rule axis (size and level by emphasis), labels alternate above and below, dotted `now` line; a colliding label is dropped, its marker stays |
+| `daystrip` | `range[startHour, endHour]`, `blocks[{start, end, label, emphasis}]`, `now?` | D8, contract revision 10 (implemented). Outlined blocks in up to three lanes (focus block gets a heavy outline), hour axis with ticks, dotted `now` line |
+| `qr` | `data` | D8, contract revision 10 (implemented). Byte mode, level M, versions 1 to 10 (213 bytes); a primary-level field with unlit dark modules (scanners expect dark on light), modules at least 2 px, never dithered. The one deliberate exception to "outline, don't fill" in §2.3; lit area stays well under the 15 % budget |
 | `image` | `src` (PNG/JPEG data URI), `alt`, `fit` | C2, contract revision 6; dithered; lint marks it unstyled (`IMAGE_UNSTYLED`). Limits and rejection codes: `PHASE_B_WIRE_FORMAT.md` |
 
 Multiple series are separated by intensity (`primary`, `secondary`, `rule`)
 and by dash pattern, never by colour.
+
+`bind` (§3) reaches `stat` values as of contract revision 10: the stat's
+`value` comes from the data model, and a data patch repaints only that
+figure's image (the page shape never changes). The other figures are not
+patchable; they re-render.
 
 ### 5.3 Tier 3: decisions (fixed, never customizable)
 
@@ -314,6 +322,17 @@ Defined now so the done-gate is testable:
 - Decisions always render identically and always show the agent name and a
   countdown. Timeout means cancel. This is the Sentinel principle: the user
   must be able to trust what an approval screen looks like.
+- Multi-select (D8, contract revision 10): a Tier 3 `choice` variant with
+  `multiple: true`, `minSelected`, `maxSelected`. The grammar does not
+  change: swipe moves focus, tap toggles the focused option, and a final
+  `Done` row, reached by swipe, submits on tap. Each option shows a
+  checkbox in the cursor column (heavy bright outline when focused, filled
+  when checked), so a toggle and a focus move repaint the cursor image only.
+  Limits are enforced on the phone (a check past `maxSelected` and a `Done`
+  below `minSelected` are ignored; the `Done` label says how many more).
+  The answer is one `decision.response` with `choiceIds`. A multi-select
+  has no `risk` (it is a `choice`, and `confirm` is never multiple), so a
+  high-risk multi-select cannot be expressed.
 - Gesture model (owner, v3.4, 2026-12-20): **tap = select, swipe = focus,
   double-tap = back. Hold is reserved** for a future contextual or global
   quick menu and is not part of any input requirement until that use is
