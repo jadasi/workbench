@@ -19,7 +19,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
 | C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |
 | C4d eval | Offline layer done (53 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |
-| C5 shell contract | Draft, **waiting on owner review** | `SHELL_CONTRACT.md` |
+| C5 shell contract | Done: v1 owner-reviewed (rotating glance line, 60 s cool-down, explicit template promotion, seed shows time, double-tap stays back, hold reserved for a shell menu); Phase D plan drafted | `SHELL_CONTRACT.md`, `PHASE_D_PLAN.md` |
 
 Contract revision is 7.
 

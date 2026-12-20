@@ -1,7 +1,8 @@
 # Shell and seed contract
 
-STATUS: v0 DRAFT for owner review (2026-12-19). Phase C5 deliverable. No code
-lands from this document in Phase C; Phase D builds the shell on it.
+STATUS: v1 — owner-reviewed (2026-12-20). Phase C5 deliverable; the owner's
+answers to the v0 open questions are in section 8. No code lands from this
+document in Phase C; Phase D builds the shell on it.
 Governing direction: `INTERFACE_CHARTER.md`.
 
 The shell is not a designed app. It is the small fixed frame that
@@ -18,7 +19,7 @@ composes by itself.
 
 | Element | Content | Why it is fixed |
 |---|---|---|
-| Time | Local time, minutes | The minimum reason to glance |
+| Time | Local time, minutes (owner: shown, even though the glasses' native UI may show it too) | The minimum reason to glance |
 | Link | Glasses, ring, and phone link state, with text labels | The wearer must trust what is connected |
 | Capture | Whether the microphones are streaming, with a text label | Privacy: the wearer must always know |
 | Agents | `n connected` and `n queued` decisions, no names unless one is connected | Shows whether anything can respond |
@@ -45,7 +46,7 @@ bridge apply: no global gate, queue, or ordered tail across endpoints.
 |---|---|---|---|
 | `interrupt` | Decisions and urgent alerts (`p0`/`p1`) | The requesting endpoint | Until answered, dismissed, or TTL |
 | `focus` | The surface the wearer is working in | One endpoint at a time | Until replaced, cleared, or idle timeout |
-| `glance` | A one-line strip of small items (next event, a timer, a count) | One slot per endpoint, max 3 slots | Until cleared or TTL |
+| `glance` | One rotating line of small agent-generated items (a next event, a timer, a count) | One item per endpoint; the line shows one item at a time, full width | Until cleared or TTL |
 | `seed` | The section 1 seed | The phone | Always underneath |
 
 ### Arbitration
@@ -56,7 +57,7 @@ bridge apply: no global gate, queue, or ordered tail across endpoints.
    interacted with wins. Others queue, each in its own endpoint's queue.
 3. A wearer action always beats an agent request. A swipe-away dismisses
    for that endpoint, and the same `documentId` cannot reclaim `focus` for a
-   cool-down period (proposed: 60 s) unless it is a decision.
+   cool-down period of 60 s (owner-confirmed) unless it is a decision.
 4. An endpoint never sees, replaces, or clears another endpoint's surface.
    Ownership is the scoped id already enforced by `HudBridgeRouter`.
 5. Disconnecting an endpoint keeps its surfaces until their TTL. Removing or
@@ -99,7 +100,7 @@ What an agent makes once and reuses.
 ### Open (agent-owned)
 
 - Content and composition of `focus`, `interrupt` (decisions only through
-  `decision.request`), and their own `glance` slots.
+  `decision.request`), and their own `glance` item.
 - Their templates, and data bindings and live updates.
 - Gesture intents within the fixed grammar: which footer hints a surface
   offers (`tap` for open, `swipe` for page, and so on), mapped to the
@@ -109,9 +110,15 @@ What an agent makes once and reuses.
 
 ### Fixed floor (phone-owned)
 
-- The gesture grammar itself: what tap, double-tap, swipe, and hold mean at
-  the system level. That covers dismiss, back to the seed, and
-  hold-to-focus for high-risk decisions.
+- The gesture grammar itself (design system §6 v3.4): tap selects, swipe
+  moves focus, double-tap is back and dismiss (and back to the seed), and
+  two consecutive swipes arm a high-risk decision. Double-tap is never
+  agent-defined and never an update request.
+- Hold is reserved for one shell-owned global menu (contextual or quick
+  menu, owner 2026-12-20). Its content and behavior are undecided; until
+  they are, hold does nothing and no surface may depend on it. Agents may
+  later contribute items to it through `ui.capabilities`, never claim the
+  gesture itself.
 - Decision rendering, nonce, TTL, and acknowledgement.
 - The seed's content, and connection and capture status.
 - Tokens, glyph allowlist, lint, budgets, and image pacing.
@@ -152,7 +159,7 @@ slice-mode-off fallback and is not extended.
 | Agent-history selector and detail | Re-express | An agent-composed `focus` surface over the history index, offered as a built-in template; selection uses `list`/`choice` |
 | Memo paging | Retire | Compiler paging already covers long text |
 | Queued-transcript tap actions | Re-express | Real decisions become `decision.request`; the rest retire |
-| Double-tap "agent update" | Re-express | A fixed-floor gesture: double-tap asks the `focus` owner for an update (a `ui.event` message to that endpoint only) |
+| Double-tap "agent update" | Retire | Double-tap stays back (owner, 2026-12-20). An agent that wants a refresh action offers it as a tap target in its own surface |
 | Legacy direct `G2Connection` writers | Retire | Every write goes through the driver and arbiter |
 
 Fallback needs until removal: slice mode off must keep today's behavior
@@ -164,19 +171,23 @@ meaningful.
 All additive, behind a contract revision bump:
 
 - `ui.event {documentId, kind, elementId?}` (outbound): wearer actions that
-  are not decisions, such as open, page, dismiss, and the double-tap update
-  request. They go to the owning endpoint only.
+  are not decisions, such as open, page, and dismiss. They go to the owning
+  endpoint only.
 - `ui.rendered.status` gains `deferred` and `muted`.
 - `{type: "template", ...}` render form, plus `ui.template.save` and
   `ui.template.delete` with `ui.template.result`.
 - `ui.capabilities` gains spaces, preference effects, and owned templates.
 
-## Open questions for the owner
+## 8. Owner decisions (2026-12-20)
 
-1. Is three glance slots right, or should glance be one rotating line?
-2. The focus cool-down after a wearer dismisses: is 60 s right?
-3. Should templates be shareable between endpoints by default for the same
-   wearer, or only after explicit promotion (draft: explicit)?
-4. Does the seed show the time, given the glasses' native UI may already?
-5. Is the double-tap update request worth keeping as a fixed-floor gesture,
-   or should double-tap be fully agent-defined?
+1. Glance is one rotating line, not three fixed slots: each endpoint owns at
+   most one item, and the shell rotates through the items so each gets the
+   full width. A single item does not rotate. Rotation cadence is a shell
+   token set in Phase D (proposed: 8 s per item).
+2. The focus cool-down after a wearer dismisses is 60 s.
+3. Templates are shareable between endpoints only after explicit promotion.
+4. The seed shows the time.
+5. Double-tap stays a fixed-floor back and dismiss; the double-tap update
+   request is retired.
+6. Hold is reserved for a shell-owned global menu whose use is not yet
+   settled (design system §6 v3.4).
