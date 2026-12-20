@@ -704,63 +704,10 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
 
   // --- Flattening -------------------------------------------------------------
 
-  /// Flattens [layout] page [pageIndex] into one firmware-safe text page.
-  ///
-  /// Elements render top-down in cell-row order; empty cell rows between
-  /// elements become blank lines so vertical rhythm survives the text
-  /// surface. The document title (compiler `footerText`) anchors the last
-  /// row. Content beyond the calibrated row budget degrades away (the
-  /// firmware would not show it anyway).
-  G2SinkPage _flatten(PageLayout layout, {required int pageIndex}) {
-    final footer = layout.footerText;
-    final hasFooter = footer != null && footer.isNotEmpty;
-    final maxLines = hasFooter
-        ? profile.metrics.rowCount - 1
-        : profile.metrics.rowCount;
-    final elements = layout.elementsOnPage(pageIndex)
-      ..sort(
-        (a, b) => a.rect.row != b.rect.row
-            ? a.rect.row.compareTo(b.rect.row)
-            : a.rect.column != b.rect.column
-            ? a.rect.column.compareTo(b.rect.column)
-            : a.elementId.compareTo(b.elementId),
-      );
-    final lines = <String>[];
-    var nextRow = 0;
-    for (final element in elements) {
-      if (element.rect.row > nextRow) {
-        for (var row = nextRow; row < element.rect.row; row++) {
-          if (lines.length >= maxLines) {
-            break;
-          }
-          lines.add('');
-        }
-        nextRow = element.rect.row;
-      }
-      final elementLines = _elementLines(element);
-      final rowLimit = element.rect.rowSpan;
-      for (var i = 0; i < elementLines.length; i++) {
-        if (i >= rowLimit || lines.length >= maxLines) {
-          break;
-        }
-        lines.add(elementLines[i]);
-      }
-      if (element.rect.endRow > nextRow) {
-        nextRow = element.rect.endRow;
-      }
-    }
-    if (hasFooter) {
-      lines.add(footer);
-    }
-    return G2SinkPage(
-      text: sanitizeG2DisplayText(lines.join('\n')),
-      pageIndex: pageIndex,
-      pageCount: layout.pageCount,
-    );
-  }
-
-  List<String> _elementLines(LayoutElement element) =>
-      g2ElementTextLines(element);
+  /// Flattens [layout] page [pageIndex] into one firmware-safe text page
+  /// (see [flattenG2Page]).
+  G2SinkPage _flatten(PageLayout layout, {required int pageIndex}) =>
+      flattenG2Page(layout, pageIndex: pageIndex, profile: profile);
 
   PageLayout _copyLayoutWithText(
     PageLayout layout,
@@ -903,4 +850,63 @@ List<String> g2ElementTextLines(LayoutElement element) {
       }
       return text.split('\n');
   }
+}
+
+/// Flattens [layout] page [pageIndex] into one firmware-safe text page.
+///
+/// Elements render top-down in cell-row order; empty cell rows between
+/// elements become blank lines so vertical rhythm survives the text
+/// surface. The document title (compiler `footerText`) anchors the last
+/// row. Content beyond the calibrated row budget degrades away (the
+/// firmware would not show it anyway).
+G2SinkPage flattenG2Page(
+  PageLayout layout, {
+  required int pageIndex,
+  required GlassDeviceProfile profile,
+}) {
+  final footer = layout.footerText;
+  final hasFooter = footer != null && footer.isNotEmpty;
+  final maxLines = hasFooter
+      ? profile.metrics.rowCount - 1
+      : profile.metrics.rowCount;
+  final elements = layout.elementsOnPage(pageIndex)
+    ..sort(
+      (a, b) => a.rect.row != b.rect.row
+          ? a.rect.row.compareTo(b.rect.row)
+          : a.rect.column != b.rect.column
+          ? a.rect.column.compareTo(b.rect.column)
+          : a.elementId.compareTo(b.elementId),
+    );
+  final lines = <String>[];
+  var nextRow = 0;
+  for (final element in elements) {
+    if (element.rect.row > nextRow) {
+      for (var row = nextRow; row < element.rect.row; row++) {
+        if (lines.length >= maxLines) {
+          break;
+        }
+        lines.add('');
+      }
+      nextRow = element.rect.row;
+    }
+    final elementLines = g2ElementTextLines(element);
+    final rowLimit = element.rect.rowSpan;
+    for (var i = 0; i < elementLines.length; i++) {
+      if (i >= rowLimit || lines.length >= maxLines) {
+        break;
+      }
+      lines.add(elementLines[i]);
+    }
+    if (element.rect.endRow > nextRow) {
+      nextRow = element.rect.endRow;
+    }
+  }
+  if (hasFooter) {
+    lines.add(footer);
+  }
+  return G2SinkPage(
+    text: sanitizeG2DisplayText(lines.join('\n')),
+    pageIndex: pageIndex,
+    pageCount: layout.pageCount,
+  );
 }

@@ -15,7 +15,7 @@ import '../glass/g2_driver.dart';
 import '../glass/hud_bridge_router.dart';
 import '../glass/hud_compiler.dart';
 import '../glass/hud_document.dart';
-import '../glass/preview/hud_preview_renderer.dart';
+import '../glass/preview/g2_page_preview.dart';
 import 'voice_websocket_connections.dart';
 
 final class VoiceWebSocketHudBridge
@@ -82,10 +82,13 @@ final class VoiceWebSocketHudBridge
   Future<void> dispose() => router.dispose();
 }
 
-/// Renders [document] at the G2 page size and returns it as a
+/// Renders [document] as the G2 glasses would show it and returns it as a
 /// `data:image/png;base64,` URI. A remote agent cannot open a phone file
 /// path, so the bridge carries the preview inline in `ui.preview.result`'s
-/// `png` field. Pure Dart; never touches the glasses.
+/// `png` field. The image is the 576x288 level canvas drawn by the same
+/// planners the driver uses (decision frame, figure plan, or full-page text;
+/// design system §3), so it matches the glasses. Pure Dart; never touches
+/// the glasses.
 ///
 /// Rendering runs on a short-lived isolate so compile and PNG encoding never
 /// occupy the isolate that services BLE and audio callbacks.
@@ -93,12 +96,11 @@ Future<String?> renderPreviewDataUri(HudDocument document) =>
     Isolate.run(() => _renderPreviewDataUri(document));
 
 String _renderPreviewDataUri(HudDocument document) {
-  final profile = g2DriverProfile;
-  final layout = HudCompiler(profile: profile).compile(document);
-  final png = HudPreviewRenderer(
-    scale: 1,
-    cellWidthPixels: profile.cellWidthPixels,
-    cellHeightPixels: profile.cellHeightPixels,
-  ).renderPng(layout);
+  final now = DateTime.now();
+  final layout = HudCompiler(profile: g2DriverProfile).compile(
+    document,
+    now: now,
+  );
+  final png = previewG2Page(layout, now: now).toPng();
   return 'data:image/png;base64,${base64Encode(png)}';
 }
