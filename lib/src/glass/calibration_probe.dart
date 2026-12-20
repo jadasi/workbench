@@ -425,6 +425,16 @@ abstract final class CalibrationProbe {
     );
   }
 
+  /// C2 soak probe P25: a bordered tile stamped with update number [n], so
+  /// every update is new content and the wearer can see it advance.
+  static Uint8List soakTile(int n, {int width = 288, int height = 96}) {
+    final canvas = HudCanvas(width: width, height: height);
+    canvas.strokeRect(2, 2, width - 4, height - 4, 11, thickness: 2);
+    canvas.text('P25', 12, 12, 11, scale: 2);
+    canvas.text('$n', 12, 36, 15, scale: 6);
+    return _bitmapFromLevels(canvas.levels, width, height);
+  }
+
   /// P20: the two pre-rendered legibility pages (modern sans vs the 8x8 face,
   /// duotone icons, lit strokes, textures, focus indicators).
   static List<CalibrationImage> designLegibilityPages() => <CalibrationImage>[

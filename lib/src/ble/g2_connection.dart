@@ -96,6 +96,11 @@ final class G2Connection {
   // current the visualizer pulse must not write `img-10`; any other display
   // path starts a new generation and releases the hold automatically.
   int? _multiContainerGeneration;
+  String _multiContainerOwner = '';
+
+  /// Container images the glasses acknowledged since this connection came
+  /// up (C2 image-path soak diagnostics).
+  int multiContainerImagesSinceConnect = 0;
   // The current multi-container page, kept up to date by its in-place
   // updates so a firmware page restore re-sends what the wearer last saw
   // instead of falling back to the visualizer page.
@@ -644,7 +649,11 @@ final class G2Connection {
 
   Future<void> sendText(String content) async {
     _requireConnected();
-    if (_memoDisplayActive || _fullPageTextActive) {
+    if (_memoDisplayActive ||
+        _fullPageTextActive ||
+        _multiContainerPageActive) {
+      // A multi-container page has its own text containers; an id-1 update
+      // written into it breaks the single-writer rule (C2 hardware, P24).
       _log(
         'G2 TX',
         'Text update suppressed while a private full-page view owns the display',
@@ -670,7 +679,9 @@ final class G2Connection {
 
   Future<void> clearText() async {
     _requireConnected();
-    if (_memoDisplayActive || _fullPageTextActive) {
+    if (_memoDisplayActive ||
+        _fullPageTextActive ||
+        _multiContainerPageActive) {
       _log(
         'G2 TX',
         'Text clear suppressed while a private full-page view owns the display',
@@ -706,6 +717,14 @@ final class G2Connection {
     int? maximumTextRows,
     String displayOwner = 'status',
   }) async {
+    if (_multiContainerPageActive &&
+        _multiContainerOwner != 'hud' &&
+        displayOwner != 'hud') {
+      // A probe's multi-container page holds the glasses until the wearer or
+      // the HUD takes over; legacy status text would end a soak run early.
+      _log('G2 TX', 'Full-page text suppressed while a probe page is up');
+      return;
+    }
     content = sanitizeG2DisplayText(content);
     final nextFrame = G2PageRenderFrame.validate(
       content: content,
@@ -1356,6 +1375,7 @@ final class G2Connection {
     );
     final generation = _beginDisplayGeneration(owner);
     _multiContainerGeneration = generation;
+    _multiContainerOwner = owner;
     _multiContainerTexts = List<G2TextContainer>.unmodifiable(texts);
     _multiContainerImages =
         List<(G2ImageContainer, Uint8List)>.of(images);
@@ -1399,6 +1419,7 @@ final class G2Connection {
     G2ImageContainer container,
     Uint8List bmp, {
     required String label,
+    bool compress = true,
   }) async {
     _requireConnected();
     final generation = _multiContainerGeneration;
@@ -1409,6 +1430,7 @@ final class G2Connection {
       container,
       bmp,
       () => _isDisplayGenerationCurrent(generation),
+      compress: compress,
     );
     final images = _multiContainerImages;
     if (images != null) {
@@ -1516,12 +1538,14 @@ final class G2Connection {
   Future<int> _sendContainerImage(
     G2ImageContainer container,
     Uint8List bmp,
-    bool Function() isCurrent,
-  ) async {
+    bool Function() isCurrent, {
+    bool compress = true,
+  }) async {
     final fragments = _protocol.imageContainerFragments(
       bmp,
       containerId: container.containerId,
       containerName: container.name,
+      compress: compress,
     );
     // Wait for the glasses to confirm the image before the next send (Even
     // Hub SDK: never overlap image sends). Pacing on a timer alone let the
@@ -1559,6 +1583,7 @@ final class G2Connection {
       throw StateError('Image ${container.name} was not acknowledged.');
     }
     stopwatch.stop();
+    multiContainerImagesSinceConnect++;
     return stopwatch.elapsedMilliseconds;
   }
 
@@ -2938,6 +2963,7 @@ final class G2Connection {
     _pulseUpdateInFlight = false;
     _pulseUpdatePending = false;
     pulseStatus = 'waiting for LC3 audio';
+    multiContainerImagesSinceConnect = 0;
     pulseUpdates = 0;
     pulseUpdatesSkipped = 0;
     lastPulseWriteDurationMs = null;

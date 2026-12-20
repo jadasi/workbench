@@ -56,8 +56,11 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     inPlaceTextUpdate: true,
     inPlaceImageUpdate: true,
     titleFooterRow: true,
-    // C2, qualified by CALIBRATION.md P23 (app 1.0.0+218).
-    rasterFigures: true,
+    // C2: off again. The right lens intermittently hangs after a few dozen
+    // multi-container image updates in one connection (CALIBRATION.md, C2
+    // image-path stability); figures and pictures keep their text fallback
+    // until the P25 soak qualifies the image path.
+    rasterFigures: false,
   ),
   cellWidthPixels: 12,
   cellHeightPixels: 32,

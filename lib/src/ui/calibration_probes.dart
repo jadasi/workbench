@@ -35,6 +35,7 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
   String _gestureStatus = 'no gesture received yet';
   bool _busy = false;
   final Map<String, String> _status = <String, String>{};
+  String _soakConfig = 'img10';
 
   @override
   void dispose() {
@@ -63,7 +64,7 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
         // Keep a probe's final timing line rather than overwriting it.
         final last = _status[probeId] ?? '';
         setState(
-          () => _status[probeId] = last.contains(' ms')
+          () => _status[probeId] = last.contains(' ms') || last.startsWith('P25')
               ? last
               : 'sent - record findings in CALIBRATION.md',
         );
@@ -853,6 +854,118 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
           results.add('4 arm: $armedImages image(s)');
           results.add('5: swipe now, do not tap');
           status(results.join(' · '));
+        },
+      ),
+      _buildProbe(
+        id: 'p25',
+        title: 'P25 - Image soak (C2)',
+        description:
+            'Unattended: one page rebuild, then one image update per second '
+            'until the right lens fails or 300 updates pass (about 5 min). '
+            'Pick one setting per run; run each two or three times. Agent HUD '
+            'can stay off: legacy text waits while the probe page is up. '
+            'Settings: img-10 (control, the container the audio pulse uses), '
+            'id 11 (our container id), 4 images (rotating), id 11 raw (no '
+            'LZ4). The status line reports updates to failure.',
+        buttonLabel: 'Start image soak',
+        trailing: DropdownButton<String>(
+          value: _soakConfig,
+          onChanged: _busy
+              ? null
+              : (value) => setState(() => _soakConfig = value ?? 'img10'),
+          items: const <DropdownMenuItem<String>>[
+            DropdownMenuItem(value: 'img10', child: Text('img-10')),
+            DropdownMenuItem(value: 'id11', child: Text('id 11')),
+            DropdownMenuItem(value: 'four', child: Text('4 images')),
+            DropdownMenuItem(value: 'raw', child: Text('id 11 raw')),
+          ],
+        ),
+        body: (status) async {
+          final g2 = widget.g2;
+          final config = _soakConfig;
+          final four = config == 'four';
+          final compress = config != 'raw';
+          List<G2ImageContainer> containers() {
+            if (four) {
+              return <G2ImageContainer>[
+                for (var i = 0; i < 4; i++)
+                  G2ImageContainer(
+                    containerId: 11 + i,
+                    name: 'p25-img${i + 1}',
+                    x: (i % 2) * 288,
+                    y: 64 + (i ~/ 2) * 96,
+                    width: 288,
+                    height: 96,
+                  ),
+              ];
+            }
+            final isTen = config == 'img10';
+            return <G2ImageContainer>[
+              G2ImageContainer(
+                containerId: isTen ? 10 : 11,
+                name: isTen ? 'img-10' : 'p25-img',
+                x: 144,
+                y: 96,
+                width: 288,
+                height: 96,
+              ),
+            ];
+          }
+
+          final images = containers();
+          final startCount = g2.multiContainerImagesSinceConnect;
+          await g2.sendMultiContainerPage(
+            texts: <G2TextContainer>[
+              G2TextContainer.eventCapture,
+              G2TextContainer(
+                containerId: 1,
+                name: 'p25-head',
+                x: 0,
+                y: 0,
+                width: 576,
+                height: 32,
+                content: 'P25 SOAK $config',
+              ),
+            ],
+            images: <(G2ImageContainer, Uint8List)>[
+              for (final c in images) (c, CalibrationProbe.soakTile(0)),
+            ],
+            label: 'P25 $config rebuild',
+          );
+          var updates = 0;
+          String outcome = 'reached 300';
+          for (var n = 1; n <= 300; n++) {
+            await Future<void>.delayed(const Duration(seconds: 1));
+            if (!g2.isConnected) {
+              outcome = 'link lost';
+              break;
+            }
+            final target = images[(n - 1) % images.length];
+            try {
+              await g2.updateMultiContainerImage(
+                target,
+                CalibrationProbe.soakTile(n),
+                label: 'P25 $config',
+                compress: compress,
+              );
+            } on Object catch (error) {
+              outcome = error is StateError &&
+                      '$error'.contains('not acknowledged')
+                  ? 'ack timeout'
+                  : 'stopped: ${error.runtimeType}';
+              break;
+            }
+            updates = n;
+            if (n % 10 == 0) {
+              status('P25 $config: $updates updates ok...');
+            }
+          }
+          status(
+            'P25 $config: $outcome after $updates updates · '
+            '${g2.multiContainerImagesSinceConnect - startCount} acked '
+            'images this run · '
+            '${g2.multiContainerImagesSinceConnect} since connect',
+          );
         },
       ),
     ];

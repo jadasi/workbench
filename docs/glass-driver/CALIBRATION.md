@@ -763,9 +763,10 @@ and the title row.
   previous page had been up for 25 s acknowledged all four images and
   survived 74 s. Text updates and the missing container name were not the
   cause (a text page answers every update with the same code 8).
-- 221, fixed and passed: a multi-container rebuild now waits at least 1 s
-  after the previous page rebuild, and a text or visualizer rebuild waits the
-  same after a multi-container one. Both charts rendered, all 30 ticks
+- 221, passed once (not a fix; see "C2 image-path stability" below): a
+  multi-container rebuild now waits at least 1 s after the previous page
+  rebuild, and a text or visualizer rebuild waits the same after a
+  multi-container one. Both charts rendered, all 30 ticks
   updated the note in place, all 31 messages were acknowledged, and the link
   stayed up. Image writes took 19–46 ms each.
 - Multi-container text upgrades now carry the container name (SDK contract)
@@ -786,3 +787,37 @@ text note ticked in place 20 times at 2 s.
   container: Floyd–Steinberg noise defeats most of LZ4. Fine for pictures
   that change rarely; pictures should not be re-sent on a tick, and the
   driver's bitmap reuse across in-place text updates keeps them from being.
+
+### C2 image-path stability (open, app 1.0.0+223 to 1.0.0+224)
+
+P24 (the decision frame) passed in full on its first clean run on 223:
+borders stayed clean under swipes, cursor-only updates and once-a-second
+status updates left every other container standing. Later runs failed:
+
+- 223 run 3: the right lens went silent right after the high-risk frame
+  rebuild (21 s after the previous rebuild, so the 1 s rebuild gap held) and
+  the link dropped about 20 s later.
+- 224 (every image now waits for its EvenHub command-4 acknowledgement): run
+  1 passed with each image acknowledged in about 80–120 ms; run 2 died on an
+  ordinary single-fragment countdown image, 15 s after the last rebuild,
+  with about 1 s idle between sends.
+
+So neither rebuild spacing (221) nor send pacing (224) is the cause; both
+stay because the SDK requires them and they give a clean failure signal.
+Every failure with logs (219, 220, 224) ends with the same lone right-lens
+notification fragment, `Fragment: AA 12 <seq> 00 01 01 E0 02`, then
+silence: the right lens dies while sending a service-0xE0 notification,
+most likely the acknowledgement of the image it just received. The
+fragment never appears in passing runs. Failures land after roughly 3–40
+multi-container image updates in one connection; text updates (90+) and the
+visualizer pulse's `img-10` updates (thousands) never trigger it. The LZ4
+encoder was checked against the end-of-block rules (last 5 bytes literal, no
+match starting in the last 12 bytes) and conforms.
+
+Actions: `rasterFigures` is off again for G2 (figures and pictures keep
+their text fallback) and `rasterDecisions` stays off until a soak
+qualifies the path. Legacy id-1 text writes (the visible-gesture label and
+its clear) are suppressed while a multi-container page is up; one wrote
+into the P24 page. Probe P25 soaks the path unattended (one rebuild, then
+one image update per second to failure or 300) and bisects one variable per
+run: `img-10` control, container id 11, four containers, and raw (no LZ4).
