@@ -612,7 +612,7 @@ void main() {
         sliceMode: true,
         capabilities: const GlassCapabilities(textPages: true),
       );
-      expect(json['contractRevision'], 6);
+      expect(json['contractRevision'], hudContractRevision);
       expect(json['components'], contains('image'));
       final limits = json['limits'] as Map<String, Object?>;
       expect(limits['maxImageBytes'], 262144);

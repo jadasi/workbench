@@ -162,7 +162,23 @@ final class HudSession {
       return true;
     }
     _pendingFeedback.add(documentId);
-    _arbiter.submit(document);
+    final outcome = _arbiter.submit(document);
+    if (outcome == HudSubmitOutcome.queued) {
+      // Contract revision 7: tell the agent its document is waiting behind
+      // another one instead of leaving it to guess. The pending entry stays,
+      // so `rendered` still follows if the document reaches the glasses.
+      _send(hudRenderedJson(
+        documentId: documentId,
+        status: HudRenderStatus.queued,
+        warnings: const <String>[
+          'queued: another document of equal or higher priority holds the '
+              'glasses; this one shows when that document expires or is '
+              'cleared',
+        ],
+      ));
+    } else if (outcome == HudSubmitOutcome.ignored) {
+      _pendingFeedback.remove(documentId);
+    }
     return true;
   }
 

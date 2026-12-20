@@ -14,7 +14,7 @@ STATUS: v3 — owner decisions recorded (2026-12-19).
 | C1 hardware validation | Passed on 217 except the formal connect/disconnect preflight (item 1) | `CALIBRATION.md` § C1 |
 | C2 image path | Figures and agent pictures live on G2 (P23, builds 221–222); decision subject raster remains | `g2_page_plan.dart`, `hud_figure_raster.dart`, `hud_image_raster.dart`, CALIBRATION P23 and C2 sections |
 | C3 token finalization | Owner-gated; C1 findings are in | — |
-| C4a agent contract | Done | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
+| C4a agent contract | Done; revision 7 adds `ui.rendered` status `queued` | `AGENT_HUD_GUIDE.md`, `agent/hud_tools.schema.json`, `hud_flat_document.dart` |
 | C4b catalog gaps | Done (`table`, `checklist`, data-first `data`) | `hud_wire.dart` compositions, `hud_compositions_test.dart` |
 | C4c lint repair loop | Done (contract revision 2) | `hud_lint.dart`, `hud_lint_repair_test.dart` |
 | C4d eval | Offline layer done (53 cases, all references pass). Model layer run against a local Qwen4-35B-A3B (see baseline below); hosted-model baselines not yet run | `tool/hud_agent_eval.dart`, `tool/run_hud_agent_eval.dart`, `test/glass/agent_eval/` |

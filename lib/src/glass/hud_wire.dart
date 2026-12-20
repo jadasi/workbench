@@ -32,6 +32,12 @@ enum HudRenderStatus {
 
   /// The document was rejected; nothing rendered.
   rejected,
+
+  /// The document is valid and waiting behind a document of equal or higher
+  /// priority that holds the glasses (contract revision 7). A later
+  /// `rendered`/`degraded` for the same id follows when it shows; a queued
+  /// document may also expire or be dropped without ever showing.
+  queued,
 }
 
 /// Machine-readable rejection codes for malformed HUD wire payloads. The
@@ -1583,7 +1589,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 6;
+const int hudContractRevision = 7;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the

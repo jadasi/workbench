@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 6 (2026-12-19). This is the agent-facing guide to
+STATUS: contract revision 7 (2026-12-19). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -238,6 +238,13 @@ Every render is answered with `ui.rendered {status, warnings, lint}`.
 - `rendered`: it worked.
 - `degraded`: it rendered with changes. Read `lint`.
 - `rejected`: nothing rendered. Read `warnings` for the error code.
+- `queued`: it is valid but waiting. Another document of equal or higher
+  priority holds the glasses, often your own earlier one. You get
+  `rendered` (or `degraded`) for the same id when it shows. Do not resend
+  it. To replace what you already show, render with the same
+  `documentId` instead of a new one: a same-id render replaces in place
+  and never queues. Give documents that should step aside a `ttl`. A
+  queued document may also expire without ever showing.
 
 Each lint finding has a `code`, a `severity`, a `message`, and often a
 `fix`. When `autoApplied` is true, the phone already corrected it. Apply

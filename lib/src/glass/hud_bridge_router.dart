@@ -412,13 +412,15 @@ final class _ScopedSurface implements HudSurface {
   Stream<ArbiterDecision> get decisions => _decisions.stream;
 
   @override
-  void submit(HudDocument document) {
+  HudSubmitOutcome submit(HudDocument document) {
     final arbiter = router._arbiter;
     if (arbiter == null) {
-      return;
+      return HudSubmitOutcome.ignored;
     }
     _recordDecisionDeadlines(document);
-    arbiter.submit(document.withDocumentId('$prefix${document.documentId}'));
+    return arbiter.submit(
+      document.withDocumentId('$prefix${document.documentId}'),
+    );
   }
 
   @override

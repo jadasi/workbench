@@ -321,8 +321,14 @@ checklist.
 
 `status` is `rendered` (composed as intended), `degraded` (rendered after
 deterministic degradation or lint errors — the agent should fix the
-composition), or `rejected` (nothing rendered; `warnings[]` carries the
-machine-readable reason). `lint[]` entries are
+composition), `rejected` (nothing rendered; `warnings[]` carries the
+machine-readable reason), or `queued` (contract revision 7: valid, but
+waiting behind a document of equal or higher priority that holds the
+glasses; `warnings[]` carries a `queued:` explanation). A queued document
+gets a second `ui.rendered` with `rendered` or `degraded` when it reaches
+the glasses. It can also leave the queue without showing (TTL expiry,
+queue overflow, `ui.clear`, or a fresh server session), in which case no
+second message follows. `lint[]` entries are
 `{code, severity, message, elementId?}`.
 
 ### `ui.preview.result`

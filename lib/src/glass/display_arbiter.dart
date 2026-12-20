@@ -109,10 +109,22 @@ final class ArbiterDecision {
 /// The surface a [HudSession] drives. [DisplayArbiter] implements it
 /// directly; the per-endpoint bridge router implements it with a view that
 /// namespaces document ids and filters both streams to one endpoint.
+/// What [HudSurface.submit] did with a document.
+enum HudSubmitOutcome {
+  /// It is rendering now (initial, preemption, or in-place replacement).
+  rendering,
+
+  /// It waits behind a current document of equal or higher priority.
+  queued,
+
+  /// It was not accepted: a duplicate nonce, or the surface is not running.
+  ignored,
+}
+
 abstract interface class HudSurface {
   Stream<ArbiterRender> get renders;
   Stream<ArbiterDecision> get decisions;
-  void submit(HudDocument document);
+  HudSubmitOutcome submit(HudDocument document);
   Future<HudUpdateOutcome> applyUpdate(UiUpdateMessage message);
   void dismiss(String documentId);
 }
@@ -273,13 +285,13 @@ final class DisplayArbiter implements HudSurface {
   /// this method applies dedupe, priority, and queue policy, then renders
   /// (immediately or via the queue).
   @override
-  void submit(HudDocument document) {
+  HudSubmitOutcome submit(HudDocument document) {
     if (_disposed) {
-      return;
+      return HudSubmitOutcome.ignored;
     }
     if (!_started) {
       onWarning?.call('submit before start: ${document.documentId}');
-      return;
+      return HudSubmitOutcome.ignored;
     }
 
     // Replay protection applies only to documents that carry a nonce.
@@ -291,7 +303,7 @@ final class DisplayArbiter implements HudSurface {
       final nonceKey = '${document.documentId}#$nonce';
       if (_recentNonceKeys.contains(nonceKey)) {
         onWarning?.call('duplicate submission ignored: $nonceKey');
-        return;
+        return HudSubmitOutcome.ignored;
       }
       _recentNonceKeys.add(nonceKey);
       if (_recentNonceKeys.length > 32) {
@@ -302,7 +314,7 @@ final class DisplayArbiter implements HudSurface {
     final current = _currentDocument;
     if (current == null) {
       unawaited(_render(document, ArbiterRenderReason.initial));
-      return;
+      return HudSubmitOutcome.rendering;
     }
     if (document.priority.index < current.priority.index) {
       // Higher priority (lower enum index) preempts.
@@ -310,14 +322,18 @@ final class DisplayArbiter implements HudSurface {
         (queued) => queued.document.documentId == document.documentId,
       );
       unawaited(_render(document, ArbiterRenderReason.preemption));
-      return;
+      return HudSubmitOutcome.rendering;
     }
     if (document.documentId == current.documentId) {
       // Same document, same or lower priority: replace in place.
       unawaited(_render(document, ArbiterRenderReason.replacement));
-      return;
+      return HudSubmitOutcome.rendering;
     }
     _enqueue(document);
+    // Queue overflow may have dropped it straight away.
+    return _queue.any((q) => identical(q.document, document))
+        ? HudSubmitOutcome.queued
+        : HudSubmitOutcome.ignored;
   }
 
   void _enqueue(HudDocument document) {

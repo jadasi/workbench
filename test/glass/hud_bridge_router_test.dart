@@ -108,7 +108,10 @@ void main() {
       outbound.of('ep-a', 'ui.rendered').single['documentId'],
       'status-card',
     );
-    expect(outbound.of('ep-b', 'ui.rendered'), isEmpty);
+    // Contract revision 7: the waiting document is reported as queued.
+    final queued = outbound.of('ep-b', 'ui.rendered');
+    expect(queued.single['status'], 'queued');
+    expect(queued.single['documentId'], 'status-card');
 
     // Clearing ep-a must not remove ep-b's document; it takes the glass.
     await router.handleInbound('ep-a', clearJson('status-card'));
@@ -118,8 +121,10 @@ void main() {
       'h2${hudScopeSeparator}status-card',
     );
     final b = outbound.of('ep-b', 'ui.rendered');
-    expect(b.single['documentId'], 'status-card');
-    expect(b.single['status'], 'rendered');
+    expect(b, hasLength(2));
+    expect(b.last['documentId'], 'status-card');
+    expect(b.last['status'], 'rendered',
+        reason: 'a queued document still reports rendered when it shows');
     expect(outbound.of('ep-a', 'ui.rendered').length, 2);
 
     for (final (_, message) in outbound.feedback) {
