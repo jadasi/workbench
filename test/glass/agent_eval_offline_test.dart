@@ -67,7 +67,8 @@ void main() {
       expect(entry.value, greaterThanOrEqualTo(3), reason: entry.key);
     }
     expect(perIntent['adversarial'], greaterThanOrEqualTo(4));
-    expect(cases.length, greaterThanOrEqualTo(50));
+    expect(perIntent['picture'], 3);
+    expect(cases.length, greaterThanOrEqualTo(53));
   });
 
   group('scorer catches', () {
@@ -204,6 +205,59 @@ void main() {
         ..add('v');
       final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
       expect(r.densityOk, isFalse);
+    });
+
+    test('an image without alt text', () {
+      final c = byId('picture-01');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List).last as Map)['props'].remove('alt');
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isFalse);
+      expect(r.errors.single, contains('malformed'));
+      expect(r.passed, isFalse);
+    });
+
+    test('an image fetched from a URL', () {
+      final c = byId('picture-01');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List).last as Map)['props']['src'] =
+          'https://example.invalid/floor.png';
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isFalse);
+      expect(r.errors.single, contains('invalidImageSource'));
+    });
+
+    test('an image where only text is acceptable', () {
+      final picture = byId('picture-01');
+      final c = byId('picture-03');
+      final input = deepCopy(c.reference);
+      (input['components'] as List)
+        ..clear()
+        ..add({
+          'id': 'pic',
+          'type': 'image',
+          'props': {
+            'src': ((picture.reference['components'] as List).last
+                as Map)['props']['src'],
+            'alt': 'Logo',
+          },
+        });
+      input['root'] = ['pic'];
+      final r = scoreHudToolCall(c, toolName: 'hud_render', input: input);
+      expect(r.schemaValid, isTrue);
+      expect(r.componentChoiceOk, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('an image stays lint clean apart from the unstyled warning', () {
+      final c = byId('picture-02');
+      final r = scoreHudToolCall(
+        c,
+        toolName: 'hud_render',
+        input: deepCopy(c.reference),
+      );
+      expect(r.lintClean, isTrue);
+      expect(r.passed, isTrue);
     });
   });
 }

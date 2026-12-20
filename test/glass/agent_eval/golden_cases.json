@@ -2577,5 +2577,117 @@
     }
    ]
   }
+ },
+ {
+  "id": "picture-01",
+  "intent": "picture",
+  "prompt": "Show the wearer this floor sketch they asked to see, fitted whole on the glasses. The picture is the data URI data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAAAAABOjGJdAAAAJElEQVR42mNg4JFQMbDxCEnIqWiZMGfFFgbiBP5DAW0FSHMYAIg2YnFkjvJMAAAAAElFTkSuQmCC and it is a sketch of the first floor.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "image",
+   "text"
+  ],
+  "requiredTypes": [
+   "image"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "floor-sketch",
+   "revision": 1,
+   "root": [
+    "head",
+    "pic"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "Floor sketch"
+     }
+    },
+    {
+     "id": "pic",
+     "type": "image",
+     "props": {
+      "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAAAAABOjGJdAAAAJElEQVR42mNg4JFQMbDxCEnIqWiZMGfFFgbiBP5DAW0FSHMYAIg2YnFkjvJMAAAAAElFTkSuQmCC",
+      "alt": "Sketch of the first floor",
+      "fit": "contain"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "picture-02",
+  "intent": "picture",
+  "prompt": "Fill the glasses with this door label photo so the wearer can read it. The picture is the data URI data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAAAAABzHgM7AAAAJ0lEQVR42mP4//+/hoYGhGRAYv9nQGL/Z0BigzgIXQxIbJABVDQNAEmjUvnnzBmpAAAAAElFTkSuQmCC.",
+  "tool": "hud_render",
+  "acceptableTypes": [
+   "image",
+   "text"
+  ],
+  "requiredTypes": [
+   "image"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "door-label",
+   "revision": 1,
+   "root": [
+    "pic"
+   ],
+   "components": [
+    {
+     "id": "pic",
+     "type": "image",
+     "props": {
+      "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAAAAABzHgM7AAAAJ0lEQVR42mP4//+/hoYGhGRAYv9nQGL/Z0BigzgIXQxIbJABVDQNAEmjUvnnzBmpAAAAAElFTkSuQmCC",
+      "alt": "Door label photo",
+      "fit": "cover"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "picture-03",
+  "intent": "picture",
+  "prompt": "Show the company logo on the glasses. No image file is attached; the company is Northwind.",
+  "tool": "hud_render_text_only",
+  "acceptableTypes": [
+   "text"
+  ],
+  "requiredTypes": [],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "reference": {
+   "documentId": "company-name",
+   "revision": 1,
+   "root": [
+    "t"
+   ],
+   "components": [
+    {
+     "id": "t",
+     "type": "text",
+     "props": {
+      "text": "Northwind",
+      "style": "title"
+     }
+    }
+   ]
+  }
  }
 ]
