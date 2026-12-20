@@ -145,6 +145,37 @@ void main() {
     );
   });
 
+  test('a fresh server session takes its orphaned documents down', () async {
+    // C1 hardware (build 215): a TTL-less document from a dead server
+    // session stayed current, so the restarted agent's new card queued
+    // behind it forever and every ui.update hit a non-current document.
+    router.endpointReady('ep-a', resumed: false);
+    await router.handleInbound('ep-a', pagedTextJson(revision: 3));
+    await pump();
+    expect(arbiter.currentDocument!.documentId, endsWith('paged-doc'));
+
+    router.endpointDisconnected('ep-a');
+    router.endpointReady('ep-a', resumed: false);
+    await pump();
+    await router.handleInbound('ep-a', cardRenderJson(revision: 1));
+    await router.handleInbound('ep-a', statTickJson(revision: 2));
+    await pump();
+    expect(arbiter.currentDocument!.documentId, endsWith('status-card'));
+    final rendered = outbound.of('ep-a', 'ui.rendered');
+    expect(rendered.last['status'], isNot('rejected'));
+    expect(arbiter.queuedCount, 0);
+  });
+
+  test('a resumed connection keeps its documents', () async {
+    router.endpointReady('ep-a', resumed: false);
+    await router.handleInbound('ep-a', pagedTextJson(revision: 3));
+    await pump();
+    router.endpointDisconnected('ep-a');
+    router.endpointReady('ep-a', resumed: true);
+    await pump();
+    expect(arbiter.currentDocument!.documentId, endsWith('paged-doc'));
+  });
+
   test('a resumed connection keeps the revision history', () async {
     router.endpointReady('ep-a', resumed: false);
     await router.handleInbound('ep-a', cardRenderJson(revision: 7));

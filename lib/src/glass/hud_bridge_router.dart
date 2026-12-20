@@ -139,9 +139,11 @@ final class HudBridgeRouter {
   ///
   /// A fresh server session ([resumed] false) restarts that endpoint's
   /// session, so its revision sequence starts over: a restarted agent may
-  /// begin again at revision 1. Its documents already on the glasses keep
-  /// their scope token and TTL, and a new render of the same id replaces
-  /// them. A resumed connection keeps the revision history, so replayed
+  /// begin again at revision 1. The endpoint's documents leave the glasses
+  /// too: the server that owned them lost its state, so nothing could ever
+  /// update or clear them, and one without a TTL would hold the surface
+  /// (and queue every new document behind it) forever. A resumed
+  /// connection keeps the revision history and the documents, so replayed
   /// events are still rejected as stale.
   void endpointReady(String endpointId, {bool resumed = false}) {
     if (_disposed) {
@@ -150,6 +152,13 @@ final class HudBridgeRouter {
     if (!resumed) {
       final previous = _endpoints.remove(endpointId);
       _inboundTails.remove(endpointId);
+      final token = _tokens[endpointId];
+      if (token != null) {
+        final prefix = '$token$hudScopeSeparator';
+        _arbiter?.dismissMatching(
+          (documentId) => documentId.startsWith(prefix),
+        );
+      }
       if (previous != null) {
         unawaited(previous.dispose());
       }

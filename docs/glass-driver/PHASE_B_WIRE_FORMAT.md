@@ -252,8 +252,11 @@ checklist.
 - A fresh server session restarts every revision sequence for that
   endpoint: a `connection.ready` that did not follow a `connection.resume`
   (first connect, or a reconnect after the server restarted). A restarted
-  agent may start again at revision 1. A resumed connection keeps the
-  history, so replayed events are still rejected.
+  agent may start again at revision 1. The endpoint's documents also leave
+  the glasses, because the server that owned them can no longer update or
+  clear them; the agent re-renders what it wants shown. A resumed
+  connection keeps the history and the documents, so replayed events are
+  still rejected.
 
 ## Outbound feedback
 
