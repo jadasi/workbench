@@ -16,6 +16,7 @@ import 'calibration_probes.dart';
 import 'conversation_analysis_settings.dart';
 import 'conversation_enrollment_prompt.dart';
 import 'home_history_panel.dart';
+import 'hud_preferences_settings.dart';
 import 'keyword_highlight_settings.dart';
 import 'transcript_correction_settings.dart';
 import 'voice_websocket_home_status.dart';
@@ -555,6 +556,22 @@ final class _HomePageState extends State<HomePage> {
         if (!controller.usesMoss) _buildConversationAnalysisCard(),
         const SizedBox(height: 12),
         _buildDisplayToolsCard(),
+        if (controller.voiceWebSocketConfig.endpoints.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 12),
+          HudPreferencesSettings(
+            endpoints: <HudPreferenceEndpoint>[
+              for (final endpoint in controller.voiceWebSocketConfig.endpoints)
+                HudPreferenceEndpoint(
+                  id: endpoint.id,
+                  label: endpoint.agentNames.isEmpty
+                      ? 'Agent connection'
+                      : endpoint.agentNames.join(', '),
+                ),
+            ],
+            preferences: controller.hudPreferences,
+            onChanged: controller.setHudEndpointPreferences,
+          ),
+        ],
         const SizedBox(height: 12),
         _buildRawG2Card(),
         const SizedBox(height: 12),
@@ -1335,6 +1352,38 @@ final class _HomePageState extends State<HomePage> {
                   alignLabelWithHint: true,
                   helperText: 'Save validated changes explicitly.',
                 ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text('Per-item preferences', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+              'One subsection per item: a one-line live status, a switch, '
+              'filter chips for a subset, and verb-labelled outlined '
+              'buttons for a time range.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            IgnorePointer(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  const FilterChip(
+                    label: Text('Alerts'),
+                    selected: true,
+                    onSelected: null,
+                  ),
+                  const FilterChip(
+                    label: Text('Widgets'),
+                    selected: false,
+                    onSelected: null,
+                  ),
+                  OutlinedButton(
+                    onPressed: () {},
+                    child: const Text('Set start 22:00'),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 16),
