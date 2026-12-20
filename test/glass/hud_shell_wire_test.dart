@@ -95,8 +95,8 @@ void main() {
   });
 
   group('contract revision 8', () {
-    test('the revision is 8 and statuses include deferred and muted', () {
-      expect(hudContractRevision, 8);
+    test('the revision is 9 and statuses include deferred and muted', () {
+      expect(hudContractRevision, 9);
       expect(
         HudRenderStatus.values.map((status) => status.name),
         containsAll(<String>['deferred', 'muted']),
@@ -149,7 +149,7 @@ void main() {
         router.endpointReady('ep-b', resumed: true);
         final a = outbound.of('ep-a', 'ui.capabilities').last;
         final b = outbound.of('ep-b', 'ui.capabilities').last;
-        expect(a['contractRevision'], 8);
+        expect(a['contractRevision'], 9);
         final aSpaces = a['spaces']! as Map<String, Object?>;
         final bSpaces = b['spaces']! as Map<String, Object?>;
         Object? owner(Map<String, Object?> spaces, String space) =>
@@ -164,7 +164,7 @@ void main() {
         expect(glance['maxWidgetsTotal'], 24);
         expect(glance['widgetRefreshMinMs'], 8000);
         expect(glance['widgetsOwned'], 0);
-        // Placeholders for the preference effect and owned templates.
+        // No preferences or templates configured: no effect, nothing owned.
         expect((a['preferences']! as Map)['effect'], 'none');
         expect((a['templates']! as Map)['owned'], isEmpty);
       },

@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,7 +35,10 @@ import 'ble/g2_hud_page_sink.dart';
 import 'ble/glasses_status_queue.dart';
 import 'ble/r1_connection.dart';
 import 'glass/g2_driver.dart';
+import 'glass/hud_preferences.dart';
+import 'glass/hud_template_store.dart';
 import 'glass/slice_runtime.dart';
+import 'hud_shell_state.dart';
 import 'protocol/g2_protocol.dart';
 import 'util/hex.dart';
 import 'startup/startup_state.dart';
@@ -445,8 +449,16 @@ base class WearableController extends ChangeNotifier
        _agentExchangeStore = agentExchangeStore ?? AgentExchangeStore() {
     _sharedAudioExportStore.addListener(_sharedStorageChanged);
     _runtime = AppRuntimeCoordinator(log: addLog);
+    _hudShell = HudShellState(
+      onPreferencesChanged: () => _hudBridge.refreshCapabilities(),
+      onChanged: _safeNotify,
+      log: (message) => addLog('Glass HUD', message),
+    );
     _hudBridge = VoiceWebSocketHudBridge(
       log: (message) => addLog('Glass HUD', message),
+      templates: _hudShell.templates,
+      preferences: _hudShell.preferences,
+      telemetry: _hudShell.telemetry,
     );
     _voiceWebSocket = VoiceWebSocketConnections(
       configStore: voiceWebSocketConfigStore,
@@ -603,6 +615,7 @@ base class WearableController extends ChangeNotifier
   late final AppRuntimeCoordinator _runtime;
   late final VoiceWebSocketConnections _voiceWebSocket;
   late final VoiceWebSocketHudBridge _hudBridge;
+  late final HudShellState _hudShell;
   late final ConversationAnalysisService _conversationAnalysis;
   late final MossConversationArchive _mossConversations;
   late final VoiceMemoService _voiceMemo;
@@ -855,6 +868,25 @@ base class WearableController extends ChangeNotifier
 
   /// Whether the agent-driven HUD (slice mode) owns the glasses display.
   bool get sliceModeEnabled => _sliceModeEnabled;
+
+  /// The wearer's per-endpoint HUD preferences (Phase D4).
+  HudPreferences get hudPreferences => _hudShell.preferences;
+
+  /// Saves one endpoint's HUD preferences. They persist, apply to the next
+  /// render, and reach the agent only as their effect.
+  void setHudEndpointPreferences(
+    String endpointId,
+    HudEndpointPreferences preferences,
+  ) => _hudShell.preferences.set(endpointId, preferences);
+
+  /// Templates used across at least three sessions (Phase D5).
+  List<HudPromotionCandidate> get hudPromotionCandidates =>
+      _hudShell.candidates();
+
+  /// Writes a promotion candidate (body and params, no data) to the shared
+  /// folder for owner review.
+  Future<HudCandidateExportResult> exportHudTemplateCandidate(String name) =>
+      _hudShell.exportCandidate(name);
   bool get conversationAnalysisStarting => _conversationAnalysis.isStarting;
   bool get conversationAnalysisResetting => _conversationAnalysis.isResetting;
   bool get conversationAnalysisReady => _conversationAnalysis.isReady;
@@ -978,6 +1010,25 @@ base class WearableController extends ChangeNotifier
       );
     }
     try {
+      final shared = _sharedAudioExportStore;
+      await _hudShell.initialize(
+        directory: await getApplicationSupportDirectory(),
+        sharedPreferences: await SharedPreferences.getInstance(),
+        shared: HudSharedDocuments(
+          available: () => shared.hasSharedFolder,
+          read: shared.readHudDocument,
+          write: shared.writeHudDocument,
+        ),
+      );
+      await _hudShell.syncShared();
+    } on Object {
+      addLog(
+        'Glass HUD',
+        '[WorkBench][HudTemplates] state=unavailable action=check_app_storage',
+        isError: true,
+      );
+    }
+    try {
       await _voiceWebSocket.initialize();
     } on Object {
       addLog(
@@ -990,6 +1041,8 @@ base class WearableController extends ChangeNotifier
     if (_sharedAudioExportStore.hasSharedFolder) {
       await _syncSharedAgentServerSettings();
     }
+    // Templates loaded after an endpoint may already have connected.
+    _hudBridge.refreshCapabilities();
     if (_agentExchangeStoreReady &&
         _voiceWebSocket.config.agentNames.isNotEmpty) {
       try {
@@ -1419,6 +1472,9 @@ base class WearableController extends ChangeNotifier
     // A pending check-in must never cross a configuration change.
     _cancelAgentCheckIns();
     await _voiceWebSocket.saveConfig(config);
+    // Templates and preferences of an endpoint the wearer removed go too;
+    // an edited endpoint keeps its stable id and its templates.
+    _hudShell.pruneTo(<String>{for (final e in config.endpoints) e.id});
     _restoredVoiceWebSocketSettings = VoiceWebSocketSharedSettings.empty;
     if (_sharedAudioExportStore.hasSharedFolder) {
       try {
@@ -1502,6 +1558,7 @@ base class WearableController extends ChangeNotifier
     );
     _safeNotify();
     await _syncSharedAgentServerSettings();
+    await _hudShell.syncShared();
     _recoverMossConversations();
     await _conversationAnalysis.syncSharedRecovery();
     await _audioPipeline.syncSharedCorrectionInstructions();
@@ -4045,6 +4102,7 @@ base class WearableController extends ChangeNotifier
     _voiceWebSocket.removeListener(_voiceWebSocketChanged);
     _glassesStatusQueue.dispose();
     unawaited(_hudBridge.dispose());
+    unawaited(_hudShell.dispose());
     unawaited(_sliceRuntime?.dispose());
     _sharedAudioExportStore.dispose();
     _scanTimer?.cancel();

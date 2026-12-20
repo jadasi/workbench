@@ -319,6 +319,30 @@ final class SharedAudioExportStore extends ChangeNotifier {
     );
   }
 
+  /// Reads an allow-listed shared HUD document (the validated template
+  /// mirror). Returns null when absent.
+  Future<String?> readHudDocument(String fileName) async {
+    if (!_isAndroid || folder == null) {
+      return null;
+    }
+    return _channel.invokeMethod<String>('readHudDocument', <String, Object>{
+      'name': fileName,
+    });
+  }
+
+  /// Writes an allow-listed shared HUD document: the template mirror or a
+  /// template promotion candidate. The platform validates the name and the
+  /// JSON before it writes.
+  Future<void> writeHudDocument(String fileName, String content) async {
+    if (!_isAndroid || folder == null) {
+      throw StateError('Choose a shared folder before saving templates.');
+    }
+    await _channel.invokeMethod<void>('writeHudDocument', <String, Object>{
+      'name': fileName,
+      'content': content,
+    });
+  }
+
   Future<Uint8List?> readSpeakerSignatureRecovery() async {
     if (!_isAndroid || folder == null) {
       return null;

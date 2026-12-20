@@ -27,6 +27,9 @@ import 'dart:async';
 import 'display_arbiter.dart';
 import 'hud_document.dart';
 import 'hud_lint.dart';
+import 'hud_preferences.dart';
+import 'hud_telemetry.dart';
+import 'hud_template.dart';
 import 'hud_wire.dart';
 
 /// Outbound seam: one serialized bridge envelope per call. The transport
@@ -48,17 +51,74 @@ final class HudSession {
     HudRevisionRegistry? revisions,
     HudPreviewRender? preview,
     void Function(String message)? onWarning,
+    String endpointId = '',
+    HudTemplateRegistry? templates,
+    HudPreferences? preferences,
+    HudTelemetry? telemetry,
+    String sessionKey = '',
   }) : _arbiter = arbiter,
-       _send = send,
        _revisions = revisions ?? HudRevisionRegistry(),
        _preview = preview,
-       _onWarning = onWarning;
+       _onWarning = onWarning,
+       _endpointId = endpointId,
+       _templates = templates,
+       _preferences = preferences,
+       _telemetry = telemetry,
+       _sessionKey = sessionKey,
+       _send = ((message) {
+         HudSession._observe(telemetry, message);
+         send(message);
+       });
 
   final HudSurface _arbiter;
   final HudOutboundSender _send;
   final HudRevisionRegistry _revisions;
   final HudPreviewRender? _preview;
   final void Function(String message)? _onWarning;
+
+  /// The endpoint's stable configured id, the key for its templates and
+  /// preferences (never the router's scoped token, never an address).
+  final String _endpointId;
+  final HudTemplateRegistry? _templates;
+  final HudPreferences? _preferences;
+  final HudTelemetry? _telemetry;
+
+  /// Identity of this live session for template-use telemetry.
+  final String _sessionKey;
+
+  /// Counts degradation events and lint codes from outbound feedback. Only
+  /// codes and statuses are read, never text.
+  static void _observe(HudTelemetry? telemetry, Map<String, Object?> message) {
+    if (telemetry == null) {
+      return;
+    }
+    final type = message['type'];
+    if (type != 'ui.rendered' && type != 'ui.template.result') {
+      return;
+    }
+    final status = message['status'];
+    if (status == 'degraded' || status == 'rejected') {
+      telemetry.recordEvent(status as String);
+    }
+    final lint = message['lint'];
+    if (lint is List) {
+      for (final entry in lint) {
+        if (entry is Map && entry['code'] is String) {
+          for (final code in HudLintCode.values) {
+            if (code.wireName == entry['code']) {
+              telemetry.recordLint(<HudLintFinding>[
+                HudLintFinding(
+                  code: code,
+                  severity: HudLintSeverity.warning,
+                  message: '',
+                ),
+              ]);
+            }
+          }
+        }
+      }
+    }
+  }
 
   /// Document ids awaiting `ui.rendered` feedback. Keyed per id so a render
   /// for one document never consumes another document's feedback slot.
@@ -137,7 +197,18 @@ final class HudSession {
         :final revision,
         :final document,
       ):
-        return _submitVersioned(documentId, revision, document);
+        return _submitVersioned(
+          documentId,
+          revision,
+          document,
+          componentTypes: _typesOf(json),
+        );
+      case UiTemplateRenderMessage():
+        return _renderTemplate(message);
+      case UiTemplateSaveMessage():
+        return _saveTemplate(message);
+      case UiTemplateDeleteMessage():
+        return _deleteTemplate(message);
       case DecisionRequestMessage(
         :final documentId,
         :final revision,
@@ -145,7 +216,12 @@ final class HudSession {
       ):
         // The same versioned envelope and submission path as `ui.render`:
         // one schema, no second wire form (design system §3).
-        return _submitVersioned(documentId, revision, document);
+        return _submitVersioned(
+          documentId,
+          revision,
+          document,
+          componentTypes: _typesOf(json),
+        );
       case UiUpdateMessage():
         return _applyUpdate(message);
       case UiClearMessage():
@@ -156,15 +232,188 @@ final class HudSession {
     }
   }
 
+  /// Component types of the raw `doc.blocks`, for telemetry.
+  List<String> _typesOf(Map<String, dynamic> json) {
+    final doc = json['doc'];
+    final blocks = doc is Map ? doc['blocks'] : null;
+    return blocks is List ? hudComponentTypesInJson(blocks) : const <String>[];
+  }
+
+  bool _saveTemplate(UiTemplateSaveMessage message) {
+    final templates = _templates;
+    final HudTemplateResult result = templates == null
+        ? HudTemplateResult(
+            name: message.name,
+            version: message.version,
+            status: 'rejected',
+            warnings: const <String>[
+              'templates-unavailable: this phone cannot store templates',
+            ],
+          )
+        : templates.save(
+            _endpointId,
+            name: message.name,
+            version: message.version,
+            params: message.params,
+            body: message.body,
+          );
+    _send(
+      hudTemplateResultJson(
+        name: result.name,
+        version: result.version,
+        status: result.status,
+        lint: result.lint,
+        warnings: result.warnings,
+      ),
+    );
+    return true;
+  }
+
+  bool _deleteTemplate(UiTemplateDeleteMessage message) {
+    final templates = _templates;
+    final HudTemplateResult result = templates == null
+        ? HudTemplateResult(
+            name: message.name,
+            version: message.version,
+            status: 'rejected',
+            warnings: const <String>[
+              'templates-unavailable: this phone cannot store templates',
+            ],
+          )
+        : templates.delete(_endpointId, message.name, message.version);
+    _send(
+      hudTemplateResultJson(
+        name: result.name,
+        version: result.version,
+        status: result.status,
+        lint: result.lint,
+        warnings: result.warnings,
+      ),
+    );
+    return true;
+  }
+
+  void _rejectRender(String documentId, String warning, [
+    List<HudLintFinding> lint = const <HudLintFinding>[],
+  ]) {
+    _send(
+      hudRenderedJson(
+        documentId: documentId,
+        status: HudRenderStatus.rejected,
+        warnings: <String>[warning],
+        lint: lint,
+      ),
+    );
+  }
+
+  /// Renders `{type: "template", name, data}`: looks the template up among
+  /// this endpoint's own, lints it again, substitutes the data, and submits
+  /// the result like any other render. A disabled template is rejected by
+  /// name; nothing renders on its own.
+  bool _renderTemplate(UiTemplateRenderMessage message) {
+    final templates = _templates;
+    final label = message.version == null
+        ? message.name
+        : '${message.name}@${message.version}';
+    if (templates == null) {
+      _rejectRender(
+        message.documentId,
+        'templates-unavailable: this phone cannot render templates',
+      );
+      return true;
+    }
+    final template = templates.lookup(
+      _endpointId,
+      message.name,
+      message.version,
+    );
+    if (template == null) {
+      _rejectRender(
+        message.documentId,
+        'template-not-found: you own no template "$label"',
+      );
+      return true;
+    }
+    final check = templates.revalidate(_endpointId, template);
+    if (!check.ok) {
+      _telemetry?.recordEvent('templateDisabled');
+      _rejectRender(
+        message.documentId,
+        'template-disabled: ${template.key} no longer lints under contract '
+        'revision $hudContractRevision; fix it and save it again',
+        check.lint,
+      );
+      return true;
+    }
+    final HudDocument document;
+    try {
+      document = parseHudDocumentJson(
+        template.expand(
+          documentId: message.documentId,
+          revision: message.revision,
+          data: message.data,
+          overrides: message.overrides,
+        ),
+      );
+    } on HudTemplateException catch (error) {
+      _rejectRender(
+        message.documentId,
+        'template-data: ${template.key}: ${error.message}',
+      );
+      return true;
+    } on HudWireException catch (error) {
+      _rejectRender(
+        message.documentId,
+        'template-render: ${template.key}: ${error.code.name}: '
+        '${error.message}',
+      );
+      return true;
+    }
+    final accepted = _submitVersioned(
+      message.documentId,
+      message.revision,
+      document,
+      componentTypes: template.componentTypes,
+    );
+    _telemetry?.recordTemplateRender(template.name, sessionKey: _sessionKey);
+    return accepted;
+  }
+
   bool _submitVersioned(
     String documentId,
     int revision,
-    HudDocument document,
-  ) {
+    HudDocument document, {
+    List<String> componentTypes = const <String>[],
+  }) {
+    // The wearer's preferences hide a document before it reaches the
+    // arbiter. The agent hears only the effect, never the setting. A hidden
+    // document does not use up its revision.
+    final verdict =
+        _preferences?.verdictFor(_endpointId, document) ??
+        HudPreferenceVerdict.allow;
+    if (verdict != HudPreferenceVerdict.allow) {
+      final muted = verdict == HudPreferenceVerdict.muted;
+      _send(
+        hudRenderedJson(
+          documentId: documentId,
+          status: muted ? HudRenderStatus.muted : HudRenderStatus.deferred,
+          warnings: <String>[
+            muted
+                ? 'muted: the wearer\'s preferences hide this document; '
+                      'only decisions can show'
+                : 'deferred: the wearer is in quiet hours; only decisions '
+                      'and interrupt alerts show. Send it again later if it '
+                      'still matters',
+          ],
+        ),
+      );
+      return true;
+    }
     if (!_revisions.checkAndRecord(documentId, revision)) {
       _dropStaleRevision(documentId, revision);
       return true;
     }
+    _telemetry?.recordComponents(componentTypes);
     _pendingFeedback.add(documentId);
     final outcome = _arbiter.submit(document);
     if (outcome == HudSubmitOutcome.queued) {

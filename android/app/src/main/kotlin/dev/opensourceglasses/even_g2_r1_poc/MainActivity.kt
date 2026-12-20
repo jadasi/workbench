@@ -63,6 +63,11 @@ class MainActivity : FlutterActivity() {
         private const val AGENT_SERVER_SETTINGS_FILE_NAME =
             "workbench-agent-servers.json"
         private const val MAX_AGENT_SERVER_SETTINGS_CHARACTERS = 65_536
+        private const val HUD_TEMPLATES_FILE_NAME =
+            "workbench-hud-templates.json"
+        private const val MAX_HUD_DOCUMENT_CHARACTERS = 2_600_000
+        private val HUD_CANDIDATE_FILE_NAME =
+            Regex("^workbench-template-candidate-[a-z][a-z0-9-]{0,31}\\.json$")
         private const val SPEAKER_SIGNATURE_RECOVERY_FILE_NAME =
             "workbench-speaker-signatures.wbprofiles"
         private const val MAX_SPEAKER_SIGNATURE_RECOVERY_BYTES =
@@ -330,6 +335,34 @@ class MainActivity : FlutterActivity() {
                         return@setMethodCallHandler
                     }
                     writeAgentServerSettings(settings, result)
+                }
+                "readHudDocument" -> {
+                    val name = call.argument<String>("name")
+                    if (name == null || !isHudDocumentName(name)) {
+                        result.error(
+                            "invalid_hud_document",
+                            "That shared HUD document is not allowed.",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+                    readHudDocument(name, result)
+                }
+                "writeHudDocument" -> {
+                    val name = call.argument<String>("name")
+                    val content = call.argument<String>("content")
+                    if (name == null ||
+                        content == null ||
+                        !isHudDocumentName(name)
+                    ) {
+                        result.error(
+                            "invalid_hud_document",
+                            "That shared HUD document is not allowed.",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+                    writeHudDocument(name, content, result)
                 }
                 "readSpeakerSignatureRecovery" ->
                     readSpeakerSignatureRecovery(result)
@@ -1266,6 +1299,152 @@ class MainActivity : FlutterActivity() {
                     result.error(
                         "server_settings_write_failed",
                         "Could not save the shared agent server settings.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    // Agent HUD templates (Phase D3) and template promotion candidates
+    // (Phase D5). Only these exact names are readable or writable, the
+    // content must be a JSON object with "version": 1, and it is bounded.
+    // The Dart side validates templates again before it uses anything read.
+    private fun isHudDocumentName(name: String): Boolean =
+        name == HUD_TEMPLATES_FILE_NAME ||
+            HUD_CANDIDATE_FILE_NAME.matches(name)
+
+    private fun validateHudDocument(value: String): String? {
+        if (value.isEmpty() || value.length > MAX_HUD_DOCUMENT_CHARACTERS) {
+            return null
+        }
+        return try {
+            val root = JSONObject(value)
+            if (root.optInt("version", -1) != 1) null else value
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readBoundedText(document: Uri, limit: Int): String? {
+        val input = contentResolver.openInputStream(document) ?: return null
+        return input.bufferedReader(Charsets.UTF_8).use { reader ->
+            val text = StringBuilder()
+            val buffer = CharArray(8192)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count <= 0) {
+                    break
+                }
+                if (text.length + count > limit) {
+                    return@use null
+                }
+                text.append(buffer, 0, count)
+            }
+            text.toString()
+        }
+    }
+
+    private fun readHudDocument(name: String, result: MethodChannel.Result) {
+        val directory = storedDirectoryUri()
+        if (directory == null) {
+            result.error(
+                "directory_unavailable",
+                "Choose the shared save folder again.",
+                null,
+            )
+            return
+        }
+        storageExecutor.execute {
+            try {
+                val document =
+                    indexedDocument(directory, name)
+                        ?: findChild(directory, name)
+                        ?: predictableExternalStorageChild(directory, name)
+                val text =
+                    document?.let { readBoundedText(it, MAX_HUD_DOCUMENT_CHARACTERS) }
+                Log.i(
+                    "WorkBench",
+                    "[WorkBench][SharedStorage] state=hud_document_read " +
+                        "found=${text != null}",
+                )
+                runOnUiThread { result.success(text) }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    result.error(
+                        "hud_document_read_failed",
+                        "Could not read the shared HUD document.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun writeHudDocument(
+        name: String,
+        content: String,
+        result: MethodChannel.Result,
+    ) {
+        val validated = validateHudDocument(content)
+        if (validated == null) {
+            result.error(
+                "invalid_hud_document",
+                "The HUD document is invalid or too large.",
+                null,
+            )
+            return
+        }
+        val directory = storedDirectoryUri()
+        if (directory == null) {
+            result.error(
+                "directory_unavailable",
+                "Choose the shared save folder again.",
+                null,
+            )
+            return
+        }
+        storageExecutor.execute {
+            try {
+                val rootDocument =
+                    DocumentsContract.buildDocumentUriUsingTree(
+                        directory,
+                        DocumentsContract.getTreeDocumentId(directory),
+                    )
+                val document =
+                    indexedDocument(directory, name)
+                        ?: findChild(directory, name)
+                        ?: predictableExternalStorageChild(directory, name)
+                        ?: DocumentsContract.createDocument(
+                            contentResolver,
+                            rootDocument,
+                            "application/json",
+                            name,
+                        )
+                        ?: throw IllegalStateException(
+                            "The document provider rejected the HUD document.",
+                        )
+                contentResolver.openOutputStream(document, "wt")?.use { output ->
+                    output.writer(Charsets.UTF_8).use { writer ->
+                        writer.write(validated)
+                        writer.write("\n")
+                        writer.flush()
+                    }
+                } ?: throw IllegalStateException(
+                    "The document provider is not writable.",
+                )
+                rememberDocument(name, document)
+                Log.i(
+                    "WorkBench",
+                    "[WorkBench][SharedStorage] state=hud_document_saved " +
+                        "secret=false",
+                )
+                runOnUiThread { result.success(null) }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    result.error(
+                        "hud_document_write_failed",
+                        "Could not save the shared HUD document.",
                         null,
                     )
                 }

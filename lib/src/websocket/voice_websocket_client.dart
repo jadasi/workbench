@@ -89,6 +89,8 @@ bool isVoiceWebSocketHudType(Object? type) => switch (type) {
   'ui.update' ||
   'ui.clear' ||
   'ui.preview' ||
+  'ui.template.save' ||
+  'ui.template.delete' ||
   'decision.request' => true,
   _ => false,
 };

@@ -34,7 +34,10 @@ import 'dart:async';
 import 'display_arbiter.dart';
 import 'glass_capabilities.dart';
 import 'hud_document.dart';
+import 'hud_preferences.dart';
 import 'hud_session.dart';
+import 'hud_telemetry.dart';
+import 'hud_template.dart';
 import 'hud_tokens.dart';
 import 'hud_wire.dart';
 
@@ -76,11 +79,25 @@ final class HudBridgeRouter {
     HudPreviewRender? preview,
     void Function(String message)? log,
     DateTime Function()? now,
+    this.templates,
+    this.preferences,
+    this.telemetry,
   }) : _outbound = outbound,
        _capabilities = capabilities,
        _preview = preview,
        _log = log,
        _now = now ?? DateTime.now;
+
+  /// Agent templates, keyed by the endpoint's stable configured id (never
+  /// the scoped token, which is not stable across restarts). Null disables
+  /// the template messages.
+  final HudTemplateRegistry? templates;
+
+  /// The wearer's per-endpoint preferences (shell contract §2).
+  final HudPreferences? preferences;
+
+  /// Local-only catalog telemetry (shell contract §5).
+  final HudTelemetry? telemetry;
 
   final HudBridgeOutbound _outbound;
   final GlassCapabilities _capabilities;
@@ -94,6 +111,7 @@ final class HudBridgeRouter {
   final Map<String, String> _tokens = <String, String>{};
   final Set<String> _previewInFlight = <String>{};
   int _nextToken = 0;
+  int _nextSession = 0;
 
   DisplayArbiter? _arbiter;
   StreamSubscription<ArbiterRender>? _renderSub;
@@ -245,7 +263,7 @@ final class HudBridgeRouter {
     }
     try {
       final endpoint = _endpointFor(endpointId);
-      if (_arbiter == null && json['type'] != 'ui.preview') {
+      if (_arbiter == null && !_worksWithoutArbiter(json['type'])) {
         _rejectSliceModeOff(endpointId, json);
         return true;
       }
@@ -256,6 +274,28 @@ final class HudBridgeRouter {
         'error=${error.runtimeType}',
       );
       return true;
+    }
+  }
+
+  /// Previews and the template store never touch the glasses, so they work
+  /// with slice mode off. Everything else needs the arbiter.
+  static bool _worksWithoutArbiter(Object? type) =>
+      type == 'ui.preview' ||
+      type == 'ui.template.save' ||
+      type == 'ui.template.delete';
+
+  /// Sends a fresh `ui.capabilities` to every ready endpoint, or to
+  /// [endpointId] alone. Call it when something an agent sees in
+  /// capabilities changed: the wearer's preferences, or the loaded
+  /// templates after startup.
+  void refreshCapabilities([String? endpointId]) {
+    if (_disposed) {
+      return;
+    }
+    for (final id in endpointId == null
+        ? _readyEndpoints.toList(growable: false)
+        : <String>[if (_readyEndpoints.contains(endpointId)) endpointId]) {
+      _sendCapabilities(id);
     }
   }
 
@@ -289,6 +329,11 @@ final class HudBridgeRouter {
           arbiter: surface,
           send: (message) => _sendFromSession(endpointId, surface, message),
           preview: _preview == null ? null : (document) => _preview(document),
+          endpointId: endpointId,
+          templates: templates,
+          preferences: preferences,
+          telemetry: telemetry,
+          sessionKey: 's${_nextSession++}',
           onWarning: (message) =>
               _log?.call('[WorkBench][HudBridge] warning=$message'),
         );
@@ -334,8 +379,23 @@ final class HudBridgeRouter {
         sliceMode: sliceMode,
         capabilities: _capabilities,
         spaces: _spacesFor(endpointId),
+        preferences: _preferencesFor(endpointId),
+        templatesOwned: <Map<String, Object>>[
+          for (final summary in templates?.ownedBy(endpointId) ?? const [])
+            summary.toJson(),
+        ],
       ),
     );
+  }
+
+  HudPreferencesReport _preferencesFor(String endpointId) {
+    final effect = preferences?.effectFor(endpointId);
+    return effect == null
+        ? const HudPreferencesReport.none()
+        : HudPreferencesReport(
+            effect: effect.effect,
+            allowedSpaces: effect.allowedSpaces,
+          );
   }
 
   /// The space and widget picture `ui.capabilities` reports to one
@@ -417,6 +477,8 @@ bool isHudWireType(Object? type) => switch (type) {
   'ui.update' ||
   'ui.clear' ||
   'ui.preview' ||
+  'ui.template.save' ||
+  'ui.template.delete' ||
   'decision.request' => true,
   _ => false,
 };

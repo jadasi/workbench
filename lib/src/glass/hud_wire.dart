@@ -132,6 +132,55 @@ final class UiRenderMessage extends HudWireInbound {
   final HudDocument document;
 }
 
+/// `ui.template.save {name, version, params, body}` (contract revision 9):
+/// store a named, parameterized composition for this endpoint. Structure,
+/// size and lint are checked by the template registry, not the parser.
+final class UiTemplateSaveMessage extends HudWireInbound {
+  const UiTemplateSaveMessage({
+    required this.name,
+    required this.version,
+    required this.params,
+    required this.body,
+  });
+
+  final String name;
+  final int version;
+  final Object? params;
+  final Object? body;
+}
+
+/// `ui.template.delete {name, version?}`: delete one version, or every
+/// version when [version] is null.
+final class UiTemplateDeleteMessage extends HudWireInbound {
+  const UiTemplateDeleteMessage({required this.name, this.version});
+
+  final String name;
+  final int? version;
+}
+
+/// `ui.render` whose `doc` is `{type: "template", name, version?, data,
+/// title?, priority?, space?, ttl?, nonce?}` (contract revision 9): render a
+/// saved template of this endpoint with [data].
+final class UiTemplateRenderMessage extends HudWireInbound {
+  const UiTemplateRenderMessage({
+    required this.documentId,
+    required this.revision,
+    required this.name,
+    required this.data,
+    this.version,
+    this.overrides = const <String, Object?>{},
+  });
+
+  final String documentId;
+  final int revision;
+  final String name;
+  final int? version;
+  final Object? data;
+
+  /// `title`, `priority`, `space`, `ttl`, `nonce` the render supplied.
+  final Map<String, Object?> overrides;
+}
+
 /// `ui.clear {documentId}`: release the surface.
 final class UiClearMessage extends HudWireInbound {
   const UiClearMessage({required this.documentId});
@@ -223,7 +272,25 @@ HudWireInbound? parseHudWireInbound(Map<String, dynamic> json) {
     return null;
   }
   switch (type) {
+    case 'ui.template.save':
+      return UiTemplateSaveMessage(
+        name: _requireString(json, 'name'),
+        version: _requireNonNegativeInt(json, 'version'),
+        params: json['params'] ?? const <String, Object?>{},
+        body: json['body'],
+      );
+    case 'ui.template.delete':
+      return UiTemplateDeleteMessage(
+        name: _requireString(json, 'name'),
+        version: json['version'] == null
+            ? null
+            : _requireNonNegativeInt(json, 'version'),
+      );
     case 'ui.render':
+      final templateRender = _parseTemplateRender(json);
+      if (templateRender != null) {
+        return templateRender;
+      }
       final versioned = _parseVersionedDocument(json);
       return UiRenderMessage(
         documentId: versioned.documentId,
@@ -259,6 +326,55 @@ HudWireInbound? parseHudWireInbound(Map<String, dynamic> json) {
     default:
       return null;
   }
+}
+
+/// Parses the template render form, or returns null when `doc` is not one.
+UiTemplateRenderMessage? _parseTemplateRender(Map<String, dynamic> json) {
+  final doc = json['doc'];
+  if (doc is! Map<String, dynamic> || doc['type'] != 'template') {
+    return null;
+  }
+  _rejectUnknownKeys(doc, const {
+    'type',
+    'documentId',
+    'revision',
+    'name',
+    'version',
+    'data',
+    'title',
+    'priority',
+    'space',
+    'ttl',
+    'nonce',
+  });
+  final documentId = _requireString(json, 'documentId');
+  final revision = _requireNonNegativeInt(json, 'revision');
+  if (doc['documentId'] != null && doc['documentId'] != documentId) {
+    throw HudWireException(
+      HudWireErrorCode.documentIdMismatch,
+      'Envelope documentId "$documentId" differs from the document '
+      'documentId.',
+    );
+  }
+  if (doc['revision'] != null && doc['revision'] != revision) {
+    throw HudWireException(
+      HudWireErrorCode.revisionMismatch,
+      'Envelope revision $revision differs from the document revision.',
+    );
+  }
+  return UiTemplateRenderMessage(
+    documentId: documentId,
+    revision: revision,
+    name: _requireString(doc, 'name'),
+    version: doc['version'] == null
+        ? null
+        : _requireNonNegativeInt(doc, 'version'),
+    data: doc['data'],
+    overrides: <String, Object?>{
+      for (final key in const ['title', 'priority', 'space', 'ttl', 'nonce'])
+        if (doc[key] != null) key: doc[key],
+    },
+  );
 }
 
 /// Parses the shared `{documentId, revision, doc}` envelope used by
@@ -1582,6 +1698,25 @@ Map<String, dynamic> hudRenderedJson({
   'lint': [for (final finding in lint) hudLintFindingToJson(finding)],
 };
 
+/// Builds the outbound `ui.template.result {name, version, status, lint[],
+/// warnings[]}` envelope (contract revision 9). [status] is `saved`,
+/// `deleted`, or `rejected`; [version] is null for a delete of every
+/// version.
+Map<String, dynamic> hudTemplateResultJson({
+  required String name,
+  required int? version,
+  required String status,
+  List<HudLintFinding> lint = const [],
+  List<String> warnings = const [],
+}) => {
+  'type': 'ui.template.result',
+  'name': name,
+  'version': version,
+  'status': status,
+  'lint': [for (final finding in lint) hudLintFindingToJson(finding)],
+  'warnings': List<String>.unmodifiable(warnings),
+};
+
 /// Builds the outbound `ui.preview.result {png, lint[], budget}` envelope.
 /// [png] is the path to the rendered preview image; the preview never
 /// touches the glasses (B6's `hud_preview` returns the path to the agent).
@@ -1616,7 +1751,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 8;
+const int hudContractRevision = 9;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1660,6 +1795,8 @@ Map<String, dynamic> hudCapabilitiesJson({
   required bool sliceMode,
   required GlassCapabilities capabilities,
   HudSpacesReport? spaces,
+  HudPreferencesReport preferences = const HudPreferencesReport.none(),
+  List<Map<String, Object>> templatesOwned = const <Map<String, Object>>[],
 }) => {
   'type': 'ui.capabilities',
   'contractRevision': hudContractRevision,
@@ -1689,15 +1826,38 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxImageSidePx': hudImageMaxSide,
   },
   'spaces': (spaces ?? const HudSpacesReport.unavailable()).toJson(),
-  // Placeholders (D2): the wearer's preference effect for this endpoint
-  // (Phase D4) and the templates it owns (Phase D3). Shapes are fixed now
-  // so agents can already read them.
-  'preferences': <String, Object>{
-    'effect': 'none',
-    'allowedSpaces': <String>['interrupt', 'focus', 'glance'],
+  'preferences': preferences.toJson(),
+  'templates': <String, Object>{
+    'owned': templatesOwned,
+    'maxPerEndpoint': 32,
+    'maxBytes': 8192,
   },
-  'templates': <String, Object>{'owned': <String>[], 'maxPerEndpoint': 32},
 };
+
+/// What `ui.capabilities.preferences` tells one endpoint (contract revision
+/// 9): only the current effect of the wearer's preferences, never the
+/// settings themselves. [effect] is `none`, `restricted` (some spaces
+/// hidden), `quietHours` (only decisions and interrupt alerts show), or
+/// `muted` (only decisions show). [allowedSpaces] lists the spaces that can
+/// show right now; decisions always can.
+final class HudPreferencesReport {
+  const HudPreferencesReport({
+    required this.effect,
+    required this.allowedSpaces,
+  });
+
+  const HudPreferencesReport.none()
+    : effect = 'none',
+      allowedSpaces = const <String>['interrupt', 'focus', 'glance'];
+
+  final String effect;
+  final List<String> allowedSpaces;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'effect': effect,
+    'allowedSpaces': List<String>.unmodifiable(allowedSpaces),
+  };
+}
 
 /// What `ui.capabilities.spaces` tells one endpoint (contract revision 8).
 ///

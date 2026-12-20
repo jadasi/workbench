@@ -102,7 +102,69 @@ const Map<String, Object?> _updateSchema = {
   },
 };
 
-/// The four tool definitions, in fixed order.
+/// `hud_template_save` input: a named, versioned composition with `${param}`
+/// slots, saved once and rendered many times with `hud_render_template`.
+/// `params` stays loose here; the phone validates the JSON Schema subset.
+Map<String, Object?> _templateSaveSchema(List<String> types) => {
+  'type': 'object',
+  'additionalProperties': false,
+  'required': ['name', 'version', 'params', 'root', 'components'],
+  'properties': {
+    'name': {'type': 'string'},
+    'version': {'type': 'integer', 'minimum': 1},
+    'params': {'type': 'object'},
+    'title': {'type': 'string'},
+    'priority': {
+      'type': 'string',
+      'enum': ['p0', 'p1', 'p2', 'p3'],
+    },
+    'space': {
+      'type': 'string',
+      'enum': ['interrupt', 'focus', 'glance'],
+    },
+    'ttl': {'type': 'integer', 'minimum': 0},
+    'root': {
+      'type': 'array',
+      'items': {'type': 'string'},
+    },
+    'components': {'type': 'array', 'items': _componentSchema(types)},
+  },
+};
+
+const Map<String, Object?> _templateDeleteSchema = {
+  'type': 'object',
+  'additionalProperties': false,
+  'required': ['name'],
+  'properties': {
+    'name': {'type': 'string'},
+    'version': {'type': 'integer', 'minimum': 1},
+  },
+};
+
+const Map<String, Object?> _renderTemplateSchema = {
+  'type': 'object',
+  'additionalProperties': false,
+  'required': ['documentId', 'revision', 'template', 'data'],
+  'properties': {
+    'documentId': {'type': 'string'},
+    'revision': {'type': 'integer', 'minimum': 0},
+    'template': {'type': 'string'},
+    'version': {'type': 'integer', 'minimum': 1},
+    'data': {'type': 'object'},
+    'title': {'type': 'string'},
+    'priority': {
+      'type': 'string',
+      'enum': ['p0', 'p1', 'p2', 'p3'],
+    },
+    'space': {
+      'type': 'string',
+      'enum': ['interrupt', 'focus', 'glance'],
+    },
+    'ttl': {'type': 'integer', 'minimum': 0},
+  },
+};
+
+/// The seven tool definitions, in fixed order.
 List<Map<String, Object?>> buildHudToolSchemas() {
   final all = List<String>.of(hudWireComponentTypes);
   final render = all.where((t) => !_decisionOnlyTypes.contains(t)).toList();
@@ -128,7 +190,8 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'renders it. Components are flat: list each once in components, '
           'put top-level ids in root, and give containers children ids. '
           'Pick with this ladder and stop at the first match: approve or '
-          'choose -> use hud_decide, never this tool; one number -> data '
+          'choose -> use hud_decide, never this tool; a saved template fits -> '
+          'hud_render_template; one number -> data '
           'with value; a trend -> data with series; ranking -> data with '
           'ranking; parts of a whole -> data with parts (no pie charts); '
           'label/value pairs -> keyValue; rows of 3-4 short fields -> '
@@ -192,6 +255,53 @@ List<Map<String, Object?>> buildHudToolSchemas() {
       all,
       full: false,
     ),
+    {
+      'name': 'hud_template_save',
+      'description':
+          'Save a reusable layout once and render it many times with '
+          'hud_render_template. Use it when you will show the same '
+          'composition again with new data (a gauge, a status card, a '
+          'widget). Give a lower-case name (letters, digits, hyphens), a '
+          'version (whole number), params (a JSON Schema object with '
+          'properties of type string, number, integer, boolean, or an array '
+          'of those, plus required; an optional parameter needs a '
+          'default), and the same flat components as hud_render with '
+          '\${param} slots inside prop values. A value that is exactly one '
+          'slot keeps its type, so "value": "\${n}" takes a number; an '
+          'array parameter must fill a whole value, such as a spark '
+          'series. No choice or confirm: decisions always use hud_decide. '
+          'It must pass lint to be saved; read the ui.template.result '
+          'reply. At most 32 templates and 8 KB each per endpoint. A '
+          'template belongs to you alone. See '
+          'docs/glass-driver/AGENT_HUD_GUIDE.md; '
+          'contractRevision $hudContractRevision.',
+      'input_schema': _templateSaveSchema(render),
+      'x-contract-revision': hudContractRevision,
+    },
+    {
+      'name': 'hud_template_delete',
+      'description':
+          'Delete one of your saved templates by name, one version or '
+          '(without version) every version. See '
+          'docs/glass-driver/AGENT_HUD_GUIDE.md; '
+          'contractRevision $hudContractRevision.',
+      'input_schema': _templateDeleteSchema,
+      'x-contract-revision': hudContractRevision,
+    },
+    {
+      'name': 'hud_render_template',
+      'description':
+          'Show one of your saved templates with new data. Cheaper than '
+          'hud_render and always consistent: use it whenever a saved '
+          'template fits. data holds the template params. Every render '
+          'needs a larger revision for its documentId, and a tick of a '
+          'value still goes through hud_update. A disabled or unknown '
+          'template comes back rejected by name. See '
+          'docs/glass-driver/AGENT_HUD_GUIDE.md; '
+          'contractRevision $hudContractRevision.',
+      'input_schema': _renderTemplateSchema,
+      'x-contract-revision': hudContractRevision,
+    },
   ];
 }
 

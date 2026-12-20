@@ -15,17 +15,28 @@ import '../glass/g2_driver.dart';
 import '../glass/hud_bridge_router.dart';
 import '../glass/hud_compiler.dart';
 import '../glass/hud_document.dart';
+import '../glass/hud_preferences.dart';
+import '../glass/hud_telemetry.dart';
+import '../glass/hud_template.dart';
 import '../glass/preview/g2_page_preview.dart';
 import 'voice_websocket_connections.dart';
 
 final class VoiceWebSocketHudBridge
     implements VoiceWebSocketHudListener, HudBridgeOutbound {
-  VoiceWebSocketHudBridge({void Function(String message)? log}) {
+  VoiceWebSocketHudBridge({
+    void Function(String message)? log,
+    HudTemplateRegistry? templates,
+    HudPreferences? preferences,
+    HudTelemetry? telemetry,
+  }) {
     router = HudBridgeRouter(
       outbound: this,
       capabilities: g2DriverProfile.capabilities,
       preview: renderPreviewDataUri,
       log: log,
+      templates: templates,
+      preferences: preferences,
+      telemetry: telemetry,
     );
   }
 
@@ -37,6 +48,10 @@ final class VoiceWebSocketHudBridge
 
   /// Attaches the slice runtime's arbiter (slice mode on) or detaches it.
   void attachArbiter(DisplayArbiter? arbiter) => router.attachArbiter(arbiter);
+
+  /// Re-sends `ui.capabilities` to every ready endpoint (the wearer's
+  /// preferences or the loaded templates changed).
+  void refreshCapabilities() => router.refreshCapabilities();
 
   @override
   void hudEnvelope(String endpointId, Map<String, dynamic> envelope) =>
