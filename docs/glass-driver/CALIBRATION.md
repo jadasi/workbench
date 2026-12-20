@@ -674,5 +674,22 @@ debugging link drops, and reapplying it with more than one device attached
 needs an explicit `-s <android-serial>`. The mock now waits for
 `ui.capabilities` with `sliceMode: true` before pushing.
 
-Still open in C1: screen-locked survival, `ui.update` ticks, blank-page
-reliability under many rebuilds, and the speech-pipeline regression check.
+### C1 round 3 (app 1.0.0+215 to 1.0.0+216)
+
+- 216, passed: `live` scenario, one card render plus 90 `ui.update` stat
+  ticks at 2 s with the phone screen locked. All 91 messages were
+  acknowledged `rendered`, no update hit a non-current document, and the
+  wearer saw every tick change in place with no interruption.
+- 215, defect fixed in 216: after the mock server restarted, the previous
+  session's TTL-less `paged` document stayed current with no owner, the new
+  card queued behind it at equal priority, and 60 of 60 ticks were refused
+  as non-current. A fresh (non-resumed) `connection.ready` now dismisses
+  that endpoint's documents.
+- Speech evidence for the locked run was lost: Android's log buffer kept
+  only about five minutes of app lines under audio logging. Later runs
+  stream the app log to a file.
+
+Still open in C1: blank-page reliability under many rebuilds, and the
+speech-pipeline regression check (run together, with the log streamed).
+Open contract question: a queued render currently sends no `ui.rendered`;
+a `queued` status would need a contract revision.
