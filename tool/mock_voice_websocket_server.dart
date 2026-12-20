@@ -81,7 +81,8 @@ void _serveSocket(
   if (hudScenario != null && hudScenario.isNotEmpty) {
     // Time-based revisions: a restarted mock must not reuse revisions the
     // phone already applied for this endpoint. MOCK_HUD_REVISION_BASE pins
-    // it; MOCK_HUD_DECISION_TTL sets the decision lifetime in seconds.
+    // it; MOCK_HUD_DECISION_TTL sets the decision lifetime in seconds;
+    // MOCK_HUD_TICKS sets the step count of the live and stress scenarios.
     final environment = Platform.environment;
     final script = hudScenarioScript(
       hudScenario,
@@ -90,6 +91,7 @@ void _serveSocket(
           DateTime.now().millisecondsSinceEpoch ~/ 1000,
       decisionTtlSeconds:
           int.tryParse(environment['MOCK_HUD_DECISION_TTL'] ?? '') ?? 30,
+      liveTicks: int.tryParse(environment['MOCK_HUD_TICKS'] ?? '') ?? 10,
     );
     if (script == null) {
       stdout.writeln('mock_hud_scenario_unknown scenario=$hudScenario');

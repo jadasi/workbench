@@ -60,6 +60,11 @@ Map<String, Object?> decisionRequestJson({
   String decisionId = 'decision-1',
   String nonce = 'nonce-1',
   int ttlSeconds = 30,
+  List<(String, String)> options = const <(String, String)>[
+    ('go', 'Go'),
+    ('halt', 'Halt'),
+  ],
+  String prompt = 'Proceed?',
 }) {
   return <String, Object?>{
     'type': 'decision.request',
@@ -74,10 +79,10 @@ Map<String, Object?> decisionRequestJson({
           'id': 'ask',
           'type': 'choice',
           'props': <String, Object>{
-            'prompt': 'Proceed?',
+            'prompt': prompt,
             'options': <Map<String, Object>>[
-              <String, Object>{'optionId': 'go', 'label': 'Go'},
-              <String, Object>{'optionId': 'halt', 'label': 'Halt'},
+              for (final (optionId, label) in options)
+                <String, Object>{'optionId': optionId, 'label': label},
             ],
             'decisionId': decisionId,
             'nonce': nonce,
@@ -188,10 +193,12 @@ final class HudScenarioStep {
 /// time-based base so a restarted server always sends newer revisions than
 /// the phone has already applied; tests keep the default of 0.
 /// [decisionTtlSeconds] sets how long the scripted decision stays answerable.
+/// [liveTicks] sets the step count of the `live` and `stress` scenarios.
 List<HudScenarioStep>? hudScenarioScript(
   String scenario, {
   int revisionBase = 0,
   int decisionTtlSeconds = 30,
+  int liveTicks = 10,
 }) {
   final r = revisionBase;
   switch (scenario) {
@@ -224,6 +231,63 @@ List<HudScenarioStep>? hudScenarioScript(
     case 'list':
       return <HudScenarioStep>[
         HudScenarioStep(0, listWindowJson(revision: r + 1)),
+      ];
+    case 'choices':
+      // More than four options: the compiler pages the choice (C1 item 3).
+      return <HudScenarioStep>[
+        HudScenarioStep(
+          0,
+          decisionRequestJson(
+            revision: r + 1,
+            decisionId: 'decision-choices',
+            nonce: 'nonce-${r + 1}',
+            ttlSeconds: decisionTtlSeconds,
+            prompt: 'Pick a color',
+            options: const <(String, String)>[
+              ('red', 'Red'),
+              ('orange', 'Orange'),
+              ('yellow', 'Yellow'),
+              ('green', 'Green'),
+              ('blue', 'Blue'),
+              ('violet', 'Violet'),
+            ],
+          ),
+        ),
+      ];
+    case 'paged':
+      // Taller than the window: swipe pages (C1 item 6).
+      return <HudScenarioStep>[
+        HudScenarioStep(0, pagedTextJson(revision: r + 1, lineCount: 20)),
+      ];
+    case 'live':
+      // A card, then [liveTicks] in-place stat ticks (C1 items 2 and 6).
+      return <HudScenarioStep>[
+        HudScenarioStep(0, cardRenderJson(revision: r + 1)),
+        for (var i = 1; i <= liveTicks; i++)
+          HudScenarioStep(
+            i,
+            statTickJson(revision: r + 1 + i, statText: 'Tick $i'),
+          ),
+      ];
+    case 'stress':
+      // [liveTicks] full page rebuilds, alternating two layouts, to
+      // characterize blank-page reliability (C1 item 7).
+      return <HudScenarioStep>[
+        for (var i = 0; i < liveTicks; i++)
+          HudScenarioStep(
+            i,
+            i.isEven
+                ? cardRenderJson(
+                    documentId: 'stress-doc',
+                    revision: r + 1 + i,
+                    statText: 'Rebuild ${i + 1}',
+                  )
+                : pagedTextJson(
+                    documentId: 'stress-doc',
+                    revision: r + 1 + i,
+                    lineCount: 6,
+                  ),
+          ),
       ];
     default:
       return null;

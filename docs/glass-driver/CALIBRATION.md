@@ -620,7 +620,7 @@ Consequences:
 
 Pixel/G2 with the R1 ring, Agent HUD on, the mock voice WebSocket server on
 the computer reached through `adb reverse tcp:8787 tcp:8787`, scenario
-`decision` (contract revision 5, three options, 300 s TTL).
+`decision` (contract revision 5, two options, 300 s TTL).
 
 - `ui.capabilities` arrived on ready with `contract_revision=5`,
   `slice_mode=true`, 23 components; the decision rendered with lint 0.
