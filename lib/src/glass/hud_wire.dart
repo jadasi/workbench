@@ -550,6 +550,9 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       dataModel: resolvedDataModel,
       binds: binds.isEmpty ? null : Map<String, String>.unmodifiable(binds),
       space: json['space'] == null ? null : _parseSpace(json['space']),
+      menuItems: json['menuItems'] == null
+          ? const <HudMenuItem>[]
+          : _parseEntryList(json, 'menuItems', _parseMenuItem),
     );
   } on HudValidationException catch (error) {
     throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
@@ -642,6 +645,7 @@ const Set<String> _documentKeys = {
   'revision',
   'dataModel',
   'space',
+  'menuItems',
 };
 
 /// Parses one component `{id, type, props, bind?}`, recording every `bind`
@@ -1232,6 +1236,23 @@ HudKeyValueEntry _parseKeyValueEntry(Map<String, dynamic> entry) {
   );
 }
 
+HudMenuItem _parseMenuItem(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'id', 'label', 'risk'});
+  final risk = entry['risk'];
+  return HudMenuItem(
+    itemId: HudElementId.parse(_requireString(entry, 'id')),
+    label: _requireString(entry, 'label'),
+    risk: switch (risk) {
+      null || 'low' => HudMenuRisk.low,
+      'med' => HudMenuRisk.med,
+      _ => throw HudWireException(
+        HudWireErrorCode.malformed,
+        'Menu item risk must be "low" or "med".',
+      ),
+    },
+  );
+}
+
 HudListItem _parseListItem(Map<String, dynamic> entry) {
   _rejectUnknownKeys(entry, {'itemId', 'text', 'url'});
   return HudListItem(
@@ -1513,6 +1534,15 @@ Map<String, dynamic> hudDocumentToJson(HudDocument document) {
     if (document.revision != null) 'revision': document.revision,
     if (document.dataModel != null) 'dataModel': document.dataModel,
     if (document.space != null) 'space': document.space!.name,
+    if (document.menuItems.isNotEmpty)
+      'menuItems': [
+        for (final item in document.menuItems)
+          {
+            'id': item.itemId.value,
+            'label': item.label,
+            'risk': item.risk.name,
+          },
+      ],
   };
 }
 
@@ -1954,7 +1984,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 11;
+const int hudContractRevision = 12;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -2030,6 +2060,8 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxDaystripBlocks': HudDocument.maximumDaystripBlocks,
     'maxFigureLabelCharacters': HudDocument.maximumFigureLabelCharacters,
     'maxLinkUrlBytes': HudDocument.maximumLinkUrlBytes,
+    'maxMenuItems': HudDocument.maximumMenuItems,
+    'maxMenuLabelCharacters': HudDocument.maximumMenuLabelCharacters,
     'maxContainerDepth': HudDocument.maximumContainerDepth,
     'maxImageBlocks': HudDocument.maximumImageBlocks,
     'maxImageAltCharacters': HudDocument.maximumImageAltCharacters,
@@ -2121,7 +2153,9 @@ final class HudSpacesReport {
 /// Builds the outbound `ui.event {documentId, kind, elementId?}` envelope
 /// (contract revision 8): a wearer action that is not a decision, sent only
 /// to the endpoint that owns [documentId]. [kind] is `open`, `page`,
-/// `dismiss`, or `widget_focus`. It carries no content.
+/// `dismiss`, `widget_focus`, or `menu` (contract revision 12: the wearer
+/// picked one of the document's `menuItems`, named by `elementId`). It
+/// carries no content.
 Map<String, dynamic> hudEventJson({
   required String documentId,
   required String kind,

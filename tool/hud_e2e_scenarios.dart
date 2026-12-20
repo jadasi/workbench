@@ -406,6 +406,43 @@ Map<String, Object?> multiSelectRequestJson({
   };
 }
 
+/// A focus card with hold-menu items (contract revision 12): one `low`
+/// item that acts on select and one `med` item that asks to confirm.
+Map<String, Object?> menuCardRenderJson({
+  String documentId = 'menu-card',
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Build',
+      'menuItems': <Map<String, Object>>[
+        <String, Object>{'id': 'snooze', 'label': 'Snooze 10 min'},
+        <String, Object>{'id': 'rerun', 'label': 'Rerun build', 'risk': 'med'},
+      ],
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'state',
+          'type': 'text',
+          'props': <String, Object>{'text': 'Build 41 failed: 2 tests'},
+        },
+        <String, Object>{
+          'id': 'hint',
+          'type': 'text',
+          'props': <String, Object>{
+            'text': 'Hold for options',
+            'style': 'caption',
+          },
+        },
+      ],
+    },
+  };
+}
+
 /// A home-screen widget (`space: glance`, contract revision 8): a title and
 /// one value line. The value line (`value`) is the refresh target.
 Map<String, Object?> widgetRenderJson({
@@ -743,6 +780,12 @@ List<HudScenarioStep>? hudScenarioScript(
             ttlSeconds: decisionTtlSeconds,
           ),
         ),
+      ];
+    case 'menu':
+      // Contract revision 12: a card with hold-menu items. Hold, pick
+      // Snooze (sent at once) or Rerun build (confirm first).
+      return <HudScenarioStep>[
+        HudScenarioStep(0, menuCardRenderJson(revision: r + 1)),
       ];
     case 'link':
       // Contract revision 11: a link the wearer opens on the phone. Tap it

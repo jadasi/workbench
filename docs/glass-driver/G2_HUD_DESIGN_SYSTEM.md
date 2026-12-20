@@ -336,9 +336,11 @@ Defined now so the done-gate is testable:
   has no `risk` (it is a `choice`, and `confirm` is never multiple), so a
   high-risk multi-select cannot be expressed.
 - Gesture model (owner, v3.4, 2026-12-20): **tap = select, swipe = focus,
-  double-tap = back. Hold is reserved** for a future contextual or global
-  quick menu and is not part of any input requirement until that use is
-  settled: designs must never need it. Single tap answers with the focused
+  double-tap = back. Hold opens the shell's hold menu** (D7, contract
+  revision 12; `HOLD_MENU_DESIGN.md`) and does nothing during a decision.
+  It is still not an input requirement: every menu action has another path,
+  so designs must never need it. A surface with agent `menuItems` shows
+  `hold more` in its footer. Single tap answers with the focused
   option; swipe up and down move focus (and the list window with it);
   double-tap backs out / cancels; a read-only paged screen swipes pages.
   The superseded v3.1 model (hold = focus) and its v3.2 notes stay below

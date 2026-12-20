@@ -37,8 +37,8 @@ Map<String, dynamic> _list(String url) => {
 };
 
 void main() {
-  test('revision 11 lists link and drops qr', () {
-    expect(hudContractRevision, 11);
+  test('revision 11+ lists link and drops qr', () {
+    expect(hudContractRevision, greaterThanOrEqualTo(11));
     expect(hudWireComponentTypes, contains('link'));
     expect(hudWireComponentTypes, isNot(contains('qr')));
     expect(

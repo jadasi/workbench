@@ -110,6 +110,9 @@ String _fitPrefix(String value, int maxCells, GlyphMetrics metrics) {
   return value.substring(0, end);
 }
 
+/// Footer hint on a surface whose agent added hold-menu items.
+const String hudMenuHint = 'hold more';
+
 /// Compiles semantic documents into physical page layouts.
 final class HudCompiler {
   const HudCompiler({required this.profile});
@@ -153,7 +156,15 @@ final class HudCompiler {
     final effectiveTtl = decisionDeadline ?? document.ttl;
     // A driver that draws the title on the last grid row needs that row
     // kept free, or the last content row of every page is lost under it.
-    final title = document.title;
+    // A surface with agent menu items says so in its footer (contract
+    // revision 12): "hold more" tells the wearer the hold menu has options.
+    final title = document.menuItems.isEmpty
+        ? document.title
+        : [
+            if (document.title != null && document.title!.isNotEmpty)
+              document.title!,
+            hudMenuHint,
+          ].join(' · ');
     final reservedRows = profile.capabilities.titleFooterRow &&
             title != null &&
             title.isNotEmpty
@@ -281,7 +292,7 @@ final class HudCompiler {
       bindings: List.unmodifiable(bindings),
       focusElementId: run.focusElementId,
       expiresAt: effectiveTtl == null ? null : clock.add(effectiveTtl),
-      footerText: document.title,
+      footerText: title,
     );
   }
 }

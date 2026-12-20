@@ -231,7 +231,11 @@ void _serveSocket(
     if (type == 'ui.event') {
       // Contract revision 8: wearer actions that are not decisions. Log the
       // kind only; ids stay out of the output.
-      stdout.writeln('hud_event_received kind=${decoded['kind']}');
+      // A menu pick names the scenario's synthetic item id.
+      final item = decoded['kind'] == 'menu'
+          ? ' item=${decoded['elementId']}'
+          : '';
+      stdout.writeln('hud_event_received kind=${decoded['kind']}$item');
       return;
     }
     if (type == 'ui.preview.result') {

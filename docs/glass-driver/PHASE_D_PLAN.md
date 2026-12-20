@@ -27,7 +27,7 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
 | D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
 | D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
-| D7 — hold menu | Design proposed, owner decision pending | `HOLD_MENU_DESIGN.md`, gallery `hold_menu_*` scenes |
+| D7 — hold menu | Done in code (2026-12-20) | Wire revision 12: `menuItems` (≤3, `low`/`med`), `ui.event` `menu`, `hold more` footer hint; global section Home only; 20 s timeout; hardware run pending |
 | D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Hardware checked 2026-12-20: figures and multi-select good. Revision 11 removed `qr` (unscannable inside the lens) and added links that open on the phone |
 
 ### Owner hardware check of D8 (2026-12-20) and revision 11
@@ -357,7 +357,8 @@ Open:
 
 ### D7 — the hold menu (contract: design system §6 v3.4, shell §4)
 
-STATUS: design proposed, owner decision pending. Proposal:
+STATUS: done in code (2026-12-20, contract revision 12) from the owner's
+answers; see `HOLD_MENU_DESIGN.md` "Built". Original proposal:
 `HOLD_MENU_DESIGN.md` (one hold gesture, one list with a contextual section
 and a global quick-menu section; agents contribute at most three
 phone-validated `menuItems` per surface, selection emits `ui.event` kind

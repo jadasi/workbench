@@ -190,6 +190,23 @@ final class HudProgressBlock extends HudBlock {
   final String? label;
 }
 
+/// How much a hold-menu item asks of the wearer: `low` acts on select, `med`
+/// asks for a confirm row first. An agent cannot declare a high-risk item.
+enum HudMenuRisk { low, med }
+
+/// One agent item on the hold menu (contract revision 12).
+final class HudMenuItem {
+  const HudMenuItem({
+    required this.itemId,
+    required this.label,
+    this.risk = HudMenuRisk.low,
+  });
+
+  final HudElementId itemId;
+  final String label;
+  final HudMenuRisk risk;
+}
+
 /// One row inside a [HudListBlock].
 ///
 /// A row with a [url] is a link (contract revision 11): selecting it on the
@@ -702,6 +719,7 @@ final class HudDocument {
     this.dataModel,
     this.binds,
     this.space,
+    this.menuItems = const <HudMenuItem>[],
   }) {
     validate();
   }
@@ -746,6 +764,11 @@ final class HudDocument {
   /// The space the agent asked for (contract revision 8), or null when it
   /// did not say. Read [effectiveSpace] for the resolved value.
   final HudSpace? space;
+
+  /// Items this surface adds to the hold menu (contract revision 12), at
+  /// most [maximumMenuItems]. Selecting one sends `ui.event` `menu` to the
+  /// owner. Empty when the agent offers none.
+  final List<HudMenuItem> menuItems;
 
   /// The space this document lives in: always `interrupt` for a decision,
   /// else the requested one, else `interrupt` for a `p0`/`p1` priority,
@@ -807,6 +830,12 @@ final class HudDocument {
   /// Maximum characters in a timeline event or daystrip block label.
   static const int maximumFigureLabelCharacters = 24;
 
+  /// Maximum agent items on one surface's hold menu.
+  static const int maximumMenuItems = 3;
+
+  /// Maximum characters in a hold-menu item label.
+  static const int maximumMenuLabelCharacters = 24;
+
   /// Maximum UTF-8 bytes in a [HudListItem.url].
   static const int maximumLinkUrlBytes = 2048;
 
@@ -830,6 +859,28 @@ final class HudDocument {
   void validate() {
     if (documentId.trim().isEmpty) {
       throw const HudValidationException('documentId must not be empty.');
+    }
+    if (menuItems.length > maximumMenuItems) {
+      throw HudValidationException(
+        'Document has ${menuItems.length} menu items; maximum is '
+        '$maximumMenuItems.',
+      );
+    }
+    final menuIds = <String>{};
+    for (final item in menuItems) {
+      final label = item.label.trim();
+      if (label.isEmpty || item.label.length > maximumMenuLabelCharacters) {
+        throw HudValidationException(
+          'Menu item "${item.itemId.value}" needs a label of 1 to '
+          '$maximumMenuLabelCharacters characters.',
+        );
+      }
+      _rejectControlCharacters(item.label, item.itemId);
+      if (!menuIds.add(item.itemId.value)) {
+        throw HudValidationException(
+          'Duplicate menu item id "${item.itemId.value}".',
+        );
+      }
     }
     if (blocks.isEmpty) {
       throw const HudValidationException('blocks must not be empty.');
@@ -1665,6 +1716,7 @@ final class HudDocument {
       dataModel: dataModel,
       binds: binds,
       space: space,
+      menuItems: menuItems,
     );
   }
 
@@ -1737,6 +1789,7 @@ final class HudDocument {
       dataModel: dataModel,
       binds: binds,
       space: space,
+      menuItems: menuItems,
     );
   }
 
@@ -1753,6 +1806,7 @@ final class HudDocument {
     dataModel: dataModel,
     binds: binds,
     space: space,
+    menuItems: menuItems,
   );
 
   /// Returns [block] with [rebuild] applied to its children when it is a

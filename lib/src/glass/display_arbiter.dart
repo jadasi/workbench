@@ -67,6 +67,48 @@ enum ArbiterRenderReason {
   /// A home-screen widget reached the glasses (contract revision 8). The
   /// layout is the seed's; the document is the widget's own.
   widgetShown,
+
+  /// The hold menu opened or its focus moved (contract revision 12). The
+  /// document is the shell's menu, never an agent's.
+  menu,
+}
+
+/// Document id of the shell-owned hold menu.
+const String hudMenuDocumentId = 'shell-hold-menu';
+
+/// How long an untouched hold menu stays open (owner, 2026-12-20).
+const Duration hudMenuIdleTimeout = Duration(seconds: 20);
+
+/// Taps this soon after the menu opened are ignored, so lifting the finger
+/// that opened it can never select an item.
+const Duration hudMenuTapGuard = Duration(milliseconds: 400);
+
+enum _MenuEntryKind { agent, home, cancel, confirm }
+
+final class _MenuEntry {
+  const _MenuEntry(this.id, this.label, this.kind, {this.item});
+
+  final String id;
+  final String label;
+  final _MenuEntryKind kind;
+  final HudMenuItem? item;
+}
+
+/// The open hold menu: one shell list over the current surface. Agent items
+/// of [contextDocumentId] come first, then Home. A `med` item turns the
+/// list into a Cancel / Confirm pair, Cancel focused.
+final class _HoldMenu {
+  _HoldMenu({
+    required this.contextDocumentId,
+    required this.entries,
+    required this.openedAt,
+  });
+
+  final String? contextDocumentId;
+  List<_MenuEntry> entries;
+  final DateTime openedAt;
+  int focus = 0;
+  Timer? idle;
 }
 
 /// A wearer action that is not a decision, reported to the owning endpoint
@@ -82,7 +124,7 @@ final class ArbiterEvent {
   /// the endpoint token).
   final String documentId;
 
-  /// `open`, `page`, `dismiss`, or `widget_focus`.
+  /// `open`, `page`, `dismiss`, `widget_focus`, or `menu`.
   final String kind;
   final String? elementId;
 }
@@ -316,6 +358,14 @@ final class DisplayArbiter implements HudSurface {
   final Map<String, _Widget> _widgets = <String, _Widget>{};
   String? _selectedWidgetId;
 
+  /// The hold menu, while open. Agent renders and updates keep changing the
+  /// state underneath but do not reach the glasses until it closes; a
+  /// decision or an interrupt closes it and wins.
+  _HoldMenu? _menu;
+
+  /// True while the hold menu is on the glasses.
+  bool get menuOpen => _menu != null;
+
   /// The endpoint the wearer last acted on (a gesture on its document or
   /// widget). It wins ties inside a space.
   String? _lastInteractedEndpoint;
@@ -454,6 +504,8 @@ final class DisplayArbiter implements HudSurface {
 
   Future<void> dispose() async {
     stop();
+    _menu?.idle?.cancel();
+    _menu = null;
     _receipt?.cancel();
     _receipt = null;
     for (final widget in _widgets.values) {
@@ -769,11 +821,14 @@ final class DisplayArbiter implements HudSurface {
     final warnings = <HudPatchWarning>[...result.warnings];
     final accepted = <HudTextUpdate>[];
     for (final update in result.textUpdates) {
-      final driverResult = await driver.updateText(
-        update.elementId,
-        update.text,
-        leaseId: _lease?.leaseId,
-      );
+      // Under the hold menu the model advances and the close repaints it.
+      final driverResult = _menu != null
+          ? const GlassOperationResult(status: GlassOperationStatus.applied)
+          : await driver.updateText(
+              update.elementId,
+              update.text,
+              leaseId: _lease?.leaseId,
+            );
       if (driverResult.isApplied) {
         accepted.add(update);
         continue;
@@ -799,11 +854,13 @@ final class DisplayArbiter implements HudSurface {
     }
     final acceptedFigures = <HudFigureUpdate>[];
     for (final update in result.figureUpdates) {
-      final driverResult = await driver.updateFigureValue(
-        update.elementId,
-        update.value,
-        leaseId: _lease?.leaseId,
-      );
+      final driverResult = _menu != null
+          ? const GlassOperationResult(status: GlassOperationStatus.applied)
+          : await driver.updateFigureValue(
+              update.elementId,
+              update.value,
+              leaseId: _lease?.leaseId,
+            );
       if (driverResult.isApplied) {
         acceptedFigures.add(update);
         continue;
@@ -1037,6 +1094,16 @@ final class DisplayArbiter implements HudSurface {
     _currentDocument = document;
     _currentLayout = layout;
     _visiblePageIndex = 0;
+    if (_menu != null) {
+      if (document.hasDecision ||
+          document.effectiveSpace == HudSpace.interrupt) {
+        // A decision or an alert closes the menu and takes the glasses.
+        _closeMenu(restore: false);
+      } else {
+        // Shown when the menu closes.
+        return;
+      }
+    }
     if (_lease == null && _started) {
       // start() acquires the lease asynchronously; the first render (the
       // ambient document on activation) must wait for it instead of being
@@ -1075,6 +1142,23 @@ final class DisplayArbiter implements HudSurface {
   void onGesture(InputEvent event) {
     if (_disposed) {
       return;
+    }
+    if (_menu != null) {
+      _handleMenuGesture(event);
+      return;
+    }
+    if (event.kind == GestureKind.longPress) {
+      if (!(_currentDocument?.hasDecision ?? false)) {
+        _openMenu();
+        return;
+      }
+      // Hold never opens the menu over a decision. A hold-capable profile
+      // keeps hold-to-focus there; elsewhere a stray hold only breaks the
+      // two-swipe arming streak, like an ignored tap.
+      if (!compiler.profile.capabilities.holdGestures) {
+        _consecutiveFocusSwipes = 0;
+        return;
+      }
     }
     if (_handleHomeGesture(event)) {
       return;
@@ -1521,6 +1605,182 @@ final class DisplayArbiter implements HudSurface {
   /// The wearer dismissed the current document (double-tap). Unless it is a
   /// decision, its id cannot reclaim the display for the cool-down, and the
   /// owning endpoint hears `ui.event dismiss`.
+  // --- Hold menu (contract revision 12, D7) ------------------------------------
+
+  /// Hold opens the menu (on `hold_start`). Nothing happens during a
+  /// decision or its receipt, or when the menu would hold only Home on the
+  /// home screen.
+  void _openMenu() {
+    final current = _currentDocument;
+    if (!_started ||
+        current == null ||
+        current.hasDecision ||
+        _receipt?.documentId == current.documentId) {
+      return;
+    }
+    final onHome = current.documentId == seedDocumentId;
+    final context = onHome ? _selectedWidget?.value.document : current;
+    final entries = <_MenuEntry>[
+      if (context != null)
+        for (var i = 0; i < context.menuItems.length; i++)
+          _MenuEntry(
+            'item$i',
+            context.menuItems[i].label,
+            _MenuEntryKind.agent,
+            item: context.menuItems[i],
+          ),
+      if (!onHome) const _MenuEntry('home', 'Home', _MenuEntryKind.home),
+    ];
+    if (entries.isEmpty) {
+      return;
+    }
+    _consecutiveFocusSwipes = 0;
+    _menu = _HoldMenu(
+      contextDocumentId: context?.documentId,
+      entries: entries,
+      openedAt: _now(),
+    );
+    _touchMenu();
+    unawaited(_renderMenu());
+  }
+
+  void _touchMenu() {
+    final menu = _menu;
+    if (menu == null) {
+      return;
+    }
+    menu.idle?.cancel();
+    menu.idle = Timer(hudMenuIdleTimeout, () {
+      if (identical(_menu, menu)) {
+        _closeMenu();
+      }
+    });
+  }
+
+  void _handleMenuGesture(InputEvent event) {
+    final menu = _menu!;
+    _touchMenu();
+    switch (event.kind) {
+      case GestureKind.swipeUp:
+      case GestureKind.swipeDown:
+        final step = event.kind == GestureKind.swipeDown ? 1 : -1;
+        final next = (menu.focus + step).clamp(0, menu.entries.length - 1);
+        if (next != menu.focus) {
+          menu.focus = next;
+          unawaited(_renderMenu());
+        }
+      case GestureKind.singleTap:
+        if (_now().difference(menu.openedAt) < hudMenuTapGuard) {
+          return;
+        }
+        _selectMenuEntry(menu, menu.entries[menu.focus]);
+      case GestureKind.doubleTap:
+      case GestureKind.longPress:
+        _closeMenu();
+      default:
+        break;
+    }
+  }
+
+  void _selectMenuEntry(_HoldMenu menu, _MenuEntry entry) {
+    switch (entry.kind) {
+      case _MenuEntryKind.home:
+        _closeMenu(restore: false);
+        _wearerDismiss();
+      case _MenuEntryKind.cancel:
+        _closeMenu();
+      case _MenuEntryKind.agent:
+        final item = entry.item!;
+        if (item.risk == HudMenuRisk.med) {
+          menu.entries = <_MenuEntry>[
+            const _MenuEntry('cancel', 'Cancel', _MenuEntryKind.cancel),
+            _MenuEntry(
+              'confirm',
+              'Confirm ${item.label}',
+              _MenuEntryKind.confirm,
+              item: item,
+            ),
+          ];
+          menu.focus = 0;
+          unawaited(_renderMenu());
+          return;
+        }
+        _sendMenuItem(menu, item);
+      case _MenuEntryKind.confirm:
+        _sendMenuItem(menu, entry.item!);
+    }
+  }
+
+  /// Reports the item to the surface's owner only, and only while that
+  /// surface is still up (the agent may have replaced it meanwhile).
+  void _sendMenuItem(_HoldMenu menu, HudMenuItem item) {
+    final contextId = menu.contextDocumentId;
+    _closeMenu();
+    final stillUp = contextId != null &&
+        (_currentDocument?.documentId == contextId ||
+            _widgets.containsKey(contextId));
+    if (stillUp) {
+      _lastInteractedEndpoint = hudEndpointOf(contextId);
+      _emitEvent(contextId, 'menu', elementId: item.itemId.value);
+    }
+  }
+
+  void _closeMenu({bool restore = true}) {
+    final menu = _menu;
+    if (menu == null) {
+      return;
+    }
+    menu.idle?.cancel();
+    _menu = null;
+    final current = _currentDocument;
+    if (restore && current != null) {
+      unawaited(_render(current, ArbiterRenderReason.replacement));
+    }
+  }
+
+  Future<void> _renderMenu() async {
+    final menu = _menu;
+    if (menu == null) {
+      return;
+    }
+    final document = HudDocument(
+      documentId: hudMenuDocumentId,
+      title: menu.entries.first.kind == _MenuEntryKind.cancel
+          ? 'Confirm'
+          : 'Menu',
+      blocks: <HudBlock>[
+        HudListBlock(
+          elementId: HudElementId.parse('menu'),
+          items: <HudListItem>[
+            for (final entry in menu.entries)
+              HudListItem(
+                itemId: HudElementId.parse(entry.id),
+                text: entry.label,
+              ),
+          ],
+          selectedItemId: HudElementId.parse(menu.entries[menu.focus].id),
+        ),
+      ],
+    );
+    final layout = compiler.compile(document, now: _now());
+    final result = await driver.renderPage(layout, leaseId: _lease?.leaseId);
+    if (!identical(_menu, menu)) {
+      return;
+    }
+    if (!result.isApplied) {
+      onWarning?.call('hold menu render rejected (${result.status})');
+    }
+    if (!_renders.isClosed) {
+      _renders.add(
+        ArbiterRender(
+          layout: layout,
+          reason: ArbiterRenderReason.menu,
+          document: document,
+        ),
+      );
+    }
+  }
+
   void _wearerDismiss() {
     final document = _currentDocument;
     if (document != null &&
@@ -1641,6 +1901,10 @@ final class DisplayArbiter implements HudSurface {
     List<HudTextUpdate> updates,
   ) async {
     _currentDocument = next;
+    if (_menu != null) {
+      // Repainted when the hold menu closes.
+      return;
+    }
     for (final update in updates) {
       final result = await driver.updateText(
         update.elementId,

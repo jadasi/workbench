@@ -53,6 +53,7 @@ const Set<String> _envelopeKeys = {
   'nonce',
   'decisionId',
   'dataModel',
+  'menuItems',
   'root',
   'components',
 };

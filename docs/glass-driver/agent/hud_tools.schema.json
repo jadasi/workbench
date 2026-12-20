@@ -1,6 +1,6 @@
 [
   {
-    "description": "Show information on the wearer's glasses: a 576x288 monochrome glance display. Send data and a component type; the phone renders it. Components are flat: list each once in components, put top-level ids in root, and give containers children ids. Pick with this ladder and stop at the first match: approve or choose -> use hud_decide, never this tool; a saved template fits -> hud_render_template; one number -> data with value; a trend -> data with series; ranking -> data with ranking; parts of a whole -> data with parts (no pie charts); label/value pairs -> keyValue; rows of 3-4 short fields -> table; plan progress -> checklist; state -> status; a value against a range -> gauge; events on a time axis -> timeline; calendar blocks -> daystrip; a web page or other link -> link (url, an https or http address, and label; the wearer selects it and the phone offers to open it, never paste a url as text); a picture the wearer must see (never data) -> image with props src (a data:image/png or data:image/jpeg base64 URI, at most 256 KiB and 4,000,000 pixels, no URLs), alt (required), fit (contain or cover); otherwise text. Rules: one glance (about eight short lines), at most one focus element, each status once, no decorative containers, no chart for a single value. Every render needs a larger revision; change a ticking value with hud_update instead of re-rendering. space says where it lives: focus (default) is the surface the wearer is working in; interrupt is for an urgent alert that must break in (decisions always interrupt); glance makes a home-screen widget (about two short lines, at most 3 components, shown only on the home screen, refreshed at most every 8 seconds, ids must not start with seed-). Read the ui.rendered reply and apply each lint fix. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Show information on the wearer's glasses: a 576x288 monochrome glance display. Send data and a component type; the phone renders it. Components are flat: list each once in components, put top-level ids in root, and give containers children ids. Pick with this ladder and stop at the first match: approve or choose -> use hud_decide, never this tool; a saved template fits -> hud_render_template; one number -> data with value; a trend -> data with series; ranking -> data with ranking; parts of a whole -> data with parts (no pie charts); label/value pairs -> keyValue; rows of 3-4 short fields -> table; plan progress -> checklist; state -> status; a value against a range -> gauge; events on a time axis -> timeline; calendar blocks -> daystrip; a web page or other link -> link (url, an https or http address, and label; the wearer selects it and the phone offers to open it, never paste a url as text); a picture the wearer must see (never data) -> image with props src (a data:image/png or data:image/jpeg base64 URI, at most 256 KiB and 4,000,000 pixels, no URLs), alt (required), fit (contain or cover); otherwise text. Rules: one glance (about eight short lines), at most one focus element, each status once, no decorative containers, no chart for a single value. Every render needs a larger revision; change a ticking value with hud_update instead of re-rendering. space says where it lives: focus (default) is the surface the wearer is working in; interrupt is for an urgent alert that must break in (decisions always interrupt); glance makes a home-screen widget (about two short lines, at most 3 components, shown only on the home screen, refreshed at most every 8 seconds, ids must not start with seed-). Read the ui.rendered reply and apply each lint fix. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -69,6 +69,35 @@
         "documentId": {
           "type": "string"
         },
+        "menuItems": {
+          "description": "Options the wearer reaches by holding on this surface (the footer then says \"hold more\"). Picking one sends ui.event kind menu with the item id. med asks the wearer to confirm first; there is no high risk.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "maxLength": 24,
+                "type": "string"
+              },
+              "risk": {
+                "enum": [
+                  "low",
+                  "med"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": "object"
+          },
+          "maxItems": 3,
+          "type": "array"
+        },
         "priority": {
           "enum": [
             "p0",
@@ -112,10 +141,10 @@
       "type": "object"
     },
     "name": "hud_render",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Ask the wearer to approve (confirm) or pick one option (choice). This is the only way to collect a decision. Always set the top-level decisionId (your name for this question) and ttl (seconds you will wait); the phone adds the replay nonce. The answer returns as decision.response with that decisionId. No answer after the ttl means not answered. Use risk high for anything destructive or costly. A vote is a choice. Up to 4 options show inline, 5-8 page; split larger decisions. For several answers set multiple true on a choice (minSelected, maxSelected, checkedOptionIds optional): tap toggles, a final Done row submits, and decision.response carries choiceIds (choiceId is empty); a confirm is never multiple. Never style or embed a decision inside a layout. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Ask the wearer to approve (confirm) or pick one option (choice). This is the only way to collect a decision. Always set the top-level decisionId (your name for this question) and ttl (seconds you will wait); the phone adds the replay nonce. The answer returns as decision.response with that decisionId. No answer after the ttl means not answered. Use risk high for anything destructive or costly. A vote is a choice. Up to 4 options show inline, 5-8 page; split larger decisions. For several answers set multiple true on a choice (minSelected, maxSelected, checkedOptionIds optional): tap toggles, a final Done row submits, and decision.response carries choiceIds (choiceId is empty); a confirm is never multiple. Never style or embed a decision inside a layout. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -189,6 +218,35 @@
         "documentId": {
           "type": "string"
         },
+        "menuItems": {
+          "description": "Options the wearer reaches by holding on this surface (the footer then says \"hold more\"). Picking one sends ui.event kind menu with the item id. med asks the wearer to confirm first; there is no high risk.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "maxLength": 24,
+                "type": "string"
+              },
+              "risk": {
+                "enum": [
+                  "low",
+                  "med"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "type": "object"
+          },
+          "maxItems": 3,
+          "type": "array"
+        },
         "priority": {
           "enum": [
             "p0",
@@ -234,10 +292,10 @@
       "type": "object"
     },
     "name": "hud_decide",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Change values on a document already rendered, without a page rebuild. Send the same documentId with a larger revision and patches: {id, text} replaces the text of a text component (including a table with 3-4 columns or a checklist); {bind, value} sets a data-model path that bound text components show. Use it for ticking numbers: render the number as a text component with a bind, then patch the bind; a stat value may bind the same way and repaints only its own figure. Other component types cannot be patched yet; re-render them with hud_render and a larger revision. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Change values on a document already rendered, without a page rebuild. Send the same documentId with a larger revision and patches: {id, text} replaces the text of a text component (including a table with 3-4 columns or a checklist); {bind, value} sets a data-model path that bound text components show. Use it for ticking numbers: render the number as a text component with a bind, then patch the bind; a stat value may bind the same way and repaints only its own figure. Other component types cannot be patched yet; re-render them with hud_render and a larger revision. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -283,10 +341,10 @@
       "type": "object"
     },
     "name": "hud_update",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Render a document to a PNG of what the glasses would show, with lint findings, without touching the glasses. Accepts the same flat components, including choice and confirm. Use it for custom layouts, at most once per screen; lint alone catches most problems. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Render a document to a PNG of what the glasses would show, with lint findings, without touching the glasses. Accepts the same flat components, including choice and confirm. Use it for custom layouts, at most once per screen; lint alone catches most problems. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -369,10 +427,10 @@
       "type": "object"
     },
     "name": "hud_preview",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Save a reusable layout once and render it many times with hud_render_template. Use it when you will show the same composition again with new data (a gauge, a status card, a widget). Give a lower-case name (letters, digits, hyphens), a version (whole number), params (a JSON Schema object with properties of type string, number, integer, boolean, or an array of those, plus required; an optional parameter needs a default), and the same flat components as hud_render with ${param} slots inside prop values. A value that is exactly one slot keeps its type, so \"value\": \"${n}\" takes a number; an array parameter must fill a whole value, such as a spark series. No choice or confirm: decisions always use hud_decide. It must pass lint to be saved; read the ui.template.result reply. At most 32 templates and 8 KB each per endpoint. A template belongs to you alone. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Save a reusable layout once and render it many times with hud_render_template. Use it when you will show the same composition again with new data (a gauge, a status card, a widget). Give a lower-case name (letters, digits, hyphens), a version (whole number), params (a JSON Schema object with properties of type string, number, integer, boolean, or an array of those, plus required; an optional parameter needs a default), and the same flat components as hud_render with ${param} slots inside prop values. A value that is exactly one slot keeps its type, so \"value\": \"${n}\" takes a number; an array parameter must fill a whole value, such as a spark series. No choice or confirm: decisions always use hud_decide. It must pass lint to be saved; read the ui.template.result reply. At most 32 templates and 8 KB each per endpoint. A template belongs to you alone. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -486,10 +544,10 @@
       "type": "object"
     },
     "name": "hud_template_save",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Delete one of your saved templates by name, one version or (without version) every version. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Delete one of your saved templates by name, one version or (without version) every version. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -507,10 +565,10 @@
       "type": "object"
     },
     "name": "hud_template_delete",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   },
   {
-    "description": "Show one of your saved templates with new data. Cheaper than hud_render and always consistent: use it whenever a saved template fits. data holds the template params. Every render needs a larger revision for its documentId, and a tick of a value still goes through hud_update. A disabled or unknown template comes back rejected by name. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 11.",
+    "description": "Show one of your saved templates with new data. Cheaper than hud_render and always consistent: use it whenever a saved template fits. data holds the template params. Every render needs a larger revision for its documentId, and a tick of a value still goes through hud_update. A disabled or unknown template comes back rejected by name. See docs/glass-driver/AGENT_HUD_GUIDE.md; contractRevision 12.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -565,6 +623,6 @@
       "type": "object"
     },
     "name": "hud_render_template",
-    "x-contract-revision": 11
+    "x-contract-revision": 12
   }
 ]

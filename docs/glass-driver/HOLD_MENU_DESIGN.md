@@ -1,7 +1,7 @@
 # Hold menu design (D7)
 
-STATUS: design proposed, owner decision pending. No runtime behavior changes
-accompany this document. Mockups: `hold_menu_global`, `hold_menu_contextual`,
+STATUS: built (contract revision 12, 2026-12-20); see "Built" below for
+what shipped and what changed from this proposal. Mockups: `hold_menu_global`, `hold_menu_contextual`,
 `hold_menu_sheet` in `lib/src/glass/preview/scene_gallery.dart`, goldens in
 `test/glass/goldens/scenes/`.
 
@@ -159,7 +159,34 @@ surface, a bounded `menuItems` list (a D2/D3 wire addition):
 Recommendation: **A**, opening on `hold_start` with a probe-driven fallback.
 Add C later only if wearers want the surface kept in view.
 
-## 8. Open questions for the owner
+## Built
+
+Built 2026-12-20 (contract revision 12) from the owner's answers:
+
+1. Opens on `hold_start`; the release is swallowed and taps within 400 ms
+   of opening are ignored.
+2. Idle timeout 20 s, counted from the last gesture.
+3. Global section: Home only for now (it dismisses the current surface,
+   like double-tap). On the home screen with no widget items, hold does
+   nothing.
+4. Mute: not built (no mute item yet).
+5. Hold during a decision does nothing.
+6. Agents may contribute up to 3 `menuItems` per surface. A surface with
+   items shows `hold more` in its footer.
+7. Pinning: not built (the faster option). Shell contextual items (Pin,
+   Remove from home, Reorder, Open on phone) are deferred.
+8. No separate latency probe; hold delivery was tested earlier.
+
+The menu is drawn as a plain shell list (the dashed section break and the
+header count of the mockups are not built). Agent renders and updates keep
+changing the state underneath and are shown when the menu closes; a
+decision or an interrupt closes the menu and wins. On the home screen the
+items come from the widget being shown. `med` items ask for a Cancel /
+Confirm pair with Cancel focused. Code: `display_arbiter.dart` (hold menu
+section); tests: `test/glass/hud_hold_menu_test.dart`; mock scenario
+`menu`.
+
+## 8. Open questions for the owner (answered, see Built)
 
 1. Open on `hold_start` (immediate, recommended) or on `hold_release`?
 2. Idle timeout 6 s, or should the menu never time out?

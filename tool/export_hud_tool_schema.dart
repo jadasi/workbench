@@ -66,6 +66,28 @@ Map<String, Object?> _inputSchema(
       },
     if (full) 'ttl': {'type': 'integer', 'minimum': 0},
     if (full) 'dataModel': {'type': 'object'},
+    if (full)
+      'menuItems': {
+        'type': 'array',
+        'maxItems': 3,
+        'description': 'Options the wearer reaches by holding on this '
+            'surface (the footer then says "hold more"). Picking one sends '
+            'ui.event kind menu with the item id. med asks the wearer to '
+            'confirm first; there is no high risk.',
+        'items': {
+          'type': 'object',
+          'required': ['id', 'label'],
+          'additionalProperties': false,
+          'properties': {
+            'id': {'type': 'string'},
+            'label': {'type': 'string', 'maxLength': 24},
+            'risk': {
+              'type': 'string',
+              'enum': ['low', 'med'],
+            },
+          },
+        },
+      },
     'root': {
       'type': 'array',
       'items': {'type': 'string'},

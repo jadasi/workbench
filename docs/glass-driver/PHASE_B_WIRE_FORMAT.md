@@ -505,16 +505,29 @@ happened.
 | `page` | The wearer turned a page of a multi-page document |
 | `dismiss` | The wearer double-tapped the document away (never sent for a decision) |
 | `widget_focus` | The wearer swiped to this widget on the home screen |
+| `menu` | Contract revision 12: the wearer picked one of the document's `menuItems` from the hold menu (`elementId` is the item id). A `med` item is sent only after the wearer confirms |
 
 Events are best-effort and never acknowledged. Document ids are the ones the
 agent sent, never the phone's scoped ids.
+
+### `menuItems` (contract revision 12)
+
+A document may carry `menuItems`: at most 3 (`maxMenuItems`) of
+`{id, label, risk?}`. `id` follows the element id rules and is unique in
+the list; `label` is 1 to 24 characters (`maxMenuLabelCharacters`) with no
+control characters; `risk` is `low` (default, acts on select) or `med` (the
+wearer confirms first). There is no high risk. Anything else is
+`invalidDocument` or `malformed`. The wearer holds to open the shell's menu:
+these items first, then Home. The footer of a surface with items shows
+`hold more`. Hold does nothing during a decision. On the home screen the
+items of the widget being shown are offered.
 
 ### `ui.capabilities`
 
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 11,
+  "contractRevision": 12,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
@@ -541,6 +554,8 @@ agent sent, never the phone's scoped ids.
     "maxDaystripBlocks": 12,
     "maxFigureLabelCharacters": 24,
     "maxLinkUrlBytes": 2048,
+    "maxMenuItems": 3,
+    "maxMenuLabelCharacters": 24,
     "maxContainerDepth": 3,
     "maxImageBlocks": 4,
     "maxImageAltCharacters": 80,
@@ -879,7 +894,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (11 removed `qr` and added links: `url` on `list` items and the `link` shorthand; 10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (12 added `menuItems`, `ui.event` `menu`, and the `maxMenuItems` and `maxMenuLabelCharacters` limits; 11 removed `qr` and added links: `url` on `list` items and the `link` shorthand; 10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 

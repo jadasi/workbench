@@ -245,6 +245,7 @@ HudPatchResult applyHudPatches({
       dataModel: dataModel,
       binds: document.binds,
       space: document.space,
+      menuItems: document.menuItems,
     ),
     textUpdates: textUpdates,
     figureUpdates: figureUpdates,

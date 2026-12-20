@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 11 (2026-12-20). This is the agent-facing guide to
+STATUS: contract revision 12 (2026-12-20). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -96,9 +96,15 @@ widget with `ui.clear`, or give it a `ttl`.
 **Hear the wearer.** The phone sends `ui.event {documentId, kind,
 elementId?}` for actions that are not decisions: `open` (a list row or the
 widget was tapped), `page`, `dismiss` (the wearer double-tapped it away),
-and `widget_focus` (the wearer swiped to your widget). Answer with a
-`focus` surface if you want to open something. Events are hints, not
-acknowledgements.
+`widget_focus` (the wearer swiped to your widget), and `menu` (the wearer
+picked one of your `menuItems`). Answer with a `focus` surface if you want
+to open something. Events are hints, not acknowledgements.
+
+**Offer options without crowding the screen.** Add up to 3 `menuItems`
+(`{id, label, risk?}`, labels ≤24 characters) to a document. The wearer
+holds to see them; the footer says `hold more`. Use `risk: "med"` for an
+action the wearer should confirm, such as rerunning a job. Never put the
+only way to do something in the menu: hold is optional input.
 
 **If the wearer dismisses it.** A non-decision document the wearer
 double-taps away cannot return for 60 seconds; a render in that time is
