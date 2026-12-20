@@ -541,7 +541,14 @@ final class DisplayArbiter implements HudSurface {
       _consecutiveFocusSwipes = 0;
     }
     var layout = compiler.compile(document, now: _now());
-    final armed = _armedDecisionId;
+    // Armed state for pixel drivers: a hold claim, or (hold reserved for a
+    // future menu) two consecutive focus swipes on a decision.
+    var armed = _armedDecisionId;
+    if (armed == null &&
+        reason == ArbiterRenderReason.selectionMove &&
+        _consecutiveFocusSwipes >= 2) {
+      armed = _findInteractive(layout)?.decisionId;
+    }
     if (armed != null) {
       layout = layout.withArmed(armed);
     }
@@ -698,6 +705,11 @@ final class DisplayArbiter implements HudSurface {
       wrap: wrap,
     );
     if (moved == null) {
+      // Focus is already at the end. A second swipe there still completes
+      // the two-swipe arming streak, so repaint to show the armed cursor.
+      if (_consecutiveFocusSwipes == 2 && interactive.decisionId != null) {
+        unawaited(_render(document, ArbiterRenderReason.selectionMove));
+      }
       return;
     }
     unawaited(_render(moved, ArbiterRenderReason.selectionMove));

@@ -151,7 +151,9 @@ void main() {
       expect(capabilities.bitmaps, isTrue);
       expect(capabilities.listContainers, isFalse);
       expect(capabilities.choiceGestures, isTrue);
-      expect(capabilities.holdGestures, isTrue);
+      // Hold is reserved for a future menu (owner, 2026-12-20): swipe moves
+      // focus and two swipes arm high risk.
+      expect(capabilities.holdGestures, isFalse);
       expect(capabilities.paging, isTrue);
       expect(capabilities.color, isFalse);
       expect(capabilities.leaseEnforcement, isTrue);

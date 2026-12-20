@@ -1,9 +1,10 @@
 # G2 HUD design system (SCREAMING_SNAKE_CASE)
 
-STATUS: v3.3 draft — C3 token finalization (2026-12-20), awaiting the owner
-approval pass. v3.1 was owner-approved (2026-12-17) with the gesture
-amendment tap = select, hold = focus, double-tap = back; v3.2 added decision
-receipts and reachable focus. Every token is calibrated
+STATUS: v3.4 — owner-approved (2026-12-20). C3 finalized the tokens (v3.3);
+v3.4 takes hold out of the input model (§6): tap = select, swipe = focus,
+double-tap = back, and hold is reserved for a future menu. v3.1 was
+owner-approved (2026-12-17); v3.2 added decision receipts and reachable
+focus. Every token is calibrated
 (`HudTokens.isProvisional = false`); nothing in this document is provisional.
 
 Scope: agent-driven UI on G2 (576×288 green-on-black HUD) rendered through
@@ -74,7 +75,7 @@ everything is bright has no hierarchy and blocks the world.
   - Header: one 32 px row, title left, status glyphs right.
   - Body: 224 px (7 rows), or 192 px if the footer is present.
   - Footer: one 32 px row. A hint bar showing what each available gesture
-    does, e.g. `tap select · hold focus · 2×tap back · swipe more`.
+    does, e.g. `tap select · swipe focus · 2×tap back`.
 - Body splits: `full`, `half` (288 px; matches max image width), `third`
   (192 px).
 - Tile grid (dashboards): 2×2 tiles of 288×112 in the body (288×96 with a
@@ -313,10 +314,16 @@ Defined now so the done-gate is testable:
 - Decisions always render identically and always show the agent name and a
   countdown. Timeout means cancel. This is the Sentinel principle: the user
   must be able to trust what an approval screen looks like.
-- Gesture model (owner, v3.1): **tap = select, hold = focus, double-tap =
-  back.** Single tap answers with the focused option; hold moves/claims focus
-  (on a decision, hold-to-focus must happen before tap can answer); double-tap
-  backs out / cancels; swipe pages.
+- Gesture model (owner, v3.4, 2026-12-20): **tap = select, swipe = focus,
+  double-tap = back. Hold is reserved** for a future contextual or global
+  quick menu and is not part of any input requirement until that use is
+  settled: designs must never need it. Single tap answers with the focused
+  option; swipe up and down move focus (and the list window with it);
+  double-tap backs out / cancels; a read-only paged screen swipes pages.
+  The superseded v3.1 model (hold = focus) and its v3.2 notes stay below
+  for the record.
+- v3.1 model (superseded by v3.4): tap = select, hold = focus, double-tap =
+  back, swipe pages.
 - v3.2 amendment (owner, 2026-12-19, after the first C1 hardware run):
   - Hold cycles focus and wraps, so every option stays reachable.
   - On a decision with only one page, swipe up and down also move focus,
@@ -328,9 +335,11 @@ Defined now so the done-gate is testable:
     acknowledgement arrives by the decision deadline) for about two
     seconds, then the surface falls back. Delivery is never claimed before
     the acknowledgement.
-- High-risk confirm therefore requires a deliberate hold-to-focus step before
-  tap can answer; a stray tap alone can never confirm `risk: high`. `risk:
-  low` and `med` answer on a single tap of the focused option.
+- High-risk confirm requires two consecutive focus swipes (arming) before a
+  tap can answer; the cursor shows the armed state as a dot in a heavy ring.
+  A stray tap alone can never confirm `risk: high`, and an ignored tap
+  breaks the streak. `risk: low` and `med` answer on a single tap of the
+  focused option. (v3.1 armed with hold-to-focus instead.)
 - Hold delivery on the installed firmware is **verified** (B0b probe 9
   rerun, 2026-12-18, firmware 2.5.0.14 over direct BLE): temple holds
   produced ordered, unconsumed `hold_start` (9) / `hold_release` (10)
@@ -467,10 +476,11 @@ in production image sends and the P13 allowlist extension on 2026-12-18
   maps to position/prefix conventions only, never brightness or z-order.
 - Hold delivery (B0b probe 9): **verified** on the rerun (2026-12-18) —
   firmware 2.5.0.14 emits hold start/release (codes 9/10) on the temple
-  over the direct-BLE path, so §6's hold-to-focus binding stands. Ring
-  holds remain untested (no ring paired). The §6 degraded branch
-  (swipe-cycles-focus, double-tap back/cancel) applies only to endpoints
-  where delivery is not proven.
+  over the direct-BLE path. v3.4 still leaves hold unbound (reserved for a
+  future menu), so the binding is available when that use is settled. Ring
+  holds remain untested (no ring paired). Since v3.4 the swipe branch
+  (swipe moves focus, two swipes arm, double-tap back/cancel) is the model
+  on every endpoint.
 ## 11. Golden standard (adopted)
 
 The owner adopted the reference gallery on 2026-12-18 ("the design is

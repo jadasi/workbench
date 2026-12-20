@@ -9,9 +9,10 @@ Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 
 - A 576×288 monochrome display with 16 grey levels and one firmware font.
 - The wearer glances at it. They do not read it.
-- Input is tap, double-tap, swipe, and hold. There is no typing and no
-  pointer.
-- Images are slow (seconds per screen). Text updates are fast.
+- Input is tap, double-tap, and swipe. Hold is reserved for a future
+  menu; do not design for it. There is no typing and no pointer.
+- Images cost a round trip each (about 0.1 s for a small one). Text
+  updates are fast.
 
 You never draw pixels. You send **data and a component type** from a closed
 catalog, and the phone renders it in house style. Every component has a text
@@ -164,9 +165,9 @@ chart does not.
   drop a picture the wearer asked for because of it.
 - A picture uses image containers and arrives slowly. Send it once, and
   update text around it with `hud_update` instead of re-rendering.
-- A screen that holds a decision stays text only, so a picture on it shows
-  its `alt` text. A picture is not patched in place: re-render with a larger
-  `revision` to change it.
+- A decision is always its own screen: a picture on a decision document
+  shows its `alt` text. A picture is not patched in place: re-render with a
+  larger `revision` to change it.
 
 Rejections name their reason: `invalidImageSource` (not a PNG or JPEG data
 URI), `imageTooLarge`, `invalidImageFormat` (not a valid PNG or JPEG), and
@@ -175,8 +176,9 @@ URI), `imageTooLarge`, `invalidImageFormat` (not a valid PNG or JPEG), and
 ## Decisions (`hud_decide`)
 
 - `confirm`: `prompt`, `confirmLabel`, `cancelLabel`, `risk` (`low` or
-  `high`), `ttl`, `nonce`, `stakes`, `agent`. A high-risk confirm needs a
-  deliberate hold before a tap counts.
+  `high`), `ttl`, `nonce`, `stakes`, `agent`. A high-risk confirm needs two
+  deliberate swipes (arming) before a tap counts; the stakes show as the
+  largest number on screen.
 - `choice`: `prompt`, `options` `[{optionId, label}]`. Up to 4 options show
   inline and 5–8 page. For more, split the decision.
 - Always set the top-level `decisionId` (your name for the question) and

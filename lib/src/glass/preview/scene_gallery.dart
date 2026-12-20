@@ -271,8 +271,10 @@ const _tapSelect = _Hint('tap', 'select');
 const _tapOpen = _Hint('tap', 'open');
 const _tapChoose = _Hint('tap', 'choose');
 const _tapAnswer = _Hint('tap', 'answer');
-const _holdFocus = _Hint('hold', 'focus');
-const _holdArm = _Hint('hold', 'arm');
+// Hold is reserved for a future menu (owner, 2026-12-20): focus moves by
+// swipe, and two swipes arm a high-risk confirm.
+const _swipeFocus = _Hint('swipe', 'focus');
+const _swipeArm = _Hint('swipe', 'arm');
 const _backHint = _Hint('double', 'back');
 const _cancelHint = _Hint('double', 'cancel');
 const _swipeMore = _Hint('swipe', 'more');
@@ -600,8 +602,8 @@ GlassScene _decision(
     ],
     footer: _footer(
       highRisk
-          ? const [_holdArm, _tapAnswer, _cancelHint]
-          : const [_holdFocus, _tapChoose, _backHint],
+          ? const [_swipeArm, _tapAnswer, _cancelHint]
+          : const [_swipeFocus, _tapChoose, _backHint],
     ),
     footerHints: 3,
     interactive: true,
@@ -690,8 +692,8 @@ GlassScene _choicePaged() {
       ),
     ],
     images: [_cursor(_m, listY, 4, 1)],
-    footer: _footer(const [_holdFocus, _tapChoose, _swipeMore, _backHint]),
-    footerHints: 4,
+    footer: _footer(const [_swipeFocus, _tapChoose, _backHint]),
+    footerHints: 3,
     interactive: true,
     cursorImageId: 'cursor',
   );
@@ -796,10 +798,10 @@ GlassScene decisionFrameScene({
   );
   final footer = _footer(
     highRisk
-        ? const [_holdArm, _tapAnswer, _cancelHint]
+        ? const [_swipeArm, _tapAnswer, _cancelHint]
         : paged
-        ? const [_holdFocus, _tapChoose, _swipeMore, _backHint]
-        : const [_holdFocus, _tapChoose, _backHint],
+        ? const [_swipeFocus, _tapChoose, _backHint]
+        : const [_swipeFocus, _tapChoose, _backHint],
   );
 
   if (inline) {
@@ -898,7 +900,7 @@ GlassScene decisionFrameScene({
       ),
     ],
     footer: footer,
-    footerHints: paged ? 4 : 3,
+    footerHints: 3,
     interactive: true,
     cursorImageId: 'cursor',
   );
@@ -927,8 +929,8 @@ GlassScene _historyList() {
       ),
     ],
     images: [_cursor(_m, listY, 4, 1)],
-    footer: _footer(const [_holdFocus, _tapOpen, _swipeMore, _backHint]),
-    footerHints: 4,
+    footer: _footer(const [_swipeFocus, _tapOpen, _backHint]),
+    footerHints: 3,
     interactive: true,
     cursorImageId: 'cursor',
   );
@@ -982,8 +984,8 @@ GlassScene _headerBadgeFooter() {
         eventCapture: true,
       ),
     ],
-    footer: _footer(const [_tapSelect, _holdFocus, _backHint, _swipeMore]),
-    footerHints: 4,
+    footer: _footer(const [_tapSelect, _swipeFocus, _backHint]),
+    footerHints: 3,
     interactive: true,
   );
 }
@@ -1511,8 +1513,8 @@ GlassScene _listWithFooter() {
         eventCapture: true,
       ),
     ],
-    footer: _footer(const [_holdFocus, _tapOpen, _swipeMore, _backHint]),
-    footerHints: 4,
+    footer: _footer(const [_swipeFocus, _tapOpen, _backHint]),
+    footerHints: 3,
     interactive: true,
     cursorImageId: 'queue-column',
   );

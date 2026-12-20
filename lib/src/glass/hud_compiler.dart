@@ -183,7 +183,10 @@ final class HudCompiler {
       }
     }
 
-    // Gesture bindings (design system §6 v3.1: tap = select, hold = focus,
+    // Gesture bindings (design system §6 v3.4: tap = select, swipe = focus,
+    // double-tap = back; hold is reserved for a future menu, so G2 sets
+    // holdGestures false and takes the swipe branch below. Historic v3.1:
+    // tap = select, hold = focus,
     // double-tap = back, swipe = pages). Element-scoped bindings take
     // resolution priority over global ones (see PageLayout.resolve).
     //

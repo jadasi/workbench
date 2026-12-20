@@ -765,6 +765,20 @@ void main() {
       expect(decisions.single.confirmed, isTrue);
     });
 
+    test('two swipes stamp the armed state for the cursor ring', () async {
+      // Hold is reserved for a future menu (owner, 2026-12-20): the swipe
+      // streak arms, and pixel drivers draw the armed cursor from the
+      // layout. One swipe never shows armed.
+      arbiter.submit(confirmDoc(risk: HudRisk.high));
+      await pump();
+      arbiter.onGesture(swipeDown());
+      await pump();
+      expect(arbiter.currentLayout?.armedDecisionId, isNull);
+      arbiter.onGesture(swipeDown());
+      await pump();
+      expect(arbiter.currentLayout?.armedDecisionId, 'decision-9');
+    });
+
     test('an ignored tap breaks the swipe streak', () async {
       arbiter.submit(confirmDoc(risk: HudRisk.high));
       await pump();

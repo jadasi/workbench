@@ -48,7 +48,10 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     bitmaps: true,
     listContainers: false,
     choiceGestures: true,
-    holdGestures: true,
+    // Hold delivery is proven (B0b P9) but hold is reserved for a future
+    // contextual or quick menu (owner, 2026-12-20): it is redundant with
+    // swipe and slower. Swipe moves focus; two swipes arm high risk.
+    holdGestures: false,
     paging: true,
     color: false,
     leaseEnforcement: true,
