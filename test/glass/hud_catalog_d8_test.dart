@@ -1,5 +1,5 @@
-// Phase D8 catalog (contract revision 10): the gauge, timeline, daystrip, and
-// qr figures and the multi-select choice, through wire parsing and limits,
+// Phase D8 catalog (contract revision 10): the gauge, timeline, and daystrip
+// figures and the multi-select choice, through wire parsing and limits,
 // round trips, the compiler's text fallbacks, and lint.
 import 'dart:convert';
 
@@ -55,12 +55,13 @@ PageLayout _compile(HudDocument document) =>
     );
 
 void main() {
-  test('contract revision is 10 and the catalog lists the new figures', () {
-    expect(hudContractRevision, 10);
+  test('the catalog lists the new figures and no longer has qr', () {
+    expect(hudContractRevision, greaterThanOrEqualTo(10));
     expect(
       hudWireComponentTypes,
-      containsAll(<String>['gauge', 'timeline', 'daystrip', 'qr']),
+      containsAll(<String>['gauge', 'timeline', 'daystrip']),
     );
+    expect(hudWireComponentTypes, isNot(contains('qr')));
   });
 
   group('gauge', () {
@@ -213,32 +214,8 @@ void main() {
     });
   });
 
-  group('qr', () {
-    test('parses and compiles with the payload as the fallback', () {
-      final document = _parse(
-        _block('q', 'qr', {'data': 'https://example.invalid/a'}),
-      );
-      final element = _compile(document).elementById('q')!;
-      expect(element.kind, LayoutElementKind.qr);
-      expect(element.figure!.qrData, 'https://example.invalid/a');
-      expect(element.text, 'QR: https://example.invalid/a');
-    });
-
-    test('limits: non-empty and at most 213 UTF-8 bytes', () {
-      _rejects(_block('q', 'qr', {'data': ''}));
-      expect(
-        () => _parse(_block('q', 'qr', {'data': 'a' * 213})),
-        returnsNormally,
-      );
-      _rejects(_block('q', 'qr', {'data': 'a' * 214}), '213');
-      // Bytes, not characters: 72 three-byte characters are 216 bytes.
-      _rejects(_block('q', 'qr', {'data': '€' * 72}), '216');
-      _rejects(_block('q', 'qr', {'data': 'x', 'label': 'Scan'}), 'label');
-    });
-  });
-
   group('lint', () {
-    test('FIGURE_DENSITY: timeline labels, daystrip lanes, dense qr', () {
+    test('FIGURE_DENSITY: timeline labels and daystrip lanes', () {
       HudLintReport lint(Map<String, dynamic> block) =>
           lintDocument(_parse(block));
       final crowded = lint(
@@ -260,9 +237,6 @@ void main() {
         }),
       );
       expect(stacked.findings.single.code, HudLintCode.figureDensity);
-      final dense = lint(_block('q', 'qr', {'data': 'a' * 63}));
-      expect(dense.findings.single.code, HudLintCode.figureDensity);
-      expect(lint(_block('q', 'qr', {'data': 'a' * 62})).findings, isEmpty);
       expect(
         lint(
           _block('tl', 'timeline', {

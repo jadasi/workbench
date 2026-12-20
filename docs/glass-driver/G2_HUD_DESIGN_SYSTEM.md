@@ -1,9 +1,12 @@
 # G2 HUD design system (SCREAMING_SNAKE_CASE)
 
 STATUS: v3.4 — owner-approved (2026-12-20); D8 (2026-12-20, contract
-revision 10) implemented the `gauge`, `timeline`, `daystrip`, and `qr`
-rows of §5.2, the multi-select decision, and `bind` on `stat`, all inside
-the v3.4 rules and pending the owner's golden review. C3 finalized the tokens (v3.3);
+revision 10) implemented the `gauge`, `timeline`, and `daystrip` rows of
+§5.2, the multi-select decision, and `bind` on `stat`, all inside the v3.4
+rules and pending the owner's golden review. Contract revision 11
+(2026-12-20) removed `qr` after the hardware check (a code inside the lens
+cannot be scanned by anyone) and added links: a `list` row with a `url`
+opens on the phone. C3 finalized the tokens (v3.3);
 v3.4 takes hold out of the input model (§6): tap = select, swipe = focus,
 double-tap = back, and hold is reserved for a future menu. v3.1 was
 owner-approved (2026-12-17); v3.2 added decision receipts and reachable
@@ -252,7 +255,7 @@ plus brightness, never colour alone.
 | `status` | `items[{icon, label, state}]` | State = glyph + brightness (`HudStatusState`) |
 | `badge` | `count` or `label` | Inline in the header |
 | `progress` | `value 0–1`, `label?` | Text bar with `━─`; promoted to raster when in a tile |
-| `list` | `items[{id, label}]` (≤20, ≤63 B) | Firmware list; selection via firmware |
+| `list` | `items[{id, label, url?}]` (≤20, ≤63 B) | Firmware list; selection via firmware. A row with a `url` is a link (contract revision 11): selecting it posts an "Open on phone" notification that opens the address in the phone browser on tap. The glasses never show or fetch the address. `link {url, label?}` is the one-row shorthand |
 | `footer` | `hints[{gesture, label}]` | Auto-generated from available actions if omitted |
 
 Mapping to Phase A blocks: `text`→`HudTextBlock`, `kv`→`HudKeyValueBlock`,
@@ -277,7 +280,6 @@ budget is exhausted.
 | `gauge` | `value`, `min`, `max`, `thresholds?`, `label?`, `unit?` | D8, contract revision 10 (implemented). Outlined track filled to the value, threshold ticks that notch the fill, reading above, range ends below; a reading at the last threshold adds the warning icon so state never rides on brightness alone |
 | `timeline` | `events[{t, label, emphasis}]`, `window`, `now?`, `startLabel?`, `endLabel?` | D8, contract revision 10 (implemented). Discs on a 2 px rule axis (size and level by emphasis), labels alternate above and below, dotted `now` line; a colliding label is dropped, its marker stays |
 | `daystrip` | `range[startHour, endHour]`, `blocks[{start, end, label, emphasis}]`, `now?` | D8, contract revision 10 (implemented). Outlined blocks in up to three lanes (focus block gets a heavy outline), hour axis with ticks, dotted `now` line |
-| `qr` | `data` | D8, contract revision 10 (implemented). Byte mode, level M, versions 1 to 10 (213 bytes); a primary-level field with unlit dark modules (scanners expect dark on light), modules at least 2 px, never dithered. The one deliberate exception to "outline, don't fill" in §2.3; lit area stays well under the 15 % budget |
 | `image` | `src` (PNG/JPEG data URI), `alt`, `fit` | C2, contract revision 6; dithered; lint marks it unstyled (`IMAGE_UNSTYLED`). Limits and rejection codes: `PHASE_B_WIRE_FORMAT.md` |
 
 Multiple series are separated by intensity (`primary`, `secondary`, `rule`)

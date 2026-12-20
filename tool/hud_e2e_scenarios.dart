@@ -334,8 +334,9 @@ Map<String, Object?> chartsRenderJson({
   };
 }
 
-/// A QR figure with a synthetic payload (contract revision 10).
-Map<String, Object?> qrRenderJson({
+/// A link the wearer can open on the phone (contract revision 11), with a
+/// synthetic address.
+Map<String, Object?> linkRenderJson({
   String documentId = 'charts-doc',
   int revision = 1,
 }) {
@@ -346,12 +347,20 @@ Map<String, Object?> qrRenderJson({
     'doc': <String, Object?>{
       'documentId': documentId,
       'revision': revision,
-      'title': 'Link',
+      'title': 'Release notes',
       'blocks': <Map<String, Object>>[
         <String, Object>{
-          'id': 'code',
-          'type': 'qr',
-          'props': <String, Object>{'data': 'https://example.invalid/hud'},
+          'id': 'summary',
+          'type': 'text',
+          'props': <String, Object>{'text': 'Build 41 shipped. Notes are ready.'},
+        },
+        <String, Object>{
+          'id': 'notes',
+          'type': 'link',
+          'props': <String, Object>{
+            'url': 'https://example.com/',
+            'label': 'Open notes on phone',
+          },
         },
       ],
     },
@@ -719,11 +728,12 @@ List<HudScenarioStep>? hudScenarioScript(
       ];
     case 'charts':
       // D8 figures on hardware: a gauge, timeline and day strip; the same
-      // document then becomes a QR code; then a multi-select decision.
+      // document then becomes a link to open on the phone (revision 11);
+      // then a multi-select decision.
       // Spread the steps with MOCK_HUD_STEP_MS=20000 to look at each.
       return <HudScenarioStep>[
         HudScenarioStep(0, chartsRenderJson(revision: r + 1)),
-        HudScenarioStep(1, qrRenderJson(revision: r + 2)),
+        HudScenarioStep(1, linkRenderJson(revision: r + 2)),
         HudScenarioStep(2, clearJson('charts-doc')),
         HudScenarioStep(
           2,
@@ -733,6 +743,12 @@ List<HudScenarioStep>? hudScenarioScript(
             ttlSeconds: decisionTtlSeconds,
           ),
         ),
+      ];
+    case 'link':
+      // Contract revision 11: a link the wearer opens on the phone. Tap it
+      // on the glasses, then tap the phone notification.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, linkRenderJson(revision: r + 1)),
       ];
     case 'image':
       // C2: an agent picture as image containers, then [liveTicks] in-place

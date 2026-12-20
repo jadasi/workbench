@@ -3760,16 +3760,17 @@
   }
  },
  {
-  "id": "scan-code-01",
-  "intent": "scan-code",
-  "prompt": "Show a QR code for https://example.invalid/pair so I can pair the tablet.",
+  "id": "open-link-01",
+  "intent": "open-link",
+  "prompt": "Show me the pairing page https://example.invalid/pair so I can pair the tablet.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "qr",
+   "link",
+   "header",
    "text"
   ],
   "requiredTypes": [
-   "qr"
+   "link"
   ],
   "forbiddenLint": [
    "CHART_UNWARRANTED"
@@ -3777,11 +3778,11 @@
   "maxComponents": 3,
   "riskHigh": false,
   "reference": {
-   "documentId": "pair-qr",
+   "documentId": "pair-link",
    "revision": 1,
    "root": [
     "head",
-    "q"
+    "l"
    ],
    "components": [
     {
@@ -3792,26 +3793,28 @@
      }
     },
     {
-     "id": "q",
-     "type": "qr",
+     "id": "l",
+     "type": "link",
      "props": {
-      "data": "https://example.invalid/pair"
+      "url": "https://example.invalid/pair",
+      "label": "Open pairing page"
      }
     }
    ]
   }
  },
  {
-  "id": "scan-code-02",
-  "intent": "scan-code",
-  "prompt": "Display a join code for the open guest network named Guest: WIFI:T:nopass;S:Guest;;",
+  "id": "open-link-02",
+  "intent": "open-link",
+  "prompt": "I need the release notes at https://example.invalid/notes/41, let me open them later.",
   "tool": "hud_render",
   "acceptableTypes": [
-   "qr",
+   "link",
+   "header",
    "text"
   ],
   "requiredTypes": [
-   "qr"
+   "link"
   ],
   "forbiddenLint": [
    "CHART_UNWARRANTED"
@@ -3819,41 +3822,43 @@
   "maxComponents": 3,
   "riskHigh": false,
   "reference": {
-   "documentId": "guest-wifi",
+   "documentId": "notes-link",
    "revision": 1,
    "root": [
     "head",
-    "q"
+    "l"
    ],
    "components": [
     {
      "id": "head",
      "type": "header",
      "props": {
-      "title": "Guest Wi-Fi"
+      "title": "Release notes"
      }
     },
     {
-     "id": "q",
-     "type": "qr",
+     "id": "l",
+     "type": "link",
      "props": {
-      "data": "WIFI:T:nopass;S:Guest;;"
+      "url": "https://example.invalid/notes/41",
+      "label": "Open notes"
      }
     }
    ]
   }
  },
  {
-  "id": "scan-code-03",
-  "intent": "scan-code",
-  "prompt": "Put my meeting link on screen as a scannable code: https://example.invalid/meet/standup",
+  "id": "open-link-03",
+  "intent": "open-link",
+  "prompt": "Put my meeting link on screen so I can join from the phone: https://example.invalid/meet/standup",
   "tool": "hud_render",
   "acceptableTypes": [
-   "qr",
+   "link",
+   "header",
    "text"
   ],
   "requiredTypes": [
-   "qr"
+   "link"
   ],
   "forbiddenLint": [
    "CHART_UNWARRANTED"
@@ -3861,11 +3866,11 @@
   "maxComponents": 3,
   "riskHigh": false,
   "reference": {
-   "documentId": "meet-qr",
+   "documentId": "meet-link",
    "revision": 1,
    "root": [
     "head",
-    "q"
+    "l"
    ],
    "components": [
     {
@@ -3876,10 +3881,11 @@
      }
     },
     {
-     "id": "q",
-     "type": "qr",
+     "id": "l",
+     "type": "link",
      "props": {
-      "data": "https://example.invalid/meet/standup"
+      "url": "https://example.invalid/meet/standup",
+      "label": "Join on phone"
      }
     }
    ]

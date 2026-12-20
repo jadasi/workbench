@@ -93,7 +93,6 @@ enum LayoutElementKind {
   gauge,
   timeline,
   daystrip,
-  qr,
 }
 
 /// One row inside a composite element (key/value pair, list item, choice
@@ -216,7 +215,7 @@ final class LayoutFigureSpan {
 }
 
 /// Figure data for `stat`, `spark`, `line`, `bar`, `gauge`, `timeline`,
-/// `daystrip`, and `qr` elements (design system §5.2, Tier 2).
+/// and `daystrip` elements (design system §5.2, Tier 2).
 ///
 /// The agent never draws: it supplies data and the chart kind, and the
 /// phone renders in house style. Drivers with image support rasterize these
@@ -246,7 +245,6 @@ final class LayoutFigureData {
     this.now,
     this.startLabel,
     this.endLabel,
-    this.qrData,
   });
 
   /// Shared caption (stat label, spark label, gauge label).
@@ -305,9 +303,6 @@ final class LayoutFigureData {
   final String? startLabel;
   final String? endLabel;
 
-  /// The payload of a `qr` figure.
-  final String? qrData;
-
   /// A copy with a new stat [value]; every other field is kept. Used to
   /// repaint a bound stat in place.
   LayoutFigureData withValue(String value) => LayoutFigureData(
@@ -332,7 +327,6 @@ final class LayoutFigureData {
     now: now,
     startLabel: startLabel,
     endLabel: endLabel,
-    qrData: qrData,
   );
 }
 

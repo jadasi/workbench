@@ -1,6 +1,6 @@
 // The Phase D8 figures on the page planner and the page preview: they take
-// image containers on the C2 path, the QR code never spends more than one
-// square container, and the preview shows exactly what the glasses get.
+// image containers on the C2 path, and the preview shows exactly what the
+// glasses get.
 import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/g2_page_plan.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_compiler.dart';
@@ -46,11 +46,9 @@ HudDaystripBlock daystrip() => HudDaystripBlock(
   ],
 );
 
-HudQrBlock qr() => HudQrBlock(elementId: id('q'), data: 'https://example.invalid/p');
-
 void main() {
   test('each new figure takes an image container, not the text path', () {
-    for (final block in <HudBlock>[gauge(), timeline(), daystrip(), qr()]) {
+    for (final block in <HudBlock>[gauge(), timeline(), daystrip()]) {
       final layout = compile(<HudBlock>[
         block,
         HudTextBlock(elementId: id('note'), text: 'beside'),
@@ -65,23 +63,7 @@ void main() {
         plan!.images.map((i) => i.element.elementId),
         contains(block.elementId.value),
       );
-      // The figure's words are the fallback only: no text container repeats
-      // them.
-      expect(
-        plan.texts.map((t) => t.content).join('\n'),
-        isNot(contains('QR:')),
-      );
     }
-  });
-
-  test('a QR code is a square container however wide its cell is', () {
-    final layout = compile(<HudBlock>[qr()]);
-    expect(layout.elementById('q')!.rect.columnSpan, greaterThan(20));
-    final plan = planG2Page(layout, pageIndex: 0, profile: g2DriverProfile)!;
-    expect(plan.images, hasLength(1));
-    final container = plan.images.single.container;
-    expect(container.width, container.height);
-    expect(container.height, 128);
   });
 
   test('a full-width timeline splits across two containers like a line chart',
@@ -93,16 +75,6 @@ void main() {
     )!;
     expect(plan.images.length, 2);
     expect(plan.images.first.figureWidth, 576);
-  });
-
-  test('the largest payload still plans one square container', () {
-    final layout = compile(<HudBlock>[
-      HudQrBlock(elementId: id('q'), data: 'a' * 213),
-      HudTextBlock(elementId: id('t'), text: 'after'),
-    ]);
-    final plan = planG2Page(layout, pageIndex: 0, profile: g2DriverProfile);
-    expect(plan, isNotNull);
-    expect(plan!.images.single.container.width, 128);
   });
 
   test('the preview is the glasses plan, deterministically', () {
@@ -122,9 +94,8 @@ void main() {
   });
 
   test('a text-only profile renders the compiled text fallbacks', () {
-    final layout = compile(<HudBlock>[gauge(), qr()]);
+    final layout = compile(<HudBlock>[gauge()]);
     expect(layout.elementById('g')!.text, 'CPU: 72 % (0-100)');
-    expect(layout.elementById('q')!.text, startsWith('QR: '));
     expect(g2ElementTextLines(layout.elementById('g')!), <String>[
       'CPU: 72 % (0-100)',
     ]);

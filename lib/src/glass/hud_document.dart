@@ -191,11 +191,29 @@ final class HudProgressBlock extends HudBlock {
 }
 
 /// One row inside a [HudListBlock].
+///
+/// A row with a [url] is a link (contract revision 11): selecting it on the
+/// glasses posts a phone notification that opens [url] in the browser. The
+/// glasses never fetch or show the address itself.
 final class HudListItem {
-  const HudListItem({required this.itemId, required this.text});
+  const HudListItem({required this.itemId, required this.text, this.url});
 
   final HudElementId itemId;
   final String text;
+
+  /// An `https` or `http` address, at most [HudDocument.maximumLinkUrlBytes]
+  /// UTF-8 bytes. Null for an ordinary row.
+  final String? url;
+}
+
+/// True when [url] is an absolute `https` or `http` address with a host and
+/// no credentials: the only links the phone will open.
+bool isHudLinkUrl(String url) {
+  final uri = Uri.tryParse(url);
+  return uri != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
 }
 
 final class HudListBlock extends HudBlock {
@@ -597,16 +615,6 @@ final class HudDaystripBlock extends HudBlock {
   final double? now;
 }
 
-/// A QR code for the wearer to scan with a phone (design system §5.2,
-/// Phase D8). Byte mode, error correction M, rendered as solid modules of at
-/// least 2 px, never dithered.
-final class HudQrBlock extends HudBlock {
-  const HudQrBlock({required super.elementId, required this.data});
-
-  /// The payload, at most [HudDocument.maximumQrBytes] UTF-8 bytes.
-  final String data;
-}
-
 /// A picture the wearer needs to see (design system §5.2, Tier 2 `image`).
 ///
 /// [source] holds validated PNG or JPEG bytes (never a URL: the phone does
@@ -799,9 +807,8 @@ final class HudDocument {
   /// Maximum characters in a timeline event or daystrip block label.
   static const int maximumFigureLabelCharacters = 24;
 
-  /// Maximum UTF-8 bytes in a [HudQrBlock] payload (QR version 10, level M,
-  /// byte mode).
-  static const int maximumQrBytes = 213;
+  /// Maximum UTF-8 bytes in a [HudListItem.url].
+  static const int maximumLinkUrlBytes = 2048;
 
   /// Maximum [HudImageBlock]s per document. A bound on the memory and
   /// transfer one document can ask for (each image may carry 256 KiB).
@@ -1136,6 +1143,21 @@ final class HudDocument {
             );
           }
           bytes += item.text.length;
+          final url = item.url;
+          if (url != null) {
+            if (utf8.encode(url).length > maximumLinkUrlBytes) {
+              throw HudValidationException(
+                'Link url of "${item.itemId.value}" is over '
+                '$maximumLinkUrlBytes UTF-8 bytes.',
+              );
+            }
+            if (!isHudLinkUrl(url)) {
+              throw HudValidationException(
+                'Link url of "${item.itemId.value}" must be an absolute '
+                'https or http address with no credentials.',
+              );
+            }
+          }
         }
         if (selectedItemId != null &&
             !items.any((item) => item.itemId == selectedItemId)) {
@@ -1301,19 +1323,6 @@ final class HudDocument {
         bytes += _validateTimeline(block);
       case HudDaystripBlock():
         bytes += _validateDaystrip(block);
-      case HudQrBlock(:final data):
-        if (data.isEmpty) {
-          throw HudValidationException(
-            'QR "${block.elementId.value}" has no data.',
-          );
-        }
-        final size = utf8.encode(data).length;
-        if (size > maximumQrBytes) {
-          throw HudValidationException(
-            'QR data is $size UTF-8 bytes; maximum is $maximumQrBytes.',
-          );
-        }
-        bytes += size;
       case HudBarBlock(:final bars):
         if (bars.isEmpty || bars.length > maximumBarEntries) {
           throw HudValidationException(

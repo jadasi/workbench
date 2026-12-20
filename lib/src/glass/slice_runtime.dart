@@ -57,8 +57,10 @@ final class GlassSliceRuntime {
     required bool Function(G2GestureEvent event) handleGesture,
     required SeedStatus Function() seedStatus,
     required void Function(String message) log,
+    void Function(String url, String label)? openOnPhone,
     DateTime Function()? clock,
   }) : _driver = driver,
+       _openOnPhone = openOnPhone,
        _handleGesture = handleGesture,
        _seedStatus = seedStatus,
        _log = log,
@@ -68,6 +70,7 @@ final class GlassSliceRuntime {
   final bool Function(G2GestureEvent event) _handleGesture;
   final SeedStatus Function() _seedStatus;
   final void Function(String message) _log;
+  final void Function(String url, String label)? _openOnPhone;
   final DateTime Function() _clock;
 
   DisplayArbiter? _arbiter;
@@ -93,6 +96,7 @@ final class GlassSliceRuntime {
       driver: _driver,
       homeBuilder: _buildSeed,
       onWarning: _log,
+      onOpenOnPhone: _openOnPhone,
       now: _clock,
     );
     _arbiter = arbiter;

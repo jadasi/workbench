@@ -37,6 +37,7 @@ import 'glass/hud_preferences.dart';
 import 'glass/hud_template_store.dart';
 import 'glass/slice_runtime.dart';
 import 'hud_shell_state.dart';
+import 'phone_link_notifier.dart';
 import 'protocol/g2_protocol.dart';
 import 'util/hex.dart';
 import 'startup/startup_state.dart';
@@ -201,6 +202,7 @@ base class WearableController extends ChangeNotifier
   late final AppRuntimeCoordinator _runtime;
   late final VoiceWebSocketConnections _voiceWebSocket;
   late final VoiceWebSocketHudBridge _hudBridge;
+  final PhoneLinkNotifier _phoneLinks = const PhoneLinkNotifier();
   late final HudShellState _hudShell;
   late final ConversationAnalysisService _conversationAnalysis;
   late final MossConversationArchive _mossConversations;
@@ -1710,6 +1712,7 @@ base class WearableController extends ChangeNotifier
         handleGesture: driver.handleGesture,
         seedStatus: _currentSeedStatus,
         log: (message) => addLog('Glass HUD', message),
+        openOnPhone: _openLinkOnPhone,
       );
       _sliceRuntime = runtime;
       unawaited(
@@ -1725,6 +1728,20 @@ base class WearableController extends ChangeNotifier
       _sliceRuntime = null;
       unawaited(_blankGlassesDisplay(runtime));
     }
+  }
+
+  /// A link row selected on the glasses: post the "Open on phone"
+  /// notification. Logs only the outcome, never the address or label.
+  void _openLinkOnPhone(String url, String label) {
+    unawaited(
+      _phoneLinks.notify(url: url, label: label).then((posted) {
+        addLog(
+          'Glass HUD',
+          posted ? 'link sent to phone' : 'link notification not posted',
+          isError: !posted,
+        );
+      }),
+    );
   }
 
   /// What the seed shows. `capturing` is true only while audio is actually

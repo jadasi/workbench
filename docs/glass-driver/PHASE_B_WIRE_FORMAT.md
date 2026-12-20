@@ -190,7 +190,7 @@ static `value`: the data model supplies it, and a stat with neither is
 | `keyValue` | `entries` (`{label, value}` objects) |
 | `status` | `label`, `state` |
 | `progress` | `fraction`, `label` |
-| `list` | `items` (`{itemId, text}`), `selectedItemId` |
+| `list` | `items` (`{itemId, text, url}`), `selectedItemId` |
 | `choice` | `prompt`, `options` (`{optionId, label}`), `selectedOptionId`, `decisionId`, `ttl`, `nonce`, `agent`, `multiple`, `minSelected`, `maxSelected`, `checkedOptionIds` |
 | `confirm` | `prompt`, `confirmLabel`, `cancelLabel`, `selectedOptionId`, `decisionId`, `risk`, `ttl`, `nonce`, `stakes`, `agent` |
 | `icon` | `iconId` |
@@ -205,7 +205,6 @@ static `value`: the data model supplies it, and a stat with neither is
 | `gauge` | `value`, `min`, `max`, `thresholds`, `label`, `unit` |
 | `timeline` | `events` (`{t, label, emphasis}`), `window`, `now`, `startLabel`, `endLabel` |
 | `daystrip` | `range`, `blocks` (`{start, end, label, emphasis}`), `now` |
-| `qr` | `data` |
 | `image` | `src`, `alt`, `fit` |
 | `stack` | `children` |
 | `row` | `split`, `children` |
@@ -214,14 +213,15 @@ static `value`: the data model supplies it, and a stat with neither is
 | `table` | `columns`, `rows` |
 | `checklist` | `items` (`{id, label, done}`), `title` |
 | `data` | `label`, `value`, `unit`, `delta`, `series`, `parts`, `ranking`, `lines`, `hint` |
+| `link` | `url`, `label` |
 
 Enums: `status.state` is `neutral|active|success|warning|critical`;
 `text.style` is `title|body|caption|mono`; `confirm.risk` is `low|high`
 (high risk requires hold-to-focus before a tap can answer).
 
-### `gauge`, `timeline`, `daystrip`, `qr` (contract revision 10)
+### `gauge`, `timeline`, `daystrip` (contract revision 10)
 
-Four Tier 2 figures on the C2 raster path. Each keeps a text fallback for
+Three Tier 2 figures on the C2 raster path. Each keeps a text fallback for
 text-only drivers and for a page whose four image containers are spent. All
 numbers are plain JSON numbers; the phone never formats times or time zones,
 so any readable label is the agent's own string. Labels are at most 24
@@ -232,17 +232,29 @@ characters with no control characters.
 | `gauge` | `value` (required), `min` (default 0), `max` (default 100), `thresholds` (ascending, strictly inside `(min, max)`, at most 4), `label`, `unit` | `min < max`; `value` outside the range is drawn clamped. A reading at or past the last threshold also shows a warning mark. Text fallback `label: value unit (min-max)` |
 | `timeline` | `events` (1 to 8 of `{t, label, emphasis?}`), `window` (`[start, end]`, `start < end`), `now`, `startLabel`, `endLabel` | `t` and `now` are in the window's unit, inside the window. `emphasis` is `primary` (default), `secondary`, or `focus`. Fallback: labels in time order, `(n)` |
 | `daystrip` | `range` (`[startHour, endHour]`, `0 <= start < end <= 24`), `blocks` (1 to 12 of `{start, end, label, emphasis?}`), `now` | Hours of the day, fractions allowed (9.5 is 09:30); every block lies inside the range. Overlapping blocks stack in up to 3 lanes. Fallback `H:MM Label, ...` |
-| `qr` | `data` (required, 1 to 213 UTF-8 bytes) | Byte mode, level M, versions 1 to 10. Painted as a lit field with unlit dark modules of at least 2 px, never dithered; the quiet zone shrinks from 4 modules to 2 before a module would drop below 2 px. Fallback `QR: <data>` |
 
 Limits appear in `ui.capabilities.limits` as `maxGaugeThresholds`,
-`maxTimelineEvents`, `maxDaystripBlocks`, `maxFigureLabelCharacters`, and
-`maxQrBytes`. Violations are `invalidDocument` (or `malformed` for a wrong
-type, `unknownProp` for an extra prop such as `qr.label`). Lint
-`FIGURE_DENSITY` (warning) fires for a timeline with more than 6 events, a
-daystrip that needs more than 3 lanes, and a `qr` payload over 62 bytes (its
-modules drop under 3 px). None of the four binds (`invalidBind`) and
-`ui.update` cannot patch them: re-render with a larger revision. A `qr` is
-sized to one square 128 px container; put words beside it with a `row`.
+`maxTimelineEvents`, `maxDaystripBlocks`, and `maxFigureLabelCharacters`.
+Violations are `invalidDocument` (or `malformed` for a wrong type,
+`unknownProp` for an extra prop). Lint `FIGURE_DENSITY` (warning) fires for
+a timeline with more than 6 events and a daystrip that needs more than 3
+lanes. None of the three binds (`invalidBind`) and `ui.update` cannot patch
+them: re-render with a larger revision. Revision 10 also had a `qr` figure;
+revision 11 removed it (an unknown type is now `unknownBlockType`).
+
+### Links (contract revision 11)
+
+A `list` item may carry `url`: an absolute `https` or `http` address with a
+host and no credentials, at most 2048 UTF-8 bytes (`maxLinkUrlBytes`). Any
+other scheme (`javascript:`, `file:`, `intent:`, `tel:`), a relative path,
+or embedded credentials is `invalidDocument`. When the wearer selects such
+a row, the phone posts an "Open on phone" notification titled with the row
+text; the address opens in the phone browser only when the wearer taps it.
+The glasses never show or fetch the address, and the phone never logs it.
+The owner still receives `ui.event` `open` with the row's `elementId`.
+
+`link {url, label?}` is shorthand for a one-row `list` with row id `open`
+and text `label` (default "Open on phone").
 
 ### Multi-select `choice` (contract revision 10)
 
@@ -502,12 +514,12 @@ agent sent, never the phone's scoped ids.
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 10,
+  "contractRevision": 11,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
-    "spark", "line", "bar", "gauge", "timeline", "daystrip", "qr", "image",
-    "stack", "row", "tiles", "card", "table", "checklist", "data"],
+    "spark", "line", "bar", "gauge", "timeline", "daystrip", "image",
+    "stack", "row", "tiles", "card", "table", "checklist", "data", "link"],
   "display": {
     "widthPx": 576,
     "heightPx": 288,
@@ -528,7 +540,7 @@ agent sent, never the phone's scoped ids.
     "maxTimelineEvents": 8,
     "maxDaystripBlocks": 12,
     "maxFigureLabelCharacters": 24,
-    "maxQrBytes": 213,
+    "maxLinkUrlBytes": 2048,
     "maxContainerDepth": 3,
     "maxImageBlocks": 4,
     "maxImageAltCharacters": 80,
@@ -867,7 +879,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (11 removed `qr` and added links: `url` on `list` items and the `link` shorthand; 10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 

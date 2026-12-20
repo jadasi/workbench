@@ -96,6 +96,22 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.opensourceglasses/workbench_links",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "notifyOpenLink" -> {
+                    val url = call.argument<String>("url")
+                    val label = call.argument<String>("label") ?: ""
+                    result.success(
+                        url != null &&
+                            PhoneLinkNotifications.post(applicationContext, url, label),
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "dev.opensourceglasses/workbench_microphone",
         ).setMethodCallHandler { call, result ->

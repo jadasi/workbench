@@ -1,5 +1,5 @@
-/// Painters for the Phase D8 figures `gauge`, `timeline`, `daystrip`, and
-/// `qr` (design system §5.2), called from `hud_figure_raster.dart`.
+/// Painters for the Phase D8 figures `gauge`, `timeline`, and `daystrip`
+/// (design system §5.2), called from `hud_figure_raster.dart`.
 ///
 /// Same house style as the C2 figures: tokens only, 4-bit intensity levels
 /// on a [HudCanvas], no dithering, outlines for emphasis, labels in the raster
@@ -9,11 +9,6 @@
 /// result depends only on the figure data and the size, so an unchanged
 /// figure can skip a resend.
 ///
-/// The `qr` figure is the one deliberate exception to "outline, don't fill":
-/// a code needs solid modules on a lit field to scan, so it is drawn as a
-/// primary-level field with unlit dark modules, never dithered, with modules
-/// of at least 2 px.
-///
 /// Pure Dart, no Flutter imports.
 library;
 
@@ -22,19 +17,12 @@ import 'page_layout.dart';
 import 'preview/hud_canvas.dart';
 import 'preview/hud_marks.dart';
 import 'preview/hud_type.dart';
-import 'qr_encoder.dart';
 
 const int _focus = HudTokens.intensityFocus;
 const int _primary = HudTokens.intensityPrimary;
 const int _secondary = HudTokens.intensitySecondary;
 const int _rule = HudTokens.intensityRule;
 const int _dot = HudTokens.textureDotMinPx;
-
-/// Smallest module size of a QR figure in pixels.
-const int hudQrMinModulePx = 2;
-
-/// Quiet-zone widths tried in order, in modules (the standard asks for 4).
-const List<int> _quietZones = <int>[4, 2];
 
 /// Runs [paint] clipped to [r], so a mark can never leave its container
 /// even when a label is wider than a narrow figure.
@@ -364,64 +352,4 @@ bool _paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) {
     }
   }
   return true;
-}
-
-// --- qr --------------------------------------------------------------------------------
-
-/// A QR code: a primary-level field (quiet zone included) with unlit dark
-/// modules, at the largest whole-pixel module size that fits (at least
-/// [hudQrMinModulePx]). Anchored at the top-left of the canvas.
-bool paintQr(HudCanvas c, PixelRect r, LayoutFigureData f) =>
-    _clipped(c, r, () => _paintQr(c, r, f));
-
-bool _paintQr(HudCanvas c, PixelRect r, LayoutFigureData f) {
-  final data = f.qrData;
-  if (data == null || data.isEmpty) {
-    return false;
-  }
-  final code = encodeQr(data);
-  if (code == null) {
-    return false;
-  }
-  final side = r.width < r.height ? r.width : r.height;
-  for (final quiet in _quietZones) {
-    final modules = code.size + 2 * quiet;
-    final module = side ~/ modules;
-    if (module < hudQrMinModulePx) {
-      continue;
-    }
-    c.fillRect(r.x, r.y, modules * module, modules * module, _primary);
-    for (var y = 0; y < code.size; y++) {
-      for (var x = 0; x < code.size; x++) {
-        if (code.isDark(x, y)) {
-          c.fillRect(
-            r.x + (quiet + x) * module,
-            r.y + (quiet + y) * module,
-            module,
-            module,
-            0,
-          );
-        }
-      }
-    }
-    return true;
-  }
-  return false;
-}
-
-/// Pixel side of the square a QR figure for [data] occupies at the largest
-/// legal module size inside [side] px, or null when it cannot be drawn.
-int? hudQrPixelSide(String data, int side) {
-  final code = encodeQr(data);
-  if (code == null) {
-    return null;
-  }
-  for (final quiet in _quietZones) {
-    final modules = code.size + 2 * quiet;
-    final module = side ~/ modules;
-    if (module >= hudQrMinModulePx) {
-      return modules * module;
-    }
-  }
-  return null;
 }

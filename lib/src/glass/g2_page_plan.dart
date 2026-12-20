@@ -2,7 +2,7 @@
 ///
 /// The text-only G2 path flattens a page into one full-screen text
 /// container. When a page holds Tier 2 figures (`stat`, `spark`, `line`,
-/// `bar`, `gauge`, `timeline`, `daystrip`, `qr`) or pictures (`image`) the planner instead lays the page out the
+/// `bar`, `gauge`, `timeline`, `daystrip`) or pictures (`image`) the planner instead lays the page out the
 /// way the reference gallery does: each one gets image containers at its
 /// cell rect, and the words around it go into text containers that never
 /// overlap an image (CALIBRATION.md P4: images composite opaque over text).
@@ -366,11 +366,6 @@ _Placed? _imageBox(LayoutElement element, int cellW, int cellH, int canvasW) {
   if (height > _maxImageHeight) {
     height = _maxImageHeight;
   }
-  // A QR code is square: its container never spends width it cannot use
-  // (and never a second image slot).
-  if (isFigure && element.kind == LayoutElementKind.qr && width > height) {
-    width = height;
-  }
   if (height < _minImageSide || width < _minImageSide) {
     return null;
   }
@@ -441,7 +436,6 @@ String _elementContentKey(LayoutElement element) {
     '${f.windowStart}|${f.windowEnd}|${f.now}',
     f.startLabel ?? '',
     f.endLabel ?? '',
-    f.qrData ?? '',
   ].join('|');
 }
 

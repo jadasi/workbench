@@ -343,8 +343,6 @@ final class _CompileRun {
       HudGaugeBlock() => 2,
       HudTimelineBlock() => 3,
       HudDaystripBlock() => 3,
-      // A QR code gets the full 128 px so its modules stay at 3 px or more.
-      HudQrBlock() => 4,
       // An image gets the full 128 px an image container can show.
       HudImageBlock() => 4,
       _ => 1,
@@ -1293,28 +1291,6 @@ final class _CompileRun {
               windowEnd: block.rangeEnd,
               now: block.now,
             ),
-          ),
-        );
-        cursor += figureRows;
-
-      case HudQrBlock():
-        final figureRows = _figureRows(block);
-        if (!reserve(figureRows)) {
-          break;
-        }
-        elements.add(
-          LayoutElement(
-            elementId: block.elementId.value,
-            kind: LayoutElementKind.qr,
-            rect: CellRect(
-              column: column,
-              row: cursor,
-              columnSpan: width,
-              rowSpan: figureRows,
-            ),
-            pageIndex: pageIndex,
-            text: _fitLine('QR: ${block.data}', width, metrics),
-            figure: LayoutFigureData(qrData: block.data),
           ),
         );
         cursor += figureRows;

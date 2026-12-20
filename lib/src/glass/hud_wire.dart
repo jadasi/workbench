@@ -689,6 +689,8 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
         return _expandChecklist(id, props);
       case 'data':
         return _expandData(id, props);
+      case 'link':
+        return _expandLink(id, props);
     }
     return switch (type) {
       'text' => HudTextBlock(
@@ -861,10 +863,6 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
         blocks: _parseEntryList(props, 'blocks', _parseDaystripEntry),
         now: props['now'] == null ? null : _requireDouble(props, 'now'),
       ),
-      'qr' => HudQrBlock(
-        elementId: HudElementId.parse(id),
-        data: _requireString(props, 'data'),
-      ),
       'image' => HudImageBlock(
         elementId: HudElementId.parse(id),
         source: _parseImageSource(props),
@@ -995,7 +993,6 @@ const Set<String> _timelineProps = {
   'endLabel',
 };
 const Set<String> _daystripProps = {'range', 'blocks', 'now'};
-const Set<String> _qrProps = {'data'};
 const Set<String> _imageProps = {'src', 'alt', 'fit'};
 const Set<String> _stackProps = {'children'};
 const Set<String> _rowProps = {'split', 'children'};
@@ -1003,6 +1000,7 @@ const Set<String> _tilesProps = {'children'};
 const Set<String> _cardProps = {'children', 'title'};
 const Set<String> _tableProps = {'columns', 'rows'};
 const Set<String> _checklistProps = {'items', 'title'};
+const Set<String> _linkProps = {'url', 'label'};
 const Set<String> _dataProps = {
   'label',
   'value',
@@ -1037,7 +1035,6 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   'gauge' => _gaugeProps,
   'timeline' => _timelineProps,
   'daystrip' => _daystripProps,
-  'qr' => _qrProps,
   'image' => _imageProps,
   'stack' => _stackProps,
   'row' => _rowProps,
@@ -1046,6 +1043,7 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   'table' => _tableProps,
   'checklist' => _checklistProps,
   'data' => _dataProps,
+  'link' => _linkProps,
   _ => null,
 };
 
@@ -1235,10 +1233,11 @@ HudKeyValueEntry _parseKeyValueEntry(Map<String, dynamic> entry) {
 }
 
 HudListItem _parseListItem(Map<String, dynamic> entry) {
-  _rejectUnknownKeys(entry, {'itemId', 'text'});
+  _rejectUnknownKeys(entry, {'itemId', 'text', 'url'});
   return HudListItem(
     itemId: HudElementId.parse(_requireString(entry, 'itemId')),
     text: _requireString(entry, 'text'),
+    url: _optionalString(entry, 'url'),
   );
 }
 
@@ -1607,7 +1606,11 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
       'props': {
         'items': [
           for (final item in block.items)
-            {'itemId': item.itemId.value, 'text': item.text},
+            {
+              'itemId': item.itemId.value,
+              'text': item.text,
+              'url': ?item.url,
+            },
         ],
         if (block.selectedItemId != null)
           'selectedItemId': block.selectedItemId!.value,
@@ -1781,11 +1784,6 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
         if (block.now != null) 'now': block.now,
       },
     },
-    HudQrBlock() => {
-      'id': id,
-      'type': 'qr',
-      'props': {'data': block.data},
-    },
     HudImageBlock() => {
       'id': id,
       'type': 'image',
@@ -1956,7 +1954,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 10;
+const int hudContractRevision = 11;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1981,7 +1979,6 @@ const List<String> hudWireComponentTypes = <String>[
   'gauge',
   'timeline',
   'daystrip',
-  'qr',
   'image',
   'stack',
   'row',
@@ -1990,6 +1987,7 @@ const List<String> hudWireComponentTypes = <String>[
   'table',
   'checklist',
   'data',
+  'link',
 ];
 
 /// Builds the outbound `ui.capabilities` envelope (Phase C0). The phone
@@ -2031,7 +2029,7 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxTimelineEvents': HudDocument.maximumTimelineEvents,
     'maxDaystripBlocks': HudDocument.maximumDaystripBlocks,
     'maxFigureLabelCharacters': HudDocument.maximumFigureLabelCharacters,
-    'maxQrBytes': HudDocument.maximumQrBytes,
+    'maxLinkUrlBytes': HudDocument.maximumLinkUrlBytes,
     'maxContainerDepth': HudDocument.maximumContainerDepth,
     'maxImageBlocks': HudDocument.maximumImageBlocks,
     'maxImageAltCharacters': HudDocument.maximumImageAltCharacters,
@@ -2261,6 +2259,22 @@ HudBlock _expandChecklist(String id, Map<String, dynamic> props) {
   return HudTextBlock(
     elementId: HudElementId.parse(id),
     text: [title == null ? summary : '$title · $summary', ...lines].join('\n'),
+  );
+}
+
+/// `link {url, label?}` (contract revision 11): a one-row list whose row
+/// opens [url] on the phone. Selecting it on the glasses posts a phone
+/// notification; tapping that opens the browser. The row reads [label], or
+/// "Open on phone". The row id is `open`, so `ui.event` reports
+/// `{kind: open, elementId: open}` on the link's document.
+HudBlock _expandLink(String id, Map<String, dynamic> props) {
+  final url = _requireString(props, 'url');
+  final label = _optionalString(props, 'label') ?? 'Open on phone';
+  return HudListBlock(
+    elementId: HudElementId.parse(id),
+    items: <HudListItem>[
+      HudListItem(itemId: HudElementId.parse('open'), text: label, url: url),
+    ],
   );
 }
 

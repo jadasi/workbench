@@ -1,5 +1,5 @@
 /// Rasterizes Tier 2 figures (`stat`, `spark`, `line`, `bar`, and the D8
-/// `gauge`, `timeline`, `daystrip`, `qr`) for G2 image containers (design
+/// `gauge`, `timeline`, `daystrip`) for G2 image containers (design
 /// system §5.2, Phases C2 and D8).
 ///
 /// The agent supplies data and a figure kind; the phone paints it in house
@@ -39,8 +39,7 @@ bool isRasterFigureKind(LayoutElementKind kind) => switch (kind) {
   LayoutElementKind.bar ||
   LayoutElementKind.gauge ||
   LayoutElementKind.timeline ||
-  LayoutElementKind.daystrip ||
-  LayoutElementKind.qr => true,
+  LayoutElementKind.daystrip => true,
   _ => false,
 };
 
@@ -69,7 +68,6 @@ Uint8List? rasterizeHudFigure({
     LayoutElementKind.gauge => paintGauge(canvas, area, figure),
     LayoutElementKind.timeline => paintTimeline(canvas, area, figure),
     LayoutElementKind.daystrip => paintDaystrip(canvas, area, figure),
-    LayoutElementKind.qr => paintQr(canvas, area, figure),
     _ => false,
   };
   return painted ? canvas.levels : null;

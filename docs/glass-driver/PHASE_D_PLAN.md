@@ -28,7 +28,22 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
 | D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
 | D7 — hold menu | Design proposed, owner decision pending | `HOLD_MENU_DESIGN.md`, gallery `hold_menu_*` scenes |
-| D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Pure-Dart QR encoder verified against an independent encoder. Hardware run pending (QR polarity and legibility, checkbox cursor) |
+| D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Hardware checked 2026-12-20: figures and multi-select good. Revision 11 removed `qr` (unscannable inside the lens) and added links that open on the phone |
+
+### Owner hardware check of D8 (2026-12-20) and revision 11
+
+The gauge, timeline, daystrip, and multi-select worked on the glasses
+(Alpha and Beta picked and delivered). The owner rejected `qr`: a code
+inside the lens cannot be scanned by the wearer or anyone else. Owner
+direction: any link or external resource gets an "open on phone" option
+that posts a phone notification whose tap opens the browser. Contract
+revision 11 removes `qr` (component, encoder, painter, lint, tests) and adds
+`url` on `list` items plus the `link {url, label?}` shorthand. Selecting a
+link row posts the notification (channel "Links from glasses"); nothing
+opens without the tap, only `https`/`http` addresses with a host and no
+credentials are accepted (checked in Dart and again in Kotlin), and the
+address and label are never logged. The owner still gets `ui.event` `open`.
+Decisions 4 and 5 below describe the removed `qr` and are kept as history.
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
@@ -410,7 +425,8 @@ extended: wire, catalog, decisions, tokens and lint, agent contract.
    whose text fallback no longer fits its row is a rejected-update warning.
    Other figures stay unpatchable.
 10. **Eval.** 16 new golden cases in five intents (`range-gauge`,
-    `time-axis`, `scan-code`, `multi-select`, `live-stat`).
+    `time-axis`, `scan-code`, `multi-select`, `live-stat`). Revision 11
+    replaced the three `scan-code` cases with `open-link`.
 11. **Not done:** new scene-gallery entries and goldens for the four
     figures and the multi-select frame (the owner approved the existing
     goldens, which do not change); a hardware run.

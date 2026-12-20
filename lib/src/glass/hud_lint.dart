@@ -18,8 +18,6 @@
 /// Pure Dart, no Flutter imports.
 library;
 
-import 'dart:convert';
-
 import '../protocol/g2_display_text.dart';
 import 'hud_document.dart';
 import 'hud_tokens.dart';
@@ -268,21 +266,6 @@ HudLintReport lintDocument(HudDocument document) {
             ),
           );
         }
-      case HudQrBlock(:final data):
-        final bytes = utf8.encode(data).length;
-        if (bytes > maximumQrBytesForScanning) {
-          findings.add(
-            HudLintFinding(
-              code: HudLintCode.figureDensity,
-              severity: HudLintSeverity.warning,
-              elementId: block.elementId.value,
-              message: 'QR payload is $bytes bytes; above '
-                  '$maximumQrBytesForScanning the modules shrink below 3 px '
-                  'and are hard to scan from glasses.',
-              fix: 'Send a shorter payload, for example a short link.',
-            ),
-          );
-        }
       case HudBarBlock(:final bars):
         if (bars.length < 2) {
           findings.add(_chartUnwarranted(block.elementId.value, 'Bar chart'));
@@ -441,7 +424,6 @@ List<String> _displayStrings(HudBlock block) => switch (block) {
       HudDaystripBlock() => [
           for (final entry in block.blocks) entry.label,
         ],
-      HudQrBlock() => const [],
       HudLineBlock() => [
           for (final lineSeries in block.series) lineSeries.name,
           if (block.xLabel != null) block.xLabel!,
@@ -488,10 +470,6 @@ const int maximumTimelineLabels = 6;
 
 /// Overlap lanes a daystrip draws (`FIGURE_DENSITY` above this).
 const int maximumDaystripLanes = 3;
-
-/// QR payload size above which modules fall under 3 px at the largest image
-/// container (QR version 4 holds 62 bytes at level M).
-const int maximumQrBytesForScanning = 62;
 
 /// Lanes [blocks] need when overlapping blocks stack, assigned greedily in
 /// start order (the same assignment the daystrip painter uses).

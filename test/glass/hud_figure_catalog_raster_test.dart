@@ -1,11 +1,10 @@
-// Phase D8 painters: gauge, timeline, daystrip, qr. Determinism, bounds at
-// every legal container size, no dithering, and the QR module grid.
+// Phase D8 painters: gauge, timeline, daystrip. Determinism, bounds at
+// every legal container size, and no dithering.
 import 'package:even_g2_r1_poc/src/glass/hud_figure_catalog_raster.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_figure_raster.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_tokens.dart';
 import 'package:even_g2_r1_poc/src/glass/page_layout.dart';
 import 'package:even_g2_r1_poc/src/glass/preview/hud_canvas.dart';
-import 'package:even_g2_r1_poc/src/glass/qr_encoder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _gauge = LayoutFigureData(
@@ -59,13 +58,11 @@ const _daystrip = LayoutFigureData(
   windowEnd: 18,
   now: 12,
 );
-const _qr = LayoutFigureData(qrData: 'https://example.invalid/pair');
 
 const _cases = <(LayoutElementKind, LayoutFigureData)>[
   (LayoutElementKind.gauge, _gauge),
   (LayoutElementKind.timeline, _timeline),
   (LayoutElementKind.daystrip, _daystrip),
-  (LayoutElementKind.qr, _qr),
 ];
 
 void main() {
@@ -121,10 +118,8 @@ void main() {
               paintGauge(canvas, rect, figure);
             case LayoutElementKind.timeline:
               paintTimeline(canvas, rect, figure);
-            case LayoutElementKind.daystrip:
-              paintDaystrip(canvas, rect, figure);
             default:
-              paintQr(canvas, rect, figure);
+              paintDaystrip(canvas, rect, figure);
           }
           for (var y = 0; y < canvas.height; y++) {
             for (var x = 0; x < canvas.width; x++) {
@@ -143,24 +138,6 @@ void main() {
   });
 
   test('too-small containers and undrawable data keep the text fallback', () {
-    expect(
-      rasterizeHudFigure(
-        kind: LayoutElementKind.qr,
-        figure: _qr,
-        width: 40,
-        height: 40,
-      ),
-      isNull,
-    );
-    expect(
-      rasterizeHudFigure(
-        kind: LayoutElementKind.qr,
-        figure: const LayoutFigureData(),
-        width: 128,
-        height: 128,
-      ),
-      isNull,
-    );
     expect(
       rasterizeHudFigure(
         kind: LayoutElementKind.gauge,
@@ -244,79 +221,6 @@ void main() {
           for (var x = 60; x < 140; x++) l[y * 288 + x],
       ].where((v) => v > 0).length;
       expect(topLit(hot), greaterThan(topLit(calm)));
-    });
-  });
-
-  group('qr', () {
-    test('solid two-level modules, no dithering, on the largest grid', () {
-      final code = encodeQr('https://example.invalid/pair')!;
-      final levels = rasterizeHudFigure(
-        kind: LayoutElementKind.qr,
-        figure: _qr,
-        width: 128,
-        height: 128,
-      )!;
-      expect(
-        levels.toSet(),
-        <int>{0, HudTokens.intensityPrimary},
-        reason: 'QR levels must be solid, never dithered',
-      );
-      // v3 is 29 modules; with a 4-module quiet zone that is 37 modules,
-      // 3 px each in 128 px.
-      const quiet = 4;
-      final module = 128 ~/ (code.size + 2 * quiet);
-      expect(module, greaterThanOrEqualTo(hudQrMinModulePx));
-      for (var y = 0; y < code.size; y++) {
-        for (var x = 0; x < code.size; x++) {
-          // Every pixel of a module has the module's colour.
-          final expected = code.isDark(x, y) ? 0 : HudTokens.intensityPrimary;
-          for (var dy = 0; dy < module; dy++) {
-            for (var dx = 0; dx < module; dx++) {
-              final px = (quiet + x) * module + dx;
-              final py = (quiet + y) * module + dy;
-              expect(levels[py * 128 + px], expected, reason: '($x,$y)');
-            }
-          }
-        }
-      }
-      // The quiet zone is lit.
-      expect(levels[0], HudTokens.intensityPrimary);
-    });
-
-    test('modules never fall below 2 px; the quiet zone gives way first', () {
-      // Version 9 (53 modules) in 128 px: 4-module quiet = 61 -> 2 px;
-      // version 10 (57): 65 modules -> 1 px, so a 2-module quiet zone.
-      final v10 = 'a' * 213;
-      expect(encodeQr(v10)!.version, 10);
-      final side = hudQrPixelSide(v10, 128);
-      expect(side, isNotNull);
-      expect(side, (57 + 4) * 2);
-      expect(hudQrPixelSide(v10, 100), isNull);
-      expect(
-        rasterizeHudFigure(
-          kind: LayoutElementKind.qr,
-          figure: LayoutFigureData(qrData: v10),
-          width: 100,
-          height: 100,
-        ),
-        isNull,
-      );
-      for (var length = 1; length <= 213; length += 7) {
-        final data = 'q' * length;
-        final px = hudQrPixelSide(data, 128);
-        expect(px, isNotNull, reason: '$length bytes');
-        final code = encodeQr(data)!;
-        expect(px! ~/ (code.size + 4), greaterThanOrEqualTo(hudQrMinModulePx));
-      }
-    });
-
-    test('lit area stays inside the screen budget', () {
-      final canvas = HudCanvas();
-      paintQr(canvas, const PixelRect(0, 0, 128, 128), _qr);
-      expect(
-        canvas.litFraction(),
-        lessThan(HudTokens.litBudgetTarget),
-      );
     });
   });
 }

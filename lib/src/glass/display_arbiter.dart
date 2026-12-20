@@ -261,6 +261,7 @@ final class DisplayArbiter implements HudSurface {
     this.fallbackDocument,
     this.homeBuilder,
     this.onWarning,
+    this.onOpenOnPhone,
     this.receiptHold = const Duration(seconds: 2),
     DateTime Function()? now,
   }) : compiler = compiler ?? HudCompiler(profile: driver.profile),
@@ -289,6 +290,11 @@ final class DisplayArbiter implements HudSurface {
   /// duplicates). Wire to structured logging above; never contains document
   /// content beyond ids.
   final void Function(String message)? onWarning;
+
+  /// Opens a link row's url on the phone (contract revision 11). Called
+  /// with the url and the row text when the wearer selects a list row that
+  /// has a url; the `ui.event` `open` is still sent to the owner.
+  final void Function(String url, String label)? onOpenOnPhone;
 
   /// How long a final answer receipt ("Go · sent", "Go · not delivered")
   /// stays before the surface falls back.
@@ -1254,6 +1260,27 @@ final class DisplayArbiter implements HudSurface {
     );
   }
 
+  /// A list row with a url is a link (contract revision 11): hand the
+  /// address to the phone, which posts a notification that opens it. The
+  /// warning log names neither the url nor the row text.
+  void _openLinkOnPhone(String listElementId, String itemId) {
+    final document = _currentDocument;
+    final open = onOpenOnPhone;
+    if (document == null || open == null) {
+      return;
+    }
+    final block = _findBlock(document.blocks, listElementId);
+    if (block is! HudListBlock) {
+      return;
+    }
+    for (final item in block.items) {
+      if (item.itemId.value == itemId && item.url != null) {
+        open(item.url!, item.text);
+        return;
+      }
+    }
+  }
+
   void _selectFocused(PageLayout layout, GestureResolution resolution) {
     final interactive = _findInteractive(layout);
     if (interactive == null) {
@@ -1266,6 +1293,7 @@ final class DisplayArbiter implements HudSurface {
       // opened it (`ui.event`, contract revision 8) and let the agent
       // decide what that means.
       if (choiceId != null) {
+        _openLinkOnPhone(interactive.elementId, choiceId);
         _emitEvent(_currentDocument?.documentId, 'open', elementId: choiceId);
       }
       return;

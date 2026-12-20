@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 10 (2026-12-20). This is the agent-facing guide to
+STATUS: contract revision 11 (2026-12-20). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -134,7 +134,9 @@ Work down this list and stop at the first match.
     with `thresholds` for the lines that matter.
 12. **Events on a time axis?** Use `timeline`. **Calendar blocks across a
     day?** Use `daystrip`.
-13. **Something the wearer should scan?** Use `qr`.
+13. **A web page or other link?** Use `link`. The wearer selects it and
+    the phone offers to open the address. Never paste a URL as text: the
+    wearer cannot click it.
 14. **A picture the wearer needs to see?** Use `image`, only when you were
     given the picture. See Pictures. Never use it for data.
 15. **Anything else?** Use `text`. Plain text is a good answer.
@@ -199,7 +201,7 @@ degraded, and the lint finding tells you which.
 | `checklist` | Showing plan or task progress | You need the wearer to tick items | `items` `[{id, label, done}]` (≤20), `title` |
 | `status` | The state of one thing | The state is already shown | `label`, `state` |
 | `progress` | A fraction complete | Steps matter more than the fraction (use `checklist`) | `fraction` 0–1, `label` |
-| `list` | A list the wearer scrolls | Values change every second | `items` `[{itemId, text}]` |
+| `list` | A list the wearer scrolls | Values change every second | `items` `[{itemId, text, url?}]`; a row with a `url` opens on the phone when selected |
 | `header` | Row 0 title | More than once per screen | `title`, `statusIconIds`, `agent` |
 | `footer` | Gesture hints, source, freshness | The screen has no gestures and no source | `hints` `[{gesture, label}]` |
 | `badge` | A count | The count is the main content (use `data`) | `count`, `label` |
@@ -207,7 +209,7 @@ degraded, and the lint finding tells you which.
 | `gauge` | One value against a known range | You have no range (use `stat`) or want a trend | `value`, `min` (0), `max` (100), `thresholds` (≤4, ascending, inside the range), `label`, `unit`; a value outside the range draws clamped |
 | `timeline` | A few events on one time axis | More than six events, or a trend (use `line`) | `events` `[{t, label, emphasis?}]` (1–8, labels ≤24 characters), `window` `[start, end]`, `now`, `startLabel`, `endLabel`; `t` and `now` in the window's unit, inside it |
 | `daystrip` | Calendar blocks across a day | A list of events without durations (use `table`) | `range` `[startHour, endHour]` within 0–24, `blocks` `[{start, end, label, emphasis?}]` (1–12, hours of the day, inside the range), `now`; three overlap lanes at most |
-| `qr` | The wearer should scan a link or code | The payload is long or secret; it needs words (put a `text` beside it in a `row`) | `data` (≤213 UTF-8 bytes; above 62 is hard to scan and lints) |
+| `link` | A page the wearer may want to open on the phone | The address is the content (say what it is instead) | `url` (absolute `https` or `http`, no credentials, ≤2048 bytes), `label` (default "Open on phone"); expands to a one-row `list` whose row id is `open` |
 | `image` | The wearer needs to see a picture you were given | Showing data (use `data`), decoration, or you have no picture | `src` (`data:image/png;base64,…` or `data:image/jpeg;base64,…`, ≤256 KiB, ≤4,000,000 px, ≤4096 px a side), `alt` (required, ≤80 characters), `fit` (`contain` default or `cover`); ≤4 per document |
 | `stack`, `row`, `tiles`, `card` | A real layout need | Decoration | `row` has 2 children and a `split`; `tiles` has 1–4 |
 
@@ -304,16 +306,18 @@ or `stat` only if a number matters:
 ]
 ```
 
-**A code to scan.** Put the `qr` beside the words in a `row`; the `qr`
-takes a square 128 px, so a third-width column is plenty:
+**A link.** Say what the page is in words and add a `link`. Selecting it
+posts a phone notification; the page opens when the wearer taps that. You
+still get `ui.event` `open` with `elementId` `open`:
 
 ```json
 [
-  {"id": "r", "type": "row", "props": {"split": "third"}, "children": ["code", "words"]},
-  {"id": "code", "type": "qr", "props": {"data": "https://example.invalid/pair"}},
-  {"id": "words", "type": "text", "props": {"text": "Scan to pair the tablet"}}
+  {"id": "words", "type": "text", "props": {"text": "Pairing page for the tablet"}},
+  {"id": "pair", "type": "link", "props": {"url": "https://example.invalid/pair", "label": "Open pairing page"}}
 ]
 ```
+
+Several links go in one `list`, each row with its own `url`.
 
 **Single number with context.** Use `data` with `value`, `unit`, `label`,
 and `delta`, for example 41 % CPU, "+3".
