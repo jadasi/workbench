@@ -148,6 +148,36 @@ The catalog grows from use, not guesswork.
    promotion bumps the contract revision.
 4. Lint gates promotion, and goldens cover every promoted template.
 
+### How the phone implements this (Phase D5, contract revision 9)
+
+- **Telemetry** (`lib/src/glass/hud_telemetry.dart`): app-private counters
+  per contract revision, at most four revisions kept. Component types and
+  lint codes come from the closed catalogs; the only free-form key is a
+  template name, capped at 64 distinct names per revision (more count as
+  overflow). Events are `degraded`, `rejected`, and `templateDisabled`.
+  `CHART_UNWARRANTED` is counted from the document-level lint at render.
+  Counters saturate and are written at most every 10 s.
+- **Candidates**: a template rendered in at least three distinct sessions.
+  A session is one live HUD session of an endpoint (a fresh, not resumed,
+  `connection.ready`, or a new arbiter, starts a new one); the session
+  identity is never stored, only the per-template count. Counters are
+  per revision, so a contract revision bump restarts the count.
+  Telemetry is keyed by template name only, never by endpoint, so when two
+  endpoints own the same name they count together and the export picks the
+  highest version.
+- **Tools page**: the "Template candidates" section lists each candidate
+  that the phone still holds, with its session and render counts and an
+  **Export candidate** button. Export needs a selected shared folder.
+- **Export** writes `workbench-template-candidate-<name>.json`
+  (`{version, kind, contractRevision, name, templateVersion, params,
+  body}`): body and params only, never data, never an endpoint id.
+- **Promotion stays an owner and code action.** The phone never promotes
+  anything. To promote: review the exported file; add the composition as a
+  built-in (a curated template in code, or a new component if it needs
+  renderer support); add a golden for it and run lint over it; bump
+  `hudContractRevision`; update the wire reference, agent guide, tool schema
+  (regenerate it) and eval cases in the same change.
+
 ## 6. Legacy retirement
 
 Each inherited interaction is either re-expressed as a generic seed

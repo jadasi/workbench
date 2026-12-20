@@ -16,6 +16,7 @@ import 'calibration_probes.dart';
 import 'conversation_analysis_settings.dart';
 import 'conversation_enrollment_prompt.dart';
 import 'home_history_panel.dart';
+import 'hud_catalog_settings.dart';
 import 'hud_preferences_settings.dart';
 import 'keyword_highlight_settings.dart';
 import 'transcript_correction_settings.dart';
@@ -570,6 +571,14 @@ final class _HomePageState extends State<HomePage> {
             ],
             preferences: controller.hudPreferences,
             onChanged: controller.setHudEndpointPreferences,
+          ),
+        ],
+        if (controller.hudPromotionCandidates.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 12),
+          HudCatalogSettings(
+            candidates: controller.hudPromotionCandidates,
+            hasSharedFolder: controller.sharedAudioFolder != null,
+            onExport: controller.exportHudTemplateCandidate,
           ),
         ],
         const SizedBox(height: 12),

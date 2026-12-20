@@ -574,7 +574,8 @@ interference.
   ambiguous retries. The bridge answers `message.accepted` (terminal) or
   `message.error` (terminal, never retried). A response queued past its
   decision TTL is dropped. The queue holds 8 per endpoint.
-- Slice mode off: HUD envelopes other than `ui.preview` get `ui.rendered`
+- Slice mode off: HUD envelopes other than `ui.preview`,
+  `ui.template.save`, and `ui.template.delete` get `ui.rendered`
   `rejected` with a `sliceModeOff:` warning.
 - `ui.preview.result.png` is a `data:image/png;base64,` URI over the bridge.
 - Privacy: HUD envelopes carry no secrets. Preview images are synthetic
@@ -587,12 +588,14 @@ MOCK_HUD_SCENARIO=tick MOCK_HUD_STEP_MS=500 \
   dart run tool/mock_voice_websocket_server.dart
 ```
 
-Scenarios (`card`, `tick`, `decision`, `stale`, `list`) push the scripted
+Scenarios (`card`, `tick`, `decision`, `stale`, `list`, `templates`, and the
+others in `tool/hud_e2e_scenarios.dart`) push the scripted
 `ui.*`/`decision.request` sequence after `connection.ready`; the mock logs
 `hud_push_sent` lines and captured `decision.response` ids only — never
 transcripts, secrets, or payload bodies. It also logs
 `decision_response_received` (with `request_id_present=true|false`),
-`hud_capabilities_received`, `hud_rendered_received`, and
+`hud_capabilities_received`, `hud_rendered_received`,
+`hud_template_result_received` (name, status, warning count), and
 `hud_preview_received bytes=<n>`: ids and counts only. A `decision.response`
 with a `request_id` is answered with `message.accepted`; set
 `MOCK_DECISION_REJECT=1` to answer `message.error` (`decision_rejected`)

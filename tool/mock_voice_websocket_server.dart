@@ -216,6 +216,17 @@ void _serveSocket(
       );
       return;
     }
+    if (type == 'ui.template.result') {
+      // Contract revision 9. Names and statuses only, never bodies.
+      final warnings = decoded['warnings'];
+      stdout.writeln(
+        'hud_template_result_received '
+        'name=${decoded['name']} '
+        'status=${decoded['status']} '
+        'warnings=${warnings is List ? warnings.length : 0}',
+      );
+      return;
+    }
     if (type == 'ui.event') {
       // Contract revision 8: wearer actions that are not decisions. Log the
       // kind only; ids stay out of the output.

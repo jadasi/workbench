@@ -23,7 +23,10 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D0 — the seed | Text seed done in code (2026-12-20); direction-B raster render and the hardware hour pending | `seed.dart`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
 | D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware run pending | Arbiter rules, widgets, Agent HUD default on and persisted |
 | D2 — wire revision 8 | Done (2026-12-20) | `space`, `ui.event`, `deferred`/`muted`, capabilities spaces; guide, schema, eval updated. `muted` is defined but produced only by D4 |
-| D3 to D8 | Not started | |
+| D3 — agent templates | Done in code (2026-12-20) | Wire revision 9: `ui.template.save`/`delete`/`result`, `{type: "template"}` render form; registry, persistence, shared mirror, tools, eval, mock scenario `templates` |
+| D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
+| D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
+| D6 to D8 | Not started | |
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
@@ -80,6 +83,66 @@ Each slice names the fixed-floor contract it extends (charter rule).
     when the link does. The legacy branches stay for slice mode off (D6).
 13. **Eval.** Seven new golden cases (widgets, spaces, decision-not-widget);
     the scorer checks the requested space and widget limits.
+
+### Decisions made during D3 to D5 (owner asleep; review on return)
+
+1. **One revision bump for D3 to D5.** Contract revision 9 covers all wire
+   changes: the template messages and render form, `muted` and quiet-hours
+   `deferred` being produced, and the `preferences` and `templates` fields of
+   `ui.capabilities` taking content (`templates.owned` entries became
+   `{name, version, enabled}` objects, replacing the empty placeholder list).
+2. **Template body form.** On the phone wire `body` is the document body in
+   either nested `blocks` or the flat `root`/`components` form (the phone
+   converts), plus optional `title`, `priority`, `space`, `ttl` defaults. The
+   agent-facing tools use the flat form, so the agent never writes nested
+   JSON. No `documentId`, `revision`, `dataModel`, or decisions.
+3. **Agent contract stays three small tools:** `hud_template_save`,
+   `hud_template_delete`, `hud_render_template` (the render form of a
+   template is its own tool rather than extra optional fields on
+   `hud_render`, whose `root`/`components` are required). The strict-mode
+   optional-parameter cap is now checked per tool; the total across all
+   seven tools is above the old 24-total figure, so a deployment that sends
+   every tool in one strict request must re-verify the provider limit.
+4. **Template identity.** Names are lower-case `[a-z][a-z0-9-]{0,31}` (also
+   what makes the candidate file name safe), versions are 1 to 9999, a
+   re-save of the same `name@version` replaces it, and a render without a
+   version uses the highest one the endpoint owns. The 32-template limit
+   counts distinct `name@version` entries. Params: at most 12, arrays of
+   scalars at most 20 items, and every parameter is required or has a
+   default (so a slot never resolves to nothing).
+5. **Persistence key.** Templates and preferences are keyed by the
+   endpoint's stable configured id, never the router token or an address.
+   Editing an endpoint keeps its templates; removing it from the saved
+   configuration prunes them (never at startup, where an empty
+   configuration is a pending restore).
+6. **Disabled, not lost.** A loaded or saved template that fails the
+   re-validation is kept and marked disabled; the shared file is invalid
+   only for structural faults (names, limits, params schema, slot grammar,
+   size), never for lint or wire-parse failures, so a renderer change cannot
+   cause a restore to discard templates. The injectable check seam in
+   `HudTemplateRegistry` is what the tests use to simulate a revision change.
+7. **Shared storage needs two Android channel methods** (`readHudDocument`,
+   `writeHudDocument`) restricted to the exact names
+   `workbench-hud-templates.json` and
+   `workbench-template-candidate-<slug>.json`, JSON with `version: 1`, at
+   most 2.6 million characters. **They are not compile-verified here**
+   (no Android build was run): build once and run the shared-folder flow on
+   the device before relying on the mirror.
+8. **Preferences semantics.** Mute and a disallowed space report `muted`;
+   quiet hours report `deferred` and only `interrupt` shows during them.
+   A decision is always allowed. Nothing is queued or replayed after a
+   preference lifts, a hidden document does not use up its revision, and
+   `ui.update` to a document already showing is not gated. Capabilities
+   carry only the effect (`none`, `restricted`, `quietHours`, `muted`) and
+   the spaces that can show now; they are re-sent when the wearer changes a
+   setting, not when a quiet-hours boundary passes (no timer).
+9. **Telemetry keys** (see shell contract §5): by template name only, per
+   contract revision, so a revision bump restarts candidate counting.
+10. **Save and delete work with slice mode off** (they only touch storage);
+    render does not.
+11. **Eval.** Five `template` golden cases (two saves, three renders) with
+    the saved template carried in the case; the scorer checks the same
+    parse and lint path the phone uses.
 
 ## Slices
 

@@ -414,6 +414,10 @@ final class HudSession {
       return true;
     }
     _telemetry?.recordComponents(componentTypes);
+    // Document-level lint (for example CHART_UNWARRANTED) is not part of
+    // the layout lint the agent gets back, but the catalog should still see
+    // how often agents reach for a chart that is not warranted.
+    _telemetry?.recordLint(lintDocument(document).findings);
     _pendingFeedback.add(documentId);
     final outcome = _arbiter.submit(document);
     if (outcome == HudSubmitOutcome.queued) {
