@@ -4,6 +4,7 @@ import '../audio/conversation_models.dart';
 import '../audio/moss_audio.dart';
 import '../audio/phone_microphone_session.dart';
 import '../audio/speech_model.dart';
+import '../audio/voice_memo_models.dart';
 import '../ble/ble_models.dart';
 import '../startup/startup_state.dart';
 import '../util/hex.dart';
@@ -259,10 +260,41 @@ final class _HomePageState extends State<HomePage> {
           ],
           const SizedBox(height: 6),
           _buildConnectionsCard(),
+          if (controller.voiceMemoActive) ...<Widget>[
+            const SizedBox(height: 8),
+            _buildFinishMemoRow(),
+          ],
           const Divider(height: 16),
           _buildHistoryPanel(),
         ],
       ),
+    );
+  }
+
+  /// Shown only while a voice memo is active. Connect/Disconnect stays the
+  /// surface's one filled button, so finishing is an outlined secondary action.
+  Widget _buildFinishMemoRow() {
+    final status = controller.activeVoiceMemoStatus;
+    final finalizing = status == VoiceMemoStatus.finalizing;
+    return Row(
+      key: const ValueKey<String>('finish-memo-row'),
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            'Voice memo · ${status?.label ?? 'Listening'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        const SizedBox(width: 8),
+        OutlinedButton(
+          key: const ValueKey<String>('finish-memo-button'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: finalizing ? null : controller.finishVoiceMemo,
+          child: const Text('Finish memo'),
+        ),
+      ],
     );
   }
 

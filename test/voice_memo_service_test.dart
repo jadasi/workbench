@@ -402,7 +402,7 @@ void main() {
     await service.acceptFinalTranscript('segment-1', 'Hey Memo, save this.');
     await _waitFor(() => service.activeMemo?.revision == 1);
 
-    service.requestFinalize(reason: 'double_tap');
+    service.requestFinalize(reason: 'phone_finish');
     await _waitFor(() => !service.isActive);
 
     expect(service.records.single.status, VoiceMemoStatus.finalized);

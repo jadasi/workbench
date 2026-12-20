@@ -465,6 +465,16 @@ base class WearableController extends ChangeNotifier
       _conversationAnalysis.completedConversations;
   List<VoiceMemoRecord> get voiceMemos => _voiceMemo.records;
   bool get voiceMemoActive => _voiceMemo.isActive;
+  VoiceMemoStatus? get activeVoiceMemoStatus => _voiceMemo.activeMemo?.status;
+
+  /// Finishes the active voice memo from the phone. The glasses no longer
+  /// carry a finish gesture, so this complements the five-second silence and
+  /// disconnect paths. It is a no-op when no memo is active or finalizing.
+  void finishVoiceMemo() {
+    if (_voiceMemo.isActive && !_voiceMemo.isFinalizing) {
+      _voiceMemo.requestFinalize(reason: 'phone_finish');
+    }
+  }
 
   List<G2PairCandidate> get g2Candidates {
     final values = _g2ByKey.values.toList(growable: false);
