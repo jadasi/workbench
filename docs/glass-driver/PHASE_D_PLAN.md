@@ -27,7 +27,7 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
 | D5 — catalog growth | Done in code (2026-12-20) | `hud_telemetry.dart`, candidate list and export on the Tools page; promotion is an owner and code action (shell contract §5) |
 | D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
-| D7 — hold menu | Done in code (2026-12-20) | Wire revision 12: `menuItems` (≤3, `low`/`med`), `ui.event` `menu`, `hold more` footer hint; global section Home only; 20 s timeout; hardware run pending |
+| D7 — hold menu | Done in code (2026-12-20) | Wire revision 12: `menuItems` (≤3, `low`/`med`), `ui.event` `menu`, `hold more` footer hint; global section Home only; 20 s timeout; owner hardware check passed on build 230 |
 | D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Hardware checked 2026-12-20: figures and multi-select good. Revision 11 removed `qr` (unscannable inside the lens) and added links that open on the phone |
 
 ### Owner hardware check of D8 (2026-12-20) and revision 11

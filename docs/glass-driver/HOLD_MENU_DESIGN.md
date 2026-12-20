@@ -186,6 +186,15 @@ Confirm pair with Cancel focused. Code: `display_arbiter.dart` (hold menu
 section); tests: `test/glass/hud_hold_menu_test.dart`; mock scenario
 `menu`.
 
+Owner hardware check of build 230 (2026-12-20): hold on the card opened
+the menu, swipes moved focus, and Home dismissed the card (the owner
+received `ui.event` `dismiss`). Holds arrive as ordered `hold_start` /
+`hold_release` (codes 9/10). One earlier hold in the same session coincided
+with a firmware `foreground_exit` / `system_exit` that the connection's
+page-session recovery restored within about a second; it did not repeat.
+Watch for it: if a hold can drop the glasses to the firmware menu, the
+menu needs a guard there.
+
 ## 8. Open questions for the owner (answered, see Built)
 
 1. Open on `hold_start` (immediate, recommended) or on `hold_release`?
