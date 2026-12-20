@@ -97,7 +97,7 @@ messages and transcripts from every endpoint.
 
 A direct send enters that endpoint's bounded live FIFO immediately, so the
 composer never waits indefinitely for a socket acknowledgement. The draft
-clears after queue admission. While delivery is active, the selected-agent view
+clears after queue admission. While delivery is active, the agent's message view
 shows the message as `Queued` with `Sending…`. If the socket write or
 acknowledgement times out, the endpoint immediately leaves the ready state, its
 Home dot becomes inactive, and the row says: `Unable to send. Queued and will
@@ -182,12 +182,12 @@ sync retain the durable app-private file as their source.
 
 ## Summary requests
 
-The client still implements the read-only `summary.request` envelope (a direct
-control write that never enters the `message.send` FIFO), and a returned
-`summary.result` follows the ordinary atomic `.received.message.txt` and
-Messages-tab path. Phase D6 retired the glasses controls that issued it (the
-double-tap agent update and the selection check-in); an agent that wants a
-refresh offers it as a tap target in its own HUD surface.
+The client no longer sends `summary.request`: Phase D6 retired the glasses
+controls that issued it, and the dead client, connection-manager, and Android
+validator code was removed afterward. An inbound `summary.result` from a server
+still follows the ordinary atomic `.received.message.txt` and Messages-tab
+path. An agent that wants a refresh offers it as a tap target in its own HUD
+surface.
 
 ## Phone Messages agent filter and direct send
 
@@ -342,23 +342,6 @@ flutter run -d <android-serial> \
 
 The validator exits successfully only when both sends complete in order and
 the in-memory queue is empty. Remove the `adb reverse` rule after validation.
-
-The companion physical-Android summary validator requires an acknowledged
-synthetic command, sends the modern `summary.request`, and requires the fixture's `summary.result` to traverse the
-client's inbound path:
-
-```sh
-dart run tool/run_voice_websocket_fixture.dart \
-  --secret synthetic-summary-validation-secret \
-  --port 18788
-adb -s <android-serial> reverse tcp:18788 tcp:18788
-flutter run -d <android-serial> \
-  -t tool/validate_voice_websocket_summary_on_android.dart \
-  --dart-define=WORKBENCH_SUMMARY_FIXTURE_PORT=18788
-```
-
-Increment the Android build suffix before this `flutter run` and remove the
-reverse rule after validation.
 
 For an Android phone connected over USB:
 

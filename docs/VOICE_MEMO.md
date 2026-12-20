@@ -84,13 +84,18 @@ New `speech_started` activity cancels the continuation timer. At five seconds,
 the memo stops accepting unrelated new turns, waits for the already claimed
 last segment and memo revision with a bounded watchdog, then saves the note.
 
-The glasses no longer show the memo: Phase D6 removed the memo page, its paging,
+A memo ends in exactly three ways: the five-second silence window, a wearable
+disconnect, or the phone's **Finish memo** button. The outlined button and a
+one-line `Voice memo · <status>` appear on the Home tab only while a memo is
+active, and the button is disabled once finalization has begun. All three paths
+call the same `requestFinalize`, so a pending revision and the last claimed
+segment are still awaited before the note is saved.
+
+The glasses never show the memo: Phase D6 removed the memo page, its paging,
 and the double-tap finish gesture along with the rest of the legacy glasses
-display. The phone's Conversation tab shows the live note, and the memo ends
-after the five-second silence window or when the wearable disconnects. A
-manual finish control (a phone button or an agent-owned HUD action) is a
-follow-up. Memo transcripts are still consumed locally and never routed to the
-Voice WebSocket, and memo handling never pauses continuous LC3 capture.
+display. The phone's Conversation tab shows the live note. Memo transcripts are
+still consumed locally and never routed to the Voice WebSocket, and memo
+handling never pauses continuous LC3 capture.
 
 ## History, restart, and privacy
 
@@ -116,5 +121,5 @@ recovery, and phone-sized Conversation UI.
 
 Physical validation retains the existing Kokoro transport/VAD/STT contract and
 adds fixed synthetic cases for `Hey Memo`, corrected acoustic variants,
-sub-five-second continuation, and the five-second boundary. Raw screenshots
+sub-five-second continuation, the five-second boundary, and the phone Finish memo action. Raw screenshots
 and physical evidence remain outside the repository.

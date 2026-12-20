@@ -259,7 +259,7 @@ legacy UI"). Each inherited glasses branch was removed:
 | Hub soft-kiosk pulse page | Removed (pulse writer, visualizer page, gesture label). The seed carries capture state |
 | R1 gesture display beside the pulse | Removed; gesture input still feeds the HUD |
 | Agent-history selector and detail | Removed with check-ins and selected-agent Listen Mode. History stays on the phone; a built-in `focus` template is a follow-up |
-| Memo paging and memo page | Removed. Memo finishes by five-second silence only (see follow-ups) |
+| Memo paging and memo page | Removed. Memo finishes by five-second silence, disconnect, or the phone Finish memo button (D6 follow-up) |
 | Queued-transcript tap actions | Removed, including tap-to-prioritize correction |
 | Double-tap "agent update" | Removed |
 | `Saved:`/`Sent:`/`Received:` glasses status pages (`GlassesStatusQueue`) | Removed. Acknowledgement contract unchanged; status shows in the Messages tab |
@@ -284,13 +284,16 @@ legacy UI"). Each inherited glasses branch was removed:
    own full-page pages already run with audio on.
 3. **The resting page is blank, not the pulse page.** Page exit, startup,
    restore after a firmware exit, and HUD off all land on it.
-4. **Retained but unreachable foundation.** The Voice WebSocket client keeps
-   `routeTranscriptToSelectedAgent`, `requestAgentSummary`,
-   `requestLastSentAgentSummary`, and the audio pipeline keeps its
-   collected-transcript and selected-agent VAD-mode hooks. The glasses controls
-   that drove them are gone, so nothing in the app calls them now; they and
-   their tests stay because they live in the foundation layers. Remove or
-   re-expose them when an agent-owned surface needs them.
+4. **Unreachable hooks removed (follow-up, 2026-12-20).** D6 first kept
+   `requestAgentSummary`, `requestLastSentAgentSummary`, and the pipeline's
+   collected-transcript and selected-agent VAD-mode hooks. They were deleted
+   afterward with their tests and the Android summary validator tool. What
+   stays: `routeTranscriptToSelectedAgent` (the phone Messages tab still sends
+   a chosen agent's message through it), `correctCollectedTranscriptPreview`
+   (phone Correct-and-send), inbound `summary.result` parsing, and
+   `isLiveTranscriptCorrectionEligible`'s `explicitlyTargeted` parameter
+   (tested; now always false in the pipeline). A re-exposed agent capability
+   should be rebuilt against the wire contract, not revived from history.
 5. **Kokoro stress case re-based.** The `continuous_agent_menu_stress` case
    opened the removed selector. It is now `continuous_five_minute_stress`:
    same five-minute speech, requiring continued G2 audio and capture markers
@@ -307,19 +310,31 @@ legacy UI"). Each inherited glasses branch was removed:
 
 #### Follow-ups from D6
 
+Done (2026-12-20):
+
+- Manual memo finish: an outlined **Finish memo** button with a one-line
+  status on the phone Home tab, shown only while a memo is active, calling the
+  memo service's existing finalize path (reason `phone_finish`).
+- Removed the unreachable selected-agent, summary-request, and
+  collected-transcript hooks (see decision 4).
+- Docs updated: `LOCAL_AUDIO_PIPELINE.md`, `GEMMA_TRANSCRIPT_CORRECTION.md`,
+  `VOICE_MEMO.md`, `VOICE_WEBSOCKET.md`, and the Kokoro log contract no longer
+  describe Listen Mode or the one-second endpoint.
+
+Open:
+
 - A built-in `focus` template over the history index (the re-expressed
   agent-history selector).
 - A minimal "Sent" confirmation as an agent/seed widget. It was not added: a
   seed hint needs a wire-visible acknowledgement signal and a new design
   decision, and the owner did not ask for one.
-- A manual memo finish (phone button or agent-owned HUD action); the glasses
-  double-tap finish is gone.
 - A HUD-driven stress action for the Kokoro suite (for example a mock-server
   document pushed 15 s into playback).
-- Remove the now-unreachable selected-agent and summary-request hooks listed
-  above, or re-expose them as agent capabilities.
 - Retire or shrink the phone-side `home_history_panel.dart` and related
   `home_page.dart` presentation.
+- `TranscriptCorrectionSupervisor.prioritize(segmentId)` has no app caller now
+  that tap-to-prioritize is gone (its coordinator wrapper was removed); only
+  its supervisor test uses it. Left for a focused correction-supervisor change.
 - Physical validation: blank-page resting state with audio streaming, HUD
   off/on cycling, reconnect, and firmware page-exit recovery.
 

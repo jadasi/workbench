@@ -136,8 +136,8 @@ that is approximately two seconds of acoustic silence. A resumed positive VAD
 detection during that tail cancels finalization and keeps the audio in the same
 turn. Therefore,
 normal default-flow turns must report `delay_ms=1500` and approximately
-`audio_ms=1500`. Selected-agent Listen Mode is a distinct flow and continues
-to require `delay_ms=1000` after VAD becomes inactive.
+`audio_ms=1500`. (The one-second selected-agent Listen Mode endpoint was
+removed in Phase D6; every turn uses the default endpoint.)
 
 The attestation marker is required only when the corresponding ready/completed
 provider is `nnapi`. A CPU provider must not emit a synthetic NNAPI
