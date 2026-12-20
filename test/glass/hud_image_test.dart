@@ -432,6 +432,25 @@ void main() {
       );
     });
 
+    test('the largest honest stream stays bounded and is accepted', () {
+      // 2000x2000 RGBA at 16 bits inflates to about 32 MB from a few KB.
+      final raw = Uint8List(2000 * (1 + 2000 * 8));
+      final ihdr = BytesBuilder()
+        ..add(_u32(2000))
+        ..add(_u32(2000))
+        ..add(const <int>[16, 6, 0, 0, 0]);
+      final png = (BytesBuilder()
+            ..add(const <int>[137, 80, 78, 71, 13, 10, 26, 10])
+            ..add(_chunk('IHDR', ihdr.toBytes()))
+            ..add(_chunk('IDAT', ZLibEncoder(level: 9).convert(raw)))
+            ..add(_chunk('IEND', const <int>[])))
+          .toBytes();
+      final clock = Stopwatch()..start();
+      final source = HudImageSource.fromBytes(png, HudImageFormat.png);
+      expect(source.width, 2000);
+      expect(clock.elapsedMilliseconds, lessThan(2000));
+    });
+
     test('rejects a PNG that is not a valid zlib stream', () {
       final bytes = BytesBuilder()
         ..add(const <int>[137, 80, 78, 71, 13, 10, 26, 10])
@@ -617,7 +636,8 @@ void main() {
       expect(unstyled, hasLength(2));
       expect(unstyled.first.severity, HudLintSeverity.warning);
       expect(unstyled.first.elementId, 'a');
-      expect(unstyled.first.fix, isNotNull);
+      expect(unstyled.first.fix, isNull,
+          reason: 'a correct picture has nothing to change');
       expect(report.hasErrors, isFalse);
       expect(HudLintCode.imageUnstyled.wireName, 'IMAGE_UNSTYLED');
     });
@@ -644,18 +664,22 @@ void main() {
       );
     });
 
-    test('three full-width images exceed the image container budget', () {
+    test('images are budgeted per page, so spreading across pages is clean',
+        () {
       final doc = HudDocument(
         documentId: 'doc',
         blocks: <HudBlock>[
-          for (var i = 0; i < 3; i++) imageBlock('p$i', fit: HudImageFit.cover),
+          for (var i = 0; i < 3; i++)
+            imageBlock('p$i', fit: HudImageFit.cover),
         ],
       );
       final layout = compile(doc.blocks);
-      final findings = lintLayout(doc, layout).findings;
+      expect(layout.pageCount, greaterThan(1));
       expect(
-        findings.where((f) => f.code == HudLintCode.containerBudget),
-        isNotEmpty,
+        lintLayout(doc, layout)
+            .findings
+            .where((f) => f.code == HudLintCode.containerBudget),
+        isEmpty,
       );
     });
   });

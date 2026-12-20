@@ -159,8 +159,9 @@ chart does not.
   the area and crops the overflow. The picture is converted to grey and
   dithered; dark areas disappear on the display, so avoid pictures that are
   mostly black.
-- Every `image` gets the lint warning `IMAGE_UNSTYLED`: it is the one thing
-  that does not follow the house style. That is expected, not a defect.
+- `hud_preview` reports `IMAGE_UNSTYLED` for every `image`: it is the one
+  thing that does not follow the house style. It needs no change. Do not
+  drop a picture the wearer asked for because of it.
 - A picture uses image containers and arrives slowly. Send it once, and
   update text around it with `hud_update` instead of re-rendering.
 - A screen that holds a decision stays text only, so a picture on it shows
@@ -240,7 +241,8 @@ Every render is answered with `ui.rendered {status, warnings, lint}`.
 
 Each lint finding has a `code`, a `severity`, a `message`, and often a
 `fix`. When `autoApplied` is true, the phone already corrected it. Apply
-each `fix` and render again with a higher revision. An `unknownProp` error
+each `fix` and render again with a higher revision. `IMAGE_UNSTYLED` has no
+`fix` and needs no change. An `unknownProp` error
 names the nearest valid prop. Do not invent props.
 
 Preview custom layouts with `hud_preview` before rendering them, at most

@@ -450,7 +450,7 @@ Nothing is rendered.
 | `invalidDocument` | Structure parsed but document validation rejected it |
 | `documentIdMismatch` | Envelope `documentId` differs from the document's |
 | `revisionMismatch` | Envelope `revision` differs from the document's |
-| `invalidImageSource` | `image` `src` is not a `data:image/png|jpeg;base64,` URI, or its base64 is invalid |
+| `invalidImageSource` | `image` `src` is not a PNG or JPEG base64 data URI, or its base64 is invalid |
 | `imageTooLarge` | `image` payload is larger than 256 KiB |
 | `invalidImageFormat` | `image` bytes are not a well-formed PNG or JPEG of a supported kind |
 | `imageDimensionsExceeded` | `image` declares more than 4,000,000 pixels or 4096 pixels on a side |
@@ -470,7 +470,9 @@ codes (severity `warning` unless noted):
 2 bars. `DUPLICATE_STATUS` (document level): two `status` components with the
 same label (trimmed, case-insensitive), or a `status` whose label equals the
 header title. `IMAGE_UNSTYLED` (document level): every `image` component. It is
-informational: it always appears and never makes a document invalid.
+informational: it needs no change, carries no `fix`, never makes a document
+invalid, and never changes the `ui.rendered` status. Document-level lint
+reaches an agent in `ui.preview.result`.
 
 Each lint entry may also carry these optional fields (additive; absent when
 not applicable, so older consumers are unaffected):
@@ -483,7 +485,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports `contractRevision` 6.
+`ui.capabilities` reports the current `contractRevision` (6 as of the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 

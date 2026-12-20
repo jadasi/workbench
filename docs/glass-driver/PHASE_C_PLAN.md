@@ -57,6 +57,8 @@ wearable interface, not a fixed app.
   retires it.
 - The communication, transcription, and utility layers are the foundation and
   are kept.
+- Contracts extended so far, per the charter: C2 `image` extends the
+  **catalog** and **wire** contracts (revision 6).
 
 Phase B completed the agent-driven HUD vertical slice on
 `phase-a/glass-driver` (builds 208/209): pinned wire codec, revision
@@ -228,7 +230,9 @@ limits). It adds no screen and no fork interface.
   figures. Over budget, on a decision page, or on a text-only driver, the alt
   text shows. The driver reuses the last paint across in-place text ticks
   (`G2PagePlan.bitmapKey`) so a ticking note does not re-decode the picture.
-- Lint: `IMAGE_UNSTYLED` (warning, every image).
+- Lint: `IMAGE_UNSTYLED` (warning, every image, no `fix`; reaches the agent
+  through `ui.preview.result`, not the `ui.rendered` status). The image
+  container budget is counted per page.
 - Eval: three offline picture cases (53 total).
 - Open: validate an image page on the Pixel/G2 pair (decode time, transfer
   time at 0/40 ms pacing, and how a dithered picture reads at 16 levels),

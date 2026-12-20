@@ -607,8 +607,8 @@ final class HudDocument {
   /// Maximum bars per [HudBarBlock] (design system §5.2).
   static const int maximumBarEntries = 12;
 
-  /// Maximum [HudImageBlock]s per document: a page holds at most four image
-  /// containers, so more would only ever show their text fallback.
+  /// Maximum [HudImageBlock]s per document. A bound on the memory and
+  /// transfer one document can ask for (each image may carry 256 KiB).
   static const int maximumImageBlocks = 4;
 
   /// Maximum characters in a [HudImageBlock] `alt` text.

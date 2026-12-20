@@ -373,8 +373,8 @@ code):
 - `STALE_REVISION`: an `ui.update`/`ui.render` revision older than or equal
   to the last applied revision for that `documentId` (dropped, warning to the
   sender)
-- `IMAGE_UNSTYLED`: an `image` component (warning, always; the one raster
-  outside house style, dithered and unmarked)
+- `IMAGE_UNSTYLED`: an `image` component (warning, always, informational and
+  without a `fix`; the one raster outside house style, dithered and unmarked)
 
 Reference gallery: the adopted standard is the 24-screen `GlassScene`
 gallery in `test/glass/goldens/scenes/`, rendered at 576×288 and levels

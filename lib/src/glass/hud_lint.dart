@@ -224,16 +224,17 @@ HudLintReport lintDocument(HudDocument document) {
       case HudImageBlock():
         // Design system §5.2: an image is the one raster outside house
         // style (dithered, no marks, no tokens), so lint always marks it.
+        // Informational: a correct picture has nothing to change, so the
+        // finding carries no `fix` and never affects the render status.
         findings.add(
           HudLintFinding(
             code: HudLintCode.imageUnstyled,
             severity: HudLintSeverity.warning,
             elementId: block.elementId.value,
             message: 'Image "${block.elementId.value}" is dithered and '
-                'outside the house style; it will not match the other '
-                'components.',
-            fix: 'Use an image only for a picture the wearer needs to see; '
-                'send data as a stat, spark, line, or bar instead.',
+                'outside the house style. Expected for a picture; no change '
+                'is needed unless the content is data (use a stat, spark, '
+                'line, or bar for data).',
           ),
         );
       case HudBarBlock(:final bars):
@@ -433,14 +434,19 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
   final findings = <HudLintFinding>[];
 
   var textContainers = 0;
-  var imageContainers = 0;
+  // The image budget is per page: each page is its own firmware page.
+  final imageContainersByPage = <int, int>{};
   for (final element in layout.elements) {
     if (element.kind == LayoutElementKind.image) {
       // A picture wider than one 288 px image container takes two.
       final widthPx = element.rect.columnSpan *
           HudTokens.canvasWidth ~/
           layout.metrics.columnCount;
-      imageContainers += widthPx > 288 ? 2 : 1;
+      imageContainersByPage.update(
+        element.pageIndex,
+        (count) => count + (widthPx > 288 ? 2 : 1),
+        ifAbsent: () => widthPx > 288 ? 2 : 1,
+      );
     } else {
       textContainers += 1;
     }
@@ -473,16 +479,18 @@ HudLintReport lintLayout(HudDocument document, PageLayout layout) {
       ),
     );
   }
-  if (imageContainers > maximumImageContainers) {
-    findings.add(
-      HudLintFinding(
-        code: HudLintCode.containerBudget,
-        severity: HudLintSeverity.warning,
-        message: 'Packed $imageContainers image containers; more than '
-            '$maximumImageContainers degrade to text.',
-        fix: 'Use fewer components or move detail to a second page.',
-      ),
-    );
+  for (final imageContainers in imageContainersByPage.values) {
+    if (imageContainers > maximumImageContainers) {
+      findings.add(
+        HudLintFinding(
+          code: HudLintCode.containerBudget,
+          severity: HudLintSeverity.warning,
+          message: 'Packed $imageContainers image containers on one page; '
+              'more than $maximumImageContainers degrade to text.',
+          fix: 'Use fewer components or move detail to a second page.',
+        ),
+      );
+    }
   }
   return HudLintReport(findings);
 }
