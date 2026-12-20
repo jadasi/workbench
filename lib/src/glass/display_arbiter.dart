@@ -808,7 +808,11 @@ final class DisplayArbiter implements HudSurface {
         );
       }
     }
-    _currentDocument = result.document;
+    if (identical(_currentDocument, current)) {
+      // Only advance the model while the patched document still holds the
+      // glasses; the driver awaits above may have let another one in.
+      _currentDocument = result.document;
+    }
     for (final warning in result.warnings) {
       onWarning?.call(warning.message);
     }
@@ -983,6 +987,14 @@ final class DisplayArbiter implements HudSurface {
       // (design system §6 v3.1).
       _armedDecisionId = null;
       _consecutiveFocusSwipes = 0;
+    }
+    if (reason != ArbiterRenderReason.receipt &&
+        reason != ArbiterRenderReason.selectionMove &&
+        _receipt?.documentId == document.documentId) {
+      // A real document reuses the answered id: the old receipt's timers
+      // must never repaint or dismiss it.
+      _receipt?.cancel();
+      _receipt = null;
     }
     var layout = compiler.compile(
       document,
@@ -1451,6 +1463,11 @@ final class DisplayArbiter implements HudSurface {
   }
 
   void _dismiss() {
+    if (_receipt != null &&
+        _receipt!.documentId == _currentDocument?.documentId) {
+      _receipt!.cancel();
+      _receipt = null;
+    }
     _armedDecisionId = null;
     _consecutiveFocusSwipes = 0;
     _currentDocument = null;

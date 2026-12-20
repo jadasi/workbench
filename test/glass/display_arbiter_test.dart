@@ -1269,4 +1269,60 @@ void main() {
       expect(decisions.single.confirmed, isFalse);
     });
   });
+
+  group('review regressions', () {
+    test('a ui.update in flight never overwrites a newer document', () async {
+      arbiter.submit(textDoc());
+      await pump();
+      final pending = arbiter.applyUpdate(
+        UiUpdateMessage(
+          documentId: 'text-doc',
+          revision: 2,
+          patches: [const HudComponentTextPatch(componentId: 't', text: 'x')],
+        ),
+      );
+      // A different document takes the glasses while the update awaits.
+      arbiter.submit(
+        textDoc(documentId: 'urgent-doc', priority: HudPriority.p1Urgent),
+      );
+      await pending;
+      await pump();
+      expect(arbiter.currentDocument?.documentId, 'urgent-doc');
+    });
+
+    test('a stale answer receipt never overwrites a reused document id',
+        () async {
+      final d = MockGlassDriver(clock: () => clock);
+      await d.connect(const GlassTarget(driverId: 'mock'));
+      final a = DisplayArbiter(
+        driver: d,
+        now: () => clock,
+        receiptHold: const Duration(milliseconds: 50),
+      )..start();
+      await pump();
+      addTearDown(() async {
+        await a.dispose();
+        await d.dispose();
+      });
+      a.submit(choiceDoc(ttl: const Duration(seconds: 1)));
+      await pump();
+      a.onGesture(
+        InputEvent(
+          kind: GestureKind.singleTap,
+          surface: InputSurface.glassTemple,
+          occurredAt: clock,
+        ),
+      );
+      await pump();
+      // The agent reuses the id for a new document before the deadline.
+      a.submit(textDoc(documentId: 'choice-doc'));
+      await pump();
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+      await pump();
+      final shown =
+          a.currentLayout?.elements.map((e) => e.text).join(' ') ?? '';
+      expect(shown, isNot(contains('not delivered')));
+      expect(shown, contains('line 0'));
+    });
+  });
 }
