@@ -168,6 +168,55 @@ Map<String, Object?> pagedTextJson({
   };
 }
 
+/// A figure page (C2): a trend stat, a horizontal bar chart, and a text
+/// note that `ui.update` ticks in place. On a raster-figure device the
+/// figures become image containers and the note a text container.
+Map<String, Object?> figuresRenderJson({
+  String documentId = 'figures-doc',
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Host',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'cpu',
+          'type': 'stat',
+          'props': <String, Object>{
+            'label': 'CPU',
+            'value': '42',
+            'unit': '%',
+            'delta': '+3',
+            'trend': <double>[20, 35, 30, 45, 60, 55, 40, 42],
+          },
+        },
+        <String, Object>{
+          'id': 'disk',
+          'type': 'bar',
+          'props': <String, Object>{
+            'orientation': 'horizontal',
+            'bars': <Map<String, Object>>[
+              <String, Object>{'label': 'Disk', 'value': 64},
+              <String, Object>{'label': 'Media', 'value': 41},
+              <String, Object>{'label': 'Logs', 'value': 12},
+            ],
+          },
+        },
+        <String, Object>{
+          'id': 'note',
+          'type': 'text',
+          'props': <String, Object>{'text': 'Tick 0'},
+        },
+      ],
+    },
+  };
+}
+
 /// Releases a document's surface.
 Map<String, Object?> clearJson(String documentId) {
   return <String, Object?>{
@@ -267,6 +316,24 @@ List<HudScenarioStep>? hudScenarioScript(
           HudScenarioStep(
             i,
             statTickJson(revision: r + 1 + i, statText: 'Tick $i'),
+          ),
+      ];
+    case 'figures':
+      // C2: figures as image containers, then [liveTicks] in-place text
+      // ticks on the note beside them.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, figuresRenderJson(revision: r + 1)),
+        for (var i = 1; i <= liveTicks; i++)
+          HudScenarioStep(
+            i,
+            <String, Object?>{
+              'type': 'ui.update',
+              'documentId': 'figures-doc',
+              'revision': r + 1 + i,
+              'patches': <Map<String, Object>>[
+                <String, Object>{'id': 'note', 'text': 'Tick $i'},
+              ],
+            },
           ),
       ];
     case 'stress':
