@@ -6,6 +6,12 @@ import 'package:flutter/material.dart';
 
 import '../ble/g2_connection.dart';
 import '../glass/calibration_probe.dart';
+import '../glass/g2_decision_plan.dart';
+import '../glass/g2_driver.dart' show g2DriverProfile;
+import '../glass/g2_page_plan.dart';
+import '../glass/hud_compiler.dart';
+import '../glass/hud_document.dart';
+import '../glass/page_layout.dart';
 import '../protocol/g2_protocol.dart' show G2ImageContainer, G2TextContainer;
 
 /// B0b calibration probe runner (docs/glass-driver/PHASE_B_PLAN.md B0b).
@@ -708,6 +714,146 @@ class _CalibrationProbesPageState extends State<CalibrationProbesPage> {
           onPressed: _busy ? null : _resetGestureMonitor,
           child: const Text('Clear monitor'),
         ),
+      ),
+      _buildProbe(
+        id: 'p24',
+        title: 'P24 - Decision frame (C2)',
+        description:
+            'Turn Agent HUD off first. The real decision frame: (1) a '
+            'three-answer question with bordered answers; (2) the dot cursor '
+            'moves down twice and back, one small image each; (3) the '
+            'countdown ticks for 10 s; (4) a high-risk confirm with a big '
+            'amount, then the cursor arms (dot in a ring); (5) the page stays '
+            'up - swipe up and down a few times (do not tap) and check '
+            'whether the answer borders chip or stay clean. Record what you '
+            'saw at each step.',
+        buttonLabel: 'Send decision frame test',
+        body: (status) async {
+          final g2 = widget.g2;
+          final start = DateTime.now();
+          PageLayout choice(String selected) =>
+              HudCompiler(profile: g2DriverProfile).compile(
+                HudDocument(
+                  documentId: 'p24-choice',
+                  blocks: <HudBlock>[
+                    HudChoiceBlock(
+                      elementId: HudElementId.parse('ask'),
+                      agent: 'Probe',
+                      prompt: 'Which summary length?',
+                      options: <HudChoiceOption>[
+                        for (final o in const ['Short', 'Medium', 'Long'])
+                          HudChoiceOption(
+                            optionId: HudElementId.parse(o.toLowerCase()),
+                            label: o,
+                          ),
+                      ],
+                      selectedOptionId: HudElementId.parse(selected),
+                      decisionId: 'p24',
+                      ttl: const Duration(seconds: 90),
+                    ),
+                  ],
+                ),
+                now: start,
+              );
+          final risk = HudCompiler(profile: g2DriverProfile).compile(
+            HudDocument(
+              documentId: 'p24-risk',
+              blocks: <HudBlock>[
+                HudConfirmBlock(
+                  elementId: HudElementId.parse('pay'),
+                  agent: 'Probe',
+                  prompt: 'Pay vendor ending 0000',
+                  confirmLabel: 'Pay vendor',
+                  decisionId: 'p24r',
+                  risk: HudRisk.high,
+                  stakes: 'Amount 240.00',
+                  ttl: const Duration(seconds: 90),
+                ),
+              ],
+            ),
+            now: start,
+          );
+          G2PagePlan plan(PageLayout layout) =>
+              planG2DecisionPage(layout, pageIndex: 0, now: DateTime.now())!;
+          var current = plan(choice('short'));
+          var bitmaps = buildG2PlanBitmaps(current);
+          final results = <String>[];
+
+          Future<void> sendAll(G2PagePlan p, String label) async {
+            current = p;
+            bitmaps = buildG2PlanBitmaps(p);
+            final ms = await g2.sendMultiContainerPage(
+              texts: p.texts,
+              images: <(G2ImageContainer, Uint8List)>[
+                for (var i = 0; i < p.images.length; i++)
+                  (p.images[i].container, bitmaps[i]),
+              ],
+              label: label,
+            );
+            results.add('$label ${ms.join('/')} ms');
+            status(results.join(' · '));
+          }
+
+          // Sends only the images whose pixels changed: what the HUD sink
+          // does for a same-shape plan.
+          Future<int> sendChanged(G2PagePlan next, String label) async {
+            final nextBitmaps = buildG2PlanBitmaps(next);
+            var sent = 0;
+            for (var i = 0; i < next.images.length; i++) {
+              final a = bitmaps[i];
+              final b = nextBitmaps[i];
+              var same = a.length == b.length;
+              for (var j = 0; same && j < a.length; j++) {
+                same = a[j] == b[j];
+              }
+              if (!same) {
+                await g2.updateMultiContainerImage(
+                  next.images[i].container,
+                  b,
+                  label: label,
+                );
+                sent++;
+              }
+            }
+            current = next;
+            bitmaps = nextBitmaps;
+            return sent;
+          }
+
+          status('step 1: three-answer frame...');
+          await sendAll(current, '1 frame');
+          await Future<void>.delayed(const Duration(seconds: 3));
+
+          status('step 2: cursor moves...');
+          var moves = 0;
+          for (final focus in const ['medium', 'long', 'short']) {
+            moves += await sendChanged(plan(choice(focus)), 'P24 cursor');
+            await Future<void>.delayed(const Duration(milliseconds: 1500));
+          }
+          results.add('2 cursor: $moves image(s) for 3 moves');
+          status(results.join(' · '));
+
+          status('step 3: countdown...');
+          var ticks = 0;
+          for (var i = 0; i < 10; i++) {
+            await Future<void>.delayed(const Duration(seconds: 1));
+            ticks += await sendChanged(plan(choice('short')), 'P24 tick');
+          }
+          results.add('3 countdown: $ticks image(s) for 10 ticks');
+          status(results.join(' · '));
+          await Future<void>.delayed(const Duration(seconds: 2));
+
+          status('step 4: high-risk frame...');
+          await sendAll(plan(risk), '4 risk');
+          await Future<void>.delayed(const Duration(seconds: 3));
+          final armedImages = await sendChanged(
+            plan(risk.withArmed('p24r')),
+            'P24 arm',
+          );
+          results.add('4 arm: $armedImages image(s)');
+          results.add('5: swipe now, do not tap');
+          status(results.join(' · '));
+        },
       ),
     ];
 
