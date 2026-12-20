@@ -341,6 +341,63 @@ Map<String, Object?> clearJson(String documentId) {
   };
 }
 
+/// `ui.template.save` for a home-screen widget template (contract revision
+/// 9): a title and a count, shown as a two-component widget. The same shape
+/// an agent would save with `hud_template_save`.
+Map<String, Object?> widgetTemplateSaveJson({
+  String name = 'count-widget',
+  int version = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.template.save',
+    'name': name,
+    'version': version,
+    'params': <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{
+        'title': <String, Object?>{'type': 'string', 'maxLength': 24},
+        'count': <String, Object?>{
+          'type': 'integer',
+          'minimum': 0,
+          'maximum': 999,
+        },
+        'noun': <String, Object?>{'type': 'string', 'default': 'items'},
+      },
+      'required': <String>['title', 'count'],
+    },
+    'body': <String, Object?>{
+      'space': 'glance',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'title',
+          'type': 'text',
+          'props': <String, Object>{'text': r'${title}'},
+        },
+        <String, Object>{
+          'id': 'value',
+          'type': 'text',
+          'props': <String, Object>{'text': r'${count} ${noun}'},
+        },
+      ],
+    },
+  };
+}
+
+/// Renders a saved template with [data] (the `{type: "template"}` form).
+Map<String, Object?> templateRenderJson({
+  required String documentId,
+  required String name,
+  required Map<String, Object?> data,
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{'type': 'template', 'name': name, 'data': data},
+  };
+}
+
 /// One scripted mock-server step: push [message] after [step] * step delay.
 final class HudScenarioStep {
   const HudScenarioStep(this.step, this.message);
@@ -431,6 +488,35 @@ List<HudScenarioStep>? hudScenarioScript(
         HudScenarioStep(1, alertRenderJson(revision: r + 1)),
         HudScenarioStep(2, clearJson('alert-doc')),
         HudScenarioStep(3, clearJson('status-card')),
+      ];
+    case 'templates':
+      // Contract revision 9: save a widget template once, then render it
+      // twice with different data. The phone answers with ui.template.result
+      // (saved) and one ui.rendered per widget.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, widgetTemplateSaveJson()),
+        HudScenarioStep(
+          1,
+          templateRenderJson(
+            documentId: 'widget-tickets',
+            name: 'count-widget',
+            revision: r + 1,
+            data: <String, Object?>{'title': 'Tickets', 'count': 17},
+          ),
+        ),
+        HudScenarioStep(
+          2,
+          templateRenderJson(
+            documentId: 'widget-builds',
+            name: 'count-widget',
+            revision: r + 1,
+            data: <String, Object?>{
+              'title': 'Builds',
+              'count': 4,
+              'noun': 'failing',
+            },
+          ),
+        ),
       ];
     case 'decision':
       return <HudScenarioStep>[

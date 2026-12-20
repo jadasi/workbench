@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 8 (2026-12-20). This is the agent-facing guide to
+STATUS: contract revision 9 (2026-12-20). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -23,7 +23,7 @@ contract revision, the component list, the limits, and whether the HUD is
 active (`sliceMode`). If `sliceMode` is false, renders are rejected with
 `sliceModeOff`; previews still work.
 
-## Four tools
+## Seven tools
 
 | Tool | Use it to | Wire |
 |---|---|---|
@@ -31,6 +31,9 @@ active (`sliceMode`). If `sliceMode` is false, renders are rejected with
 | `hud_decide` | Ask the wearer to approve or choose | `decision.request` |
 | `hud_update` | Change values on a rendered document without a rebuild | `ui.update` |
 | `hud_preview` | See a PNG of what the glasses will show, and lint findings, before rendering | `ui.preview` |
+| `hud_template_save` | Save a reusable layout with `${param}` slots | `ui.template.save` |
+| `hud_template_delete` | Delete a saved template | `ui.template.delete` |
+| `hud_render_template` | Show a saved template with new data | `ui.render` with `doc.type: "template"` |
 
 Only `hud_decide` may carry `choice` or `confirm`. Nothing else collects a
 decision.
@@ -110,23 +113,26 @@ Work down this list and stop at the first match.
 
 1. **Approve or choose?** Use `hud_decide` with `confirm` or `choice`.
    Always. Never fake a decision with text and gestures.
-2. **One number?** Use `data` with `value` (rendered as a stat). If it
+2. **A saved template fits?** Use `hud_render_template` with the
+   template's `data`. It is the cheapest and most consistent answer. See
+   Templates.
+3. **One number?** Use `data` with `value` (rendered as a stat). If it
    ticks every few seconds, see Live values.
-3. **A trend over time?** Use `data` with `series`. The phone picks a
+4. **A trend over time?** Use `data` with `series`. The phone picks a
    sparkline, or a stat with a trend line when you also send `value`.
-4. **Ranking or comparison?** Use `data` with `ranking`.
-5. **Parts of a whole?** Use `data` with `parts`. They render as horizontal
+5. **Ranking or comparison?** Use `data` with `ranking`.
+6. **Parts of a whole?** Use `data` with `parts`. They render as horizontal
    bars with percentages. There is no pie chart.
-6. **Several labelled values?** Use `keyValue`, or `table` with two columns.
-7. **Rows with three or four columns?** Use `table`. It pages; it never
+7. **Several labelled values?** Use `keyValue`, or `table` with two columns.
+8. **Rows with three or four columns?** Use `table`. It pages; it never
    draws a grid.
-8. **Progress through steps or a plan?** Use `checklist` (display only) or
+9. **Progress through steps or a plan?** Use `checklist` (display only) or
    `progress`.
-9. **State of something?** Use `status`, with one of `neutral`, `active`,
+10. **State of something?** Use `status`, with one of `neutral`, `active`,
    `success`, `warning`, `critical`.
-10. **A picture the wearer needs to see?** Use `image`, only when you were
+11. **A picture the wearer needs to see?** Use `image`, only when you were
     given the picture. See Pictures. Never use it for data.
-11. **Anything else?** Use `text`. Plain text is a good answer.
+12. **Anything else?** Use `text`. Plain text is a good answer.
 
 Prefer `data` over choosing a chart type yourself. Choosing the wrong chart
 is the most common failure in generated charts, and `data` lets the phone
@@ -284,6 +290,77 @@ support, such as a line through two points: render the numbers with
 `data` instead. Never reply without a tool call when the wearer asked to
 see something.
 
+## Templates
+
+Save a layout once with `hud_template_save`, then show it many times with
+`hud_render_template` and different data. Use a template when you will
+render the same composition again (a gauge, a status card, a home-screen
+widget); use `hud_render` for one-offs. A template you saved is yours
+alone: another agent cannot see or use it.
+
+```json
+{
+  "name": "gauge",
+  "version": 1,
+  "space": "glance",
+  "params": {
+    "type": "object",
+    "properties": {
+      "title": {"type": "string", "maxLength": 20},
+      "value": {"type": "integer", "minimum": 0, "maximum": 100},
+      "unit": {"type": "string", "default": "%"}
+    },
+    "required": ["title", "value"]
+  },
+  "root": ["head", "n"],
+  "components": [
+    {"id": "head", "type": "header", "props": {"title": "${title}"}},
+    {"id": "n", "type": "data",
+      "props": {"label": "Level", "value": "${value}", "unit": "${unit}"}}
+  ]
+}
+```
+
+Then render it:
+
+```json
+{
+  "documentId": "cpu-now",
+  "revision": 1,
+  "template": "gauge",
+  "data": {"title": "CPU", "value": 41}
+}
+```
+
+Rules:
+
+- A name is lower-case letters, digits and hyphens (at most 32). A version
+  is a whole number. Saving the same name and version again replaces it;
+  bump the version for a changed layout.
+- `params` lists each parameter's `type` (`string`, `number`, `integer`,
+  `boolean`, or `array` of those). Add `maxLength`, `minimum`, `maximum`,
+  `enum`, or `maxItems` so bad data is refused. A parameter is `required`
+  or has a `default`. Do not use other JSON Schema keywords.
+- Put `${param}` slots in prop values only, never in ids or types. A value
+  that is exactly one slot keeps the parameter's type: `"value": "${n}"`
+  takes the number. An array parameter fills a whole value (a `spark`
+  series), not part of a text. Data is substituted once; a value that
+  looks like a slot is shown as it is.
+- No `choice` or `confirm` in a template. Decisions are `hud_decide`.
+- It has to pass lint to be saved. Read `ui.template.result`: `saved`, or
+  `rejected` with the reason first in `warnings` and the findings in
+  `lint`. Fix and save again. Limits: 32 templates, 8 KB each.
+- Each render is checked again. A template that no longer lints after a
+  contract revision change is disabled: renders come back `rejected` with
+  `template-disabled` and its name, and `ui.capabilities` lists it with
+  `enabled: false`. Save it again at a new version after fixing.
+- Bad data comes back `rejected` as `template-data`; the revision is not
+  used up. `template-not-found` means you do not own that name.
+- `ui.capabilities.templates.owned` lists what you own, so you can reuse a
+  template after a reconnect instead of saving it again. Saved templates
+  survive a restart of the phone app, but nothing shows until you render.
+- A wearer sets quiet hours and mutes. See `muted` and `deferred` below.
+
 ## Fixing problems
 
 Every render is answered with `ui.rendered {status, warnings, lint}`.
@@ -294,8 +371,11 @@ Every render is answered with `ui.rendered {status, warnings, lint}`.
 - `deferred`: valid, but a space rule holds it back: a widget that is not
   showing, a widget refresh inside the 8 s limit, or a document the wearer
   just dismissed. Do not resend it faster.
-- `muted`: the wearer's preferences hide it. Nothing sends this yet; treat
-  it like `deferred` and do not retry.
+- `muted`: the wearer's preferences hide it (a mute, or a space the wearer
+  turned off for you). It is not shown later. Do not retry in a loop; the
+  `preferences` field of `ui.capabilities` says what can show right now.
+  A `deferred` during the wearer's quiet hours also means "not now": send it
+  again later if it still matters.
 - `queued`: it is valid but waiting. Another document of equal or higher
   priority holds the glasses, often your own earlier one. You get
   `rendered` (or `degraded`) for the same id when it shows. Do not resend

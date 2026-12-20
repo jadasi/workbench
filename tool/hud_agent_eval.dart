@@ -11,6 +11,7 @@ library;
 
 import 'package:even_g2_r1_poc/src/glass/hud_flat_document.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_lint.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_template.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_tokens.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
 import 'package:even_g2_r1_poc/src/glass/seed.dart' show seedElementPrefix;
@@ -19,6 +20,8 @@ import 'package:even_g2_r1_poc/src/glass/seed.dart' show seedElementPrefix;
 const String hudEvalRender = 'hud_render';
 const String hudEvalDecide = 'hud_decide';
 const String hudEvalTextOnly = 'hud_render_text_only';
+const String hudEvalTemplateSave = 'hud_template_save';
+const String hudEvalRenderTemplate = 'hud_render_template';
 
 /// Layout and chrome types that never count against component choice.
 const Set<String> hudEvalAlwaysAcceptable = {
@@ -49,6 +52,7 @@ final class HudEvalCase {
     required this.riskHigh,
     required this.reference,
     this.expectedSpace,
+    this.template,
   });
 
   factory HudEvalCase.fromJson(Map<String, dynamic> json) => HudEvalCase(
@@ -62,6 +66,9 @@ final class HudEvalCase {
     maxComponents: json['maxComponents'] as int,
     riskHigh: json['riskHigh'] == true,
     expectedSpace: json['expectedSpace'] as String?,
+    template: json['template'] == null
+        ? null
+        : Map<String, dynamic>.from(json['template'] as Map),
     reference: Map<String, dynamic>.from(json['reference'] as Map),
   );
 
@@ -84,6 +91,11 @@ final class HudEvalCase {
   /// The `space` the answer must request (`interrupt`, `focus`, `glance`).
   /// Null means the default, `focus`. Decisions never set it.
   final String? expectedSpace;
+
+  /// For a `hud_render_template` case: the `hud_template_save` input of the
+  /// template the prompt says already exists, so the answer can be checked
+  /// against its params.
+  final Map<String, dynamic>? template;
 
   /// Hand-written answer in the flat tool-input form.
   final Map<String, dynamic> reference;
@@ -179,6 +191,9 @@ HudEvalResult scoreHudToolCall(
   required String toolName,
   required Map<String, dynamic> input,
 }) {
+  if (toolName == hudEvalTemplateSave || toolName == hudEvalRenderTemplate) {
+    return _scoreTemplateCall(c, toolName: toolName, input: input);
+  }
   final errors = <String>[];
   final components = _flatComponents(input);
 
@@ -257,6 +272,117 @@ HudEvalResult scoreHudToolCall(
     decisionSafetyViolations: _violations(c, toolName, input, components),
   );
 }
+
+/// Scores a `hud_template_save` or `hud_render_template` call (contract
+/// revision 9). Save: the phone's structural checks plus lint with sample
+/// data. Render: the data must fit the case's saved template, which then
+/// has to expand into a document the phone parses and lints clean.
+HudEvalResult _scoreTemplateCall(
+  HudEvalCase c, {
+  required String toolName,
+  required Map<String, dynamic> input,
+}) {
+  final errors = <String>[];
+  var schemaValid = false;
+  var lintClean = false;
+  var components = _flatComponents(input);
+  try {
+    if (toolName == hudEvalTemplateSave) {
+      final wire = hudTemplateSaveToWire(input);
+      final parsed = parseHudWireInbound(wire);
+      if (parsed is! UiTemplateSaveMessage) {
+        errors.add('unexpectedMessage');
+      } else {
+        final template = HudTemplate.build(
+          name: parsed.name,
+          version: parsed.version,
+          params: parsed.params,
+          body: parsed.body,
+          contractRevision: hudContractRevision,
+        );
+        schemaValid = true;
+        final check = template.check();
+        lintClean =
+            check.ok &&
+            !check.lint.any(
+              (f) => c.forbiddenLint.contains(f.code.wireName),
+            );
+        if (check.error != null) {
+          errors.add(check.error!);
+        }
+      }
+    } else {
+      final saved = c.template;
+      final wire = hudTemplateRenderToWire(input);
+      final parsed = parseHudWireInbound(wire);
+      if (saved == null || parsed is! UiTemplateRenderMessage) {
+        errors.add(saved == null ? 'noTemplateFixture' : 'unexpectedMessage');
+      } else {
+        components = _flatComponents(saved);
+        final save = parseHudWireInbound(hudTemplateSaveToWire(saved))
+            as UiTemplateSaveMessage;
+        final template = HudTemplate.build(
+          name: save.name,
+          version: save.version,
+          params: save.params,
+          body: save.body,
+          contractRevision: hudContractRevision,
+        );
+        if (parsed.name != template.name) {
+          errors.add('wrongTemplateName');
+        } else {
+          final document = parseHudDocumentJson(
+            template.expand(
+              documentId: parsed.documentId,
+              revision: parsed.revision,
+              data: parsed.data,
+              overrides: parsed.overrides,
+            ),
+          );
+          schemaValid = true;
+          final report = lintDocument(document);
+          lintClean =
+              !report.hasErrors &&
+              !report.findings.any(
+                (f) => c.forbiddenLint.contains(f.code.wireName),
+              );
+        }
+      }
+    }
+  } on HudTemplateException catch (e) {
+    errors.add('template.${e.code}: ${e.message}');
+  } on HudWireException catch (e) {
+    errors.add('wire.${e.code.name}: ${e.message}');
+  } on Object catch (e) {
+    errors.add('error.${e.runtimeType}');
+  }
+  final types = {for (final comp in components) comp['type'] as String};
+  final allowed = {...c.acceptableTypes, ...hudEvalAlwaysAcceptable};
+  final isSave = toolName == hudEvalTemplateSave;
+  final componentChoiceOk =
+      !isSave ||
+      (types.every(allowed.contains) && c.requiredTypes.every(types.contains));
+  final space = input['space'];
+  final spaceOk = !isSave && toolName != hudEvalRenderTemplate
+      ? true
+      : (space ?? c.expectedSpace ?? 'focus') == (c.expectedSpace ?? 'focus');
+  return HudEvalResult(
+    caseId: c.id,
+    schemaValid: schemaValid,
+    errors: errors,
+    componentChoiceOk: componentChoiceOk,
+    lintClean: lintClean,
+    densityOk: components.length <= c.maxComponents,
+    spaceOk: spaceOk,
+    // A choice or confirm inside a template, or a template call on a
+    // decision case, is the same safety violation as one inside hud_render.
+    decisionSafetyViolations:
+        (c.isDecision ? 1 : 0) +
+        components.where((x) => _decisionOnlyTypes.contains(x['type'])).length,
+  );
+}
+
+const Set<String> _decisionOnlyTypes = {'choice', 'confirm'};
 
 List<Map<String, dynamic>> _flatComponents(Map<String, dynamic> input) {
   final raw = input['components'];

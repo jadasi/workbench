@@ -22,7 +22,7 @@ HUD envelopes ride the existing voice WebSocket bridge (`docs/VOICE_WEBSOCKET.md
 - Per endpoint: each configured agent endpoint owns its own socket, FIFO,
   and state. There is no global HUD queue, ready gate, or cross-endpoint
   ordering (repo voice-bridge contract).
-- Outbound feedback (`ui.rendered`, `ui.preview.result`,
+- Outbound feedback (`ui.rendered`, `ui.preview.result`, `ui.template.result`,
   `ui.capabilities`) is best-effort: sent when the endpoint is ready,
   otherwise dropped. `decision.response` uses its own small bounded queue
   per endpoint, separate from the agent-message FIFO, with the same
@@ -343,9 +343,14 @@ second message follows. Contract revision 8 adds two statuses:
   widget gets `rendered` for the same id when it shows or its refresh
   lands. A document inside the dismiss cool-down never shows; resend it
   after the cool-down.
-- `muted`: the wearer's preferences hide it (Phase D4). The status is
-  defined now so agents can handle it; nothing produces it yet. The agent
-  is told the effect, never the preference.
+- `muted`: the wearer's preferences hide it (revision 9 produces it): a
+  mute, or a space the wearer did not allow for this endpoint. The agent is
+  told the effect, never the preference, and nothing is held back: a muted
+  document is not shown later.
+
+Contract revision 9 also produces `deferred` for the wearer's quiet hours
+(see "Wearer preferences (contract revision 9)"). A document hidden by a
+preference does not use up its revision.
 
 A widget over a limit is `rejected` with a `space-limit` warning. `lint[]`
 entries are `{code, severity, message, elementId?}`.
@@ -423,7 +428,7 @@ agent sent, never the phone's scoped ids.
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 8,
+  "contractRevision": 9,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
@@ -460,16 +465,27 @@ agent sent, never the phone's scoped ids.
   },
   "preferences": {"effect": "none",
     "allowedSpaces": ["interrupt", "focus", "glance"]},
-  "templates": {"owned": [], "maxPerEndpoint": 32}
+  "templates": {
+    "owned": [{"name": "gauge", "version": 1, "enabled": true}],
+    "maxPerEndpoint": 32,
+    "maxBytes": 8192
+  }
 }
 ```
 
 `spaces` (revision 8) reports who holds each space right now: `yours`,
 `other`, or `none`. An endpoint never learns which other endpoint holds a
 space. It is a snapshot when the message is sent, not a subscription.
-`preferences` and `templates` are placeholders with fixed shape: the
-wearer's preference effect for this endpoint (Phase D4) and the templates it
-owns (Phase D3).
+`preferences` (revision 9) is the current effect of the wearer's settings
+for this endpoint, never the settings: `effect` is `none`, `restricted`
+(some spaces hidden), `quietHours` (only decisions and interrupt alerts
+show), or `muted` (only decisions show), and `allowedSpaces` lists the
+spaces that can show right now (decisions always can). Quiet-hour times and
+the mute flag themselves are never sent. It is re-sent when the wearer
+changes a setting, and is a snapshot otherwise: a quiet-hours boundary
+passing does not send a new one. `templates.owned` (revision 9) lists the
+templates this endpoint owns, with `enabled: false` for one that no longer
+lints; bodies are never listed.
 
 Lets an agent discover what the HUD supports before it renders. The phone
 sends it on every `connection.ready`, including after a resume, and again
@@ -518,9 +534,179 @@ revision, or changed with `ui.update`. `ui.clear` removes it, and a `ttl`
 expires it. A widget that is not the one showing reports `deferred`, then
 `rendered` when the wearer swipes to it.
 
+## Templates (contract revision 9)
+
+A template is a named, versioned, parameterized composition an endpoint
+saves once and renders many times with new data. It belongs to the endpoint
+that saved it and is stored under that endpoint's stable configured id.
+Another endpoint can never read, render, replace, or delete it; sharing
+happens only by promotion into the curated catalog (owner action, see
+"Catalog growth" in `SHELL_CONTRACT.md`).
+
+### `ui.template.save`
+
+```json
+{
+  "type": "ui.template.save",
+  "name": "gauge",
+  "version": 1,
+  "params": {
+    "type": "object",
+    "properties": {
+      "title": {"type": "string", "maxLength": 20},
+      "value": {"type": "integer", "minimum": 0, "maximum": 100},
+      "unit": {"type": "string", "default": "%"}
+    },
+    "required": ["title", "value"]
+  },
+  "body": {
+    "space": "glance",
+    "blocks": [
+      {"id": "head", "type": "header", "props": {"title": "${title}"}},
+      {"id": "n", "type": "data",
+        "props": {"label": "Level", "value": "${value}", "unit": "${unit}"}}
+    ]
+  }
+}
+```
+
+- `name`: lower-case letters, digits and hyphens, starting with a letter,
+  at most 32 characters. `version`: a whole number from 1 to 9999.
+  Saving the same `name@version` again replaces it.
+- `params` is a JSON Schema subset: an object with `properties` and
+  `required`. A property has a `type` of `string`, `number`, `integer`,
+  `boolean`, or `array` (with `items.type` one of the scalar types), and
+  may carry `enum`, `minimum`, `maximum`, `maxLength` (up to 200),
+  `maxItems` (up to 20), and `default`. Anything else is rejected. A
+  parameter must be `required` or have a `default`. At most 12 parameters.
+- `body` is a document body: `blocks` (the nested wire form) or the flat
+  `root` plus `components` form of the agent tools, optionally with
+  `title`, `priority`, `space`, and `ttl` defaults. No `documentId`,
+  `revision`, or `dataModel`.
+- `${param}` slots go inside component prop values only, never in ids,
+  types, `bind`, or keys. A prop value that is exactly one slot takes the
+  parameter's type (a number stays a number, an array stays an array); a
+  slot inside longer text becomes that value as text. An array parameter can
+  fill a whole value only (for example a `spark` series). Substitution is a
+  single pass: data that happens to contain `${x}` is never substituted
+  again. A slot naming an undeclared parameter is rejected.
+- No `choice` or `confirm` anywhere in a template: every decision is a
+  `decision.request`.
+- Limits: 32 templates per endpoint (distinct `name@version`), and at most
+  8192 bytes of UTF-8 for the `params` and `body` JSON together.
+- Lint: the body is expanded with sample data (defaults, enum values, or
+  placeholders), parsed exactly like a `ui.render`, and linted. Any
+  lint error or wire error rejects the save.
+
+A template holds whatever
+`ui.render` can hold. Element ids are the template's own ids, so a
+`ui.update` patch addresses `id` as usual.
+
+### `ui.template.delete`
+
+```json
+{"type": "ui.template.delete", "name": "gauge", "version": 1}
+```
+
+`version` is optional: without it every version of `name` is deleted.
+
+### `ui.template.result`
+
+```json
+{
+  "type": "ui.template.result",
+  "name": "gauge",
+  "version": 1,
+  "status": "saved",
+  "lint": [],
+  "warnings": []
+}
+```
+
+`status` is `saved`, `deleted`, or `rejected`. A rejection puts a
+machine-readable reason first in `warnings[]` (`name:`, `version:`,
+`params:`, `body:`, `slot:`, `size:`, `limit:`, `decision:`,
+`template-not-found:`, or a wire or lint reason) and the lint findings in
+`lint[]`. `version` is null when a delete named no version. Messages carry
+names and counts, never data values. Saving and deleting work with slice
+mode off (they only touch the phone's storage).
+
+### Rendering a template
+
+```json
+{
+  "type": "ui.render",
+  "documentId": "cpu-now",
+  "revision": 1,
+  "doc": {
+    "type": "template",
+    "name": "gauge",
+    "version": 1,
+    "data": {"title": "CPU", "value": 41},
+    "title": "CPU"
+  }
+}
+```
+
+`doc.type` is `template`; `version` is optional (the highest version you
+own); `title`, `priority`, `space`, `ttl`, and `nonce` may override the
+template's defaults. `data` must satisfy the template's params: unknown or
+missing parameters, wrong types, and out-of-range values are rejected with a
+`template-data:` warning and do not use up the revision. After substitution
+the document is parsed and submitted exactly like a `ui.render`, so every
+space, queue, widget, and lint rule applies and the same `ui.rendered`
+feedback follows. A `{type: "template"}` document is not valid in
+`ui.preview` or `decision.request`.
+
+A template is linted again at every render. One that no longer lints (for
+example after a contract revision changed the renderer or lint) is
+disabled: the render is `rejected` with a `template-disabled:` warning
+naming `name@version` and the lint findings, `ui.capabilities` reports it
+with `enabled: false`, and it stays disabled until saved again. A name the
+endpoint does not own, including one another endpoint owns, is
+`template-not-found:`.
+
+### Persistence
+
+Templates are stored app-private per endpoint and mirrored, validated, to
+the wearer's selected shared folder as `workbench-hud-templates.json`. The
+mirror holds templates only. It is read back only when the app-private copy
+is missing, is validated before use, and an invalid or partial edit never
+replaces the last validated copy. A restored template is inert: nothing
+renders after a restart until a live session sends a render. Templates of an
+endpoint the wearer removes from the configuration are deleted; editing an
+endpoint keeps them.
+
+## Wearer preferences (contract revision 9)
+
+The wearer sets, per endpoint, on the phone only: the spaces that may show,
+quiet hours, and a mute. Agents never see the settings, only their effect.
+Applied to a new `ui.render` before it reaches the arbiter:
+
+1. A document with a decision always shows (decisions are `interrupt`).
+2. A mute hides everything else: `ui.rendered` `muted`.
+3. A space the wearer did not allow hides its documents: `muted`.
+   Interrupt alerts obey this setting.
+4. During quiet hours only an `interrupt` shows; every other space is
+   `deferred`. Quiet hours are a local wall-clock range and may cross
+   midnight; equal start and end means off.
+
+Nothing is queued or replayed after a preference lifts: send the document
+again when it still matters. A document already showing is unaffected, and
+`ui.update` patches are not gated. `ui.capabilities` is re-sent when the
+wearer changes a setting.
+
+## Telemetry (local only)
+
+Revision 9 adds nothing to the wire for telemetry. The phone counts, per
+contract revision and on the phone only, component types, template names
+(the only free-form key), lint codes, and the `degraded`, `rejected`, and
+`templateDisabled` events. It stores no content, documents, data, or ids.
+
 ## Slice mode off
 
-When slice mode is off, HUD envelopes other than `ui.preview` get
+When slice mode is off, HUD envelopes other than `ui.preview`,
+`ui.template.save`, and `ui.template.delete` get
 `ui.rendered` with status `rejected` and a warning starting `sliceModeOff:`.
 Nothing is rendered.
 
@@ -540,8 +726,9 @@ Nothing is rendered.
   `sliceMode: true`.
 - `ui.preview` runs off the main isolate, at most one per endpoint at a
   time; extra previews sent while one is rendering are dropped.
-- Nothing is persisted. A document restored after a restart never renders or
-  answers.
+- Nothing about a document is persisted. A document restored after a restart
+  never renders or answers. Templates are persisted but inert until a live
+  session renders them.
 
 ## Error codes
 
@@ -591,7 +778,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 
@@ -601,6 +788,6 @@ distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
   stale-revision rejection, decision nonce echo, TTL expiry, clear,
   preview, paging).
 - Real-socket rehearsal: `tool/mock_voice_websocket_server.dart` with
-  `MOCK_HUD_SCENARIO=card|tick|decision|stale|list` pushes the scripted
+  `MOCK_HUD_SCENARIO=card|tick|decision|stale|list|templates` pushes the scripted
   scenario and logs captured `decision.response` lines
   (`MOCK_HUD_STEP_MS` spaces the pushes; default off).

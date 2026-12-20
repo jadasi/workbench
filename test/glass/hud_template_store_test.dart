@@ -57,7 +57,7 @@ Map<String, dynamic> body() => <String, dynamic>{
   ],
 };
 
-HudTemplatePersistence persistence(
+HudTemplatePersistence _persistence(
   HudTemplateRegistry registry,
   _MemoryFile file,
   _Folder? folder,
@@ -85,7 +85,7 @@ void main() {
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
     final folder = _Folder();
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     expect(save(registry).status, 'saved');
     await store.flush();
@@ -102,7 +102,7 @@ void main() {
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
     final folder = _Folder();
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     save(registry);
     await store.flush();
@@ -116,14 +116,14 @@ void main() {
   test('templates survive a restart from the private file', () async {
     final file = _MemoryFile();
     final first = HudTemplateRegistry();
-    final store = persistence(first, file, null);
+    final store = _persistence(first, file, null);
     await store.load();
     save(first);
     save(first, endpoint: 'endpoint-2', name: 'other');
     await store.flush();
 
     final second = HudTemplateRegistry();
-    await persistence(second, file, null).load();
+    await _persistence(second, file, null).load();
     expect(second.ownedBy('endpoint-1').single.name, 'gauge');
     expect(second.ownedBy('endpoint-2').single.name, 'other');
     expect(second.ownedBy('endpoint-1').single.enabled, isTrue);
@@ -133,13 +133,13 @@ void main() {
       () async {
     final file = _MemoryFile();
     final first = HudTemplateRegistry();
-    final store = persistence(first, file, null);
+    final store = _persistence(first, file, null);
     await store.load();
     save(first);
     await store.flush();
     var changes = 0;
     final second = HudTemplateRegistry(onChanged: () => changes++);
-    await persistence(second, file, null).load();
+    await _persistence(second, file, null).load();
     // Loading stores templates; it never raises a render, and the registry
     // has no render path of its own.
     expect(second.lookup('endpoint-1', 'gauge', null), isNotNull);
@@ -150,21 +150,21 @@ void main() {
     final file = _MemoryFile();
     final folder = _Folder();
     final writer = HudTemplateRegistry();
-    final writerStore = persistence(writer, file, null);
+    final writerStore = _persistence(writer, file, null);
     await writerStore.load();
     save(writer, name: 'mine');
     await writerStore.flush();
 
     final other = HudTemplateRegistry();
     final otherFile = _MemoryFile();
-    final otherStore = persistence(other, otherFile, null);
+    final otherStore = _persistence(other, otherFile, null);
     await otherStore.load();
     save(other, name: 'theirs');
     await otherStore.flush();
     folder.files[hudTemplatesSharedFileName] = otherFile.text!;
 
     final restored = HudTemplateRegistry();
-    final restoredStore = persistence(restored, file, folder);
+    final restoredStore = _persistence(restored, file, folder);
     await restoredStore.load();
     expect(restored.ownedBy('endpoint-1').map((t) => t.name), <String>['mine']);
     await restoredStore.syncShared();
@@ -179,7 +179,7 @@ void main() {
     final folder = _Folder();
     final seed = HudTemplateRegistry();
     final seedFile = _MemoryFile();
-    final seedStore = persistence(seed, seedFile, null);
+    final seedStore = _persistence(seed, seedFile, null);
     await seedStore.load();
     save(seed);
     await seedStore.flush();
@@ -187,7 +187,7 @@ void main() {
 
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     expect(registry.ownedBy('endpoint-1').single.name, 'gauge');
     expect(file.text, isNotNull, reason: 'recovery restores the private copy');
@@ -199,7 +199,7 @@ void main() {
     folder.files[hudTemplatesSharedFileName] = '{"version": 1, "endpoints": {';
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     expect(registry.isEmpty, isTrue);
     await store.syncShared();
@@ -266,7 +266,7 @@ void main() {
       () async {
     final file = _MemoryFile();
     final first = HudTemplateRegistry();
-    final store = persistence(first, file, null);
+    final store = _persistence(first, file, null);
     await store.load();
     save(first);
     await store.flush();
@@ -274,7 +274,7 @@ void main() {
     final second = HudTemplateRegistry(
       check: (_) => const HudTemplateCheck(error: 'invalid: changed'),
     );
-    await persistence(second, file, null).load();
+    await _persistence(second, file, null).load();
     final owned = second.ownedBy('endpoint-1').single;
     expect(owned.enabled, isFalse);
     expect(second.lookup('endpoint-1', 'gauge', null), isNotNull);
@@ -284,7 +284,7 @@ void main() {
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
     final folder = _Folder()..failWrites = true;
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     save(registry);
     await store.flush();
@@ -297,7 +297,7 @@ void main() {
     final registry = HudTemplateRegistry();
     final file = _MemoryFile();
     final folder = _Folder()..available = false;
-    final store = persistence(registry, file, folder);
+    final store = _persistence(registry, file, folder);
     await store.load();
     save(registry);
     await store.flush();
@@ -323,7 +323,7 @@ void main() {
       final registry = HudTemplateRegistry();
       final file = _MemoryFile();
       final folder = _Folder();
-      final store = persistence(registry, file, folder);
+      final store = _persistence(registry, file, folder);
       await store.load();
       save(registry);
       save(registry, version: 2);
@@ -347,12 +347,12 @@ void main() {
     test('refuses without a folder, an unknown name, or a bad name',
         () async {
       final registry = HudTemplateRegistry();
-      final store = persistence(registry, _MemoryFile(), _Folder()..available = false);
+      final store = _persistence(registry, _MemoryFile(), _Folder()..available = false);
       await store.load();
       save(registry);
       expect(await store.exportCandidate('gauge'), HudCandidateExportResult.noFolder);
       final folder = _Folder();
-      final withFolder = persistence(registry, _MemoryFile(), folder);
+      final withFolder = _persistence(registry, _MemoryFile(), folder);
       expect(await withFolder.exportCandidate('missing'), HudCandidateExportResult.notFound);
       expect(await withFolder.exportCandidate('../evil'), HudCandidateExportResult.notFound);
       expect(folder.files, isEmpty);
@@ -361,7 +361,7 @@ void main() {
     test('a failing write reports failed', () async {
       final registry = HudTemplateRegistry();
       final folder = _Folder();
-      final store = persistence(registry, _MemoryFile(), folder);
+      final store = _persistence(registry, _MemoryFile(), folder);
       await store.load();
       save(registry);
       await store.flush();

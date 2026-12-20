@@ -7,6 +7,7 @@ import 'package:even_g2_r1_poc/src/glass/glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/glass_gesture.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_bridge_router.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_document.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_template.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
 import 'package:even_g2_r1_poc/src/glass/mock/mock_glass_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/seed.dart';
@@ -379,6 +380,37 @@ void main() {
   });
 
   group('mock scenarios', () {
+    test('templates saves a widget template then renders it twice', () async {
+      final registry = HudTemplateRegistry();
+      final templated = HudBridgeRouter(
+        outbound: outbound,
+        now: () => clock,
+        templates: registry,
+      )..attachArbiter(arbiter);
+      addTearDown(templated.dispose);
+      final script = hudScenarioScript('templates')!;
+      expect(script.length, 3);
+      for (final step in script) {
+        await templated.handleInbound('ep-a', step.message);
+        await pump();
+      }
+      expect(
+        outbound.of('ep-a', 'ui.template.result').single['status'],
+        'saved',
+      );
+      expect(registry.ownedBy('ep-a').single.name, 'count-widget');
+      expect(arbiter.widgetCountFor('h1'), 2);
+      final rendered = outbound.of('ep-a', 'ui.rendered');
+      expect(rendered.map((m) => m['documentId']), containsAll(<String>[
+        'widget-tickets',
+        'widget-builds',
+      ]));
+      expect(
+        rendered.map((m) => m['status']),
+        isNot(contains('rejected')),
+      );
+    });
+
     test('home publishes three widgets then refreshes the first', () async {
       final script = hudScenarioScript('home', liveTicks: 3)!;
       expect(script.length, 6);

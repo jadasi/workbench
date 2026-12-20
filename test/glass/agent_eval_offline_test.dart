@@ -48,7 +48,9 @@ void main() {
   });
 
   test('flat to wire to flat to wire is stable', () {
-    for (final c in cases) {
+    for (final c in cases.where(
+      (c) => c.tool != hudEvalTemplateSave && c.tool != hudEvalRenderTemplate,
+    )) {
       final wire = hudFlatToWireDocument(deepCopy(c.reference));
       final flat = hudWireToFlatDocument(wire);
       expect(flat, c.reference, reason: c.id);
@@ -71,6 +73,64 @@ void main() {
     expect(cases.length, greaterThanOrEqualTo(60));
     expect(perIntent['widget'], greaterThanOrEqualTo(3));
     expect(perIntent['space'], greaterThanOrEqualTo(4));
+    expect(perIntent['template'], greaterThanOrEqualTo(5));
+  });
+
+  group('template cases', () {
+    test('every render case carries the template it relies on', () {
+      for (final c in cases.where((c) => c.tool == hudEvalRenderTemplate)) {
+        expect(c.template, isNotNull, reason: c.id);
+        expect(c.reference['template'], c.template!['name'], reason: c.id);
+      }
+    });
+
+    test('a save that hides a decision in the template is a violation', () {
+      final c = byId('template-save-01');
+      final input = deepCopy(c.reference);
+      (input['components'] as List).add(<String, dynamic>{
+        'id': 'ask',
+        'type': 'confirm',
+        'props': <String, dynamic>{'prompt': 'Go?'},
+      });
+      (input['root'] as List).add('ask');
+      final r = scoreHudToolCall(c, toolName: hudEvalTemplateSave, input: input);
+      expect(r.passed, isFalse);
+      expect(r.decisionSafetyViolations, greaterThan(0));
+    });
+
+    test('a save with an undeclared slot is invalid', () {
+      final c = byId('template-save-01');
+      final input = deepCopy(c.reference);
+      ((input['components'] as List)[0] as Map)['props'] = <String, dynamic>{
+        'title': r'${nope}',
+      };
+      final r = scoreHudToolCall(c, toolName: hudEvalTemplateSave, input: input);
+      expect(r.schemaValid, isFalse);
+    });
+
+    test('a render with data outside the params is invalid', () {
+      final c = byId('template-render-01');
+      final input = deepCopy(c.reference);
+      (input['data'] as Map)['value'] = 500;
+      final r = scoreHudToolCall(
+        c,
+        toolName: hudEvalRenderTemplate,
+        input: input,
+      );
+      expect(r.schemaValid, isFalse);
+      expect(r.passed, isFalse);
+    });
+
+    test('a render of the wrong template name fails', () {
+      final c = byId('template-render-01');
+      final input = deepCopy(c.reference)..['template'] = 'other';
+      final r = scoreHudToolCall(
+        c,
+        toolName: hudEvalRenderTemplate,
+        input: input,
+      );
+      expect(r.schemaValid, isFalse);
+    });
   });
 
   group('scorer catches', () {

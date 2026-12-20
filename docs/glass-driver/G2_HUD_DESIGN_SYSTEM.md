@@ -367,8 +367,9 @@ validator can.
    Nothing else may collect a decision.
 2. A glance or notification? Use the `notify`/`glance` templates.
 3. A saved template fits? Send `{type: "template", name, data}`. Cheapest and
-   most consistent option. (Registry in C; schema slot reserved in B,
-   rejected `NOT_YET_SUPPORTED`.)
+   most consistent option. (Landed in contract revision 9, Phase D3:
+   `ui.template.save` and the `{type: "template"}` render form; see
+   `PHASE_B_WIRE_FORMAT.md`.)
 4. Showing numbers or trends? Use a Tier 2 figure. Pick from the closed list.
 5. A new layout? Compose Tier 1 and Tier 2 components inside
    `stack`/`row`/`tiles`/`card`. If it will be shown again, save it as a

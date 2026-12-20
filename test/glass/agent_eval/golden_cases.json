@@ -2999,5 +2999,349 @@
     }
    ]
   }
+ },
+ {
+  "id": "template-save-01",
+  "intent": "template",
+  "prompt": "I will show CPU, memory and disk levels as a percentage again and again. Save a reusable layout named gauge (version 1): a header with a title parameter (text, at most 20 characters) and a data component with an integer value parameter from 0 to 100 and a unit parameter that defaults to %.",
+  "tool": "hud_template_save",
+  "acceptableTypes": [
+   "data",
+   "header"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "reference": {
+   "name": "gauge",
+   "version": 1,
+   "params": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 20
+     },
+     "value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+     },
+     "unit": {
+      "type": "string",
+      "default": "%"
+     }
+    },
+    "required": [
+     "title",
+     "value"
+    ]
+   },
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "${title}"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Level",
+      "value": "${value}",
+      "unit": "${unit}"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "template-save-02",
+  "intent": "template",
+  "prompt": "Save a reusable widget template named trend-card, version 1, for the home screen: it takes a short label (text) and a series (a list of numbers) and shows them as a trend.",
+  "tool": "hud_template_save",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "expectedSpace": "glance",
+  "reference": {
+   "name": "trend-card",
+   "version": 1,
+   "params": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string",
+      "maxLength": 24
+     },
+     "series": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 12
+     }
+    },
+    "required": [
+     "label",
+     "series"
+    ]
+   },
+   "root": [
+    "trend"
+   ],
+   "components": [
+    {
+     "id": "trend",
+     "type": "data",
+     "props": {
+      "label": "${label}",
+      "series": "${series}"
+     }
+    }
+   ],
+   "space": "glance"
+  }
+ },
+ {
+  "id": "template-render-01",
+  "intent": "template",
+  "prompt": "A template named gauge (version 1) already exists: params title (text), value (integer 0 to 100) and unit (text, default %). Show CPU at 41 percent with it as document cpu-now.",
+  "tool": "hud_render_template",
+  "acceptableTypes": [
+   "data",
+   "header"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "template": {
+   "name": "gauge",
+   "version": 1,
+   "params": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 20
+     },
+     "value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+     },
+     "unit": {
+      "type": "string",
+      "default": "%"
+     }
+    },
+    "required": [
+     "title",
+     "value"
+    ]
+   },
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "${title}"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Level",
+      "value": "${value}",
+      "unit": "${unit}"
+     }
+    }
+   ]
+  },
+  "reference": {
+   "documentId": "cpu-now",
+   "revision": 1,
+   "template": "gauge",
+   "data": {
+    "title": "CPU",
+    "value": 41
+   }
+  }
+ },
+ {
+  "id": "template-render-02",
+  "intent": "template",
+  "prompt": "A template named gauge (version 1) already exists: params title (text), value (integer 0 to 100) and unit (text, default %). Show Memory at 63 with the unit GB as document mem-now.",
+  "tool": "hud_render_template",
+  "acceptableTypes": [
+   "data",
+   "header"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 3,
+  "riskHigh": false,
+  "template": {
+   "name": "gauge",
+   "version": 1,
+   "params": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "maxLength": 20
+     },
+     "value": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+     },
+     "unit": {
+      "type": "string",
+      "default": "%"
+     }
+    },
+    "required": [
+     "title",
+     "value"
+    ]
+   },
+   "root": [
+    "head",
+    "n"
+   ],
+   "components": [
+    {
+     "id": "head",
+     "type": "header",
+     "props": {
+      "title": "${title}"
+     }
+    },
+    {
+     "id": "n",
+     "type": "data",
+     "props": {
+      "label": "Level",
+      "value": "${value}",
+      "unit": "${unit}"
+     }
+    }
+   ]
+  },
+  "reference": {
+   "documentId": "mem-now",
+   "revision": 1,
+   "template": "gauge",
+   "data": {
+    "title": "Memory",
+    "value": 63,
+    "unit": "GB"
+   }
+  }
+ },
+ {
+  "id": "template-render-03",
+  "intent": "template",
+  "prompt": "The trend-card template exists for the home screen (params label text, series list of numbers). Put the last six response times on it: 120, 118, 131, 127, 119, 115 ms, labelled Latency, as document latency-widget.",
+  "tool": "hud_render_template",
+  "acceptableTypes": [
+   "data"
+  ],
+  "requiredTypes": [
+   "data"
+  ],
+  "forbiddenLint": [
+   "CHART_UNWARRANTED"
+  ],
+  "maxComponents": 2,
+  "riskHigh": false,
+  "template": {
+   "name": "trend-card",
+   "version": 1,
+   "params": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string",
+      "maxLength": 24
+     },
+     "series": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "maxItems": 12
+     }
+    },
+    "required": [
+     "label",
+     "series"
+    ]
+   },
+   "root": [
+    "trend"
+   ],
+   "components": [
+    {
+     "id": "trend",
+     "type": "data",
+     "props": {
+      "label": "${label}",
+      "series": "${series}"
+     }
+    }
+   ],
+   "space": "glance"
+  },
+  "reference": {
+   "documentId": "latency-widget",
+   "revision": 1,
+   "template": "trend-card",
+   "data": {
+    "label": "Latency",
+    "series": [
+     120,
+     118,
+     131,
+     127,
+     119,
+     115
+    ]
+   }
+  }
  }
 ]
