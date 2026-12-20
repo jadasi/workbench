@@ -431,9 +431,10 @@ String _bandText(List<LayoutElement> elements, int top, int bottom) {
 }
 
 /// The 4-bit BMP for every image of [plan], in order. Each figure or
-/// picture is painted once at its full width; a figure split across two containers
-/// sends one slice to each. A figure that fails to paint yields a blank
-/// image rather than a missing one, so container order stays intact.
+/// picture is painted once at its full width; a figure split across two
+/// containers sends one slice to each. A figure that fails to paint yields a
+/// blank image rather than a missing one, so container order stays intact. A
+/// picture that fails to decode paints its alt text.
 List<Uint8List> buildG2PlanBitmaps(G2PagePlan plan) {
   final painted = <String, Uint8List?>{};
   return <Uint8List>[
