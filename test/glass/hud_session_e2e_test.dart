@@ -106,6 +106,28 @@ void main() {
       expect(feedback['status'], 'rendered');
     });
 
+    test('a patch past the text limit is rejected with feedback', () async {
+      await session.handleInbound(cardRenderJson());
+      await pump();
+      outbound.clear();
+
+      final handled = await session.handleInbound(<String, dynamic>{
+        'type': 'ui.update',
+        'documentId': 'status-card',
+        'revision': 5,
+        'patches': <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'stat', 'text': 'x' * 5000},
+        ],
+      });
+
+      expect(handled, isTrue);
+      await pump();
+      final feedback = lastRendered('status-card')!;
+      expect(feedback['status'], 'rejected');
+      // The glasses still show the last good document.
+      expect(arbiter.currentDocument?.documentId, 'status-card');
+    });
+
     test('a stale revision is dropped with rejected feedback', () async {
       await session.handleInbound(cardRenderJson(revision: 2));
       await pump();

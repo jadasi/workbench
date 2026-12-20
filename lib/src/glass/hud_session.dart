@@ -499,7 +499,20 @@ final class HudSession {
       _dropStaleRevision(message.documentId, message.revision);
       return true;
     }
-    final outcome = await _arbiter.applyUpdate(message);
+    final HudUpdateOutcome outcome;
+    try {
+      outcome = await _arbiter.applyUpdate(message);
+    } on HudValidationException catch (error) {
+      // The patched document breaks a document limit (for example the total
+      // text size). Nothing was applied; tell the agent instead of leaving
+      // it without feedback.
+      _onWarning?.call('ui.update rejected: ${message.documentId}');
+      _rejectRender(
+        message.documentId,
+        'invalid-patch: ${error.message}',
+      );
+      return true;
+    }
     if (outcome.deferred) {
       // The refresh lands later; the widget reports `rendered` then.
       _pendingFeedback.add(message.documentId);
