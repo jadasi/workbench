@@ -1480,6 +1480,39 @@ final class G2Connection {
     _log('G2 multi-container', '$label • text $containerId updated');
   }
 
+  /// Image acknowledgements awaited by [_sendContainerImage], keyed by
+  /// container id. The glasses answer each image (EvenHub command 4) with
+  /// the container id, session, total size, and received size.
+  final Map<int, ({int session, Completer<void> done})> _imageAckWaiters =
+      <int, ({int session, Completer<void> done})>{};
+
+  /// How long one image may go unacknowledged before the page send stops.
+  static const Duration _imageAckTimeout = Duration(milliseconds: 1500);
+
+  void _handleImageAck(Map<int, Object> fields) {
+    final containerId = fields[1];
+    if (containerId is! int) {
+      return;
+    }
+    final waiter = _imageAckWaiters[containerId];
+    if (waiter == null) {
+      return;
+    }
+    final session = fields[3];
+    final total = fields[4];
+    final received = fields[7];
+    if (session is int && session != waiter.session) {
+      return;
+    }
+    if (total is int && received is int && received < total) {
+      return; // A partial acknowledgement of a multi-fragment image.
+    }
+    _imageAckWaiters.remove(containerId);
+    if (!waiter.done.isCompleted) {
+      waiter.done.complete();
+    }
+  }
+
   Future<int> _sendContainerImage(
     G2ImageContainer container,
     Uint8List bmp,
@@ -1490,6 +1523,13 @@ final class G2Connection {
       containerId: container.containerId,
       containerName: container.name,
     );
+    // Wait for the glasses to confirm the image before the next send (Even
+    // Hub SDK: never overlap image sends). Pacing on a timer alone let the
+    // right lens fall behind on image pages and hang (C2 hardware: P24
+    // run 3, the figures page on 219-220).
+    final session = _protocol.lastImageSession;
+    final ack = Completer<void>();
+    _imageAckWaiters[container.containerId] = (session: session, done: ack);
     final stopwatch = Stopwatch()..start();
     for (var index = 0; index < fragments.length; index++) {
       if (!isCurrent()) {
@@ -1505,6 +1545,18 @@ final class G2Connection {
       if (index < fragments.length - 1) {
         await Future<void>.delayed(_imageFragmentDelay);
       }
+    }
+    try {
+      await ack.future.timeout(_imageAckTimeout);
+    } on TimeoutException {
+      _imageAckWaiters.remove(container.containerId);
+      _log(
+        'G2 multi-container',
+        'image ${container.name} not acknowledged within '
+            '${_imageAckTimeout.inMilliseconds} ms',
+        isError: true,
+      );
+      throw StateError('Image ${container.name} was not acknowledged.');
     }
     stopwatch.stop();
     return stopwatch.elapsedMilliseconds;
@@ -2084,6 +2136,9 @@ final class G2Connection {
 
     if (message.serviceId == G2Ids.serviceEvenHub) {
       final outer = ProtoReader(message.payload).readFields();
+      if (outer[1] == 4 && outer[6] is Uint8List) {
+        _handleImageAck(ProtoReader(outer[6]! as Uint8List).readFields());
+      }
       final decodedEvent = decodeG2Gesture(message.payload);
       final receivedAt = DateTime.now();
       final recentR1Activity =

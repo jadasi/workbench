@@ -842,6 +842,10 @@ final class G2Protocol {
   int _magicRandom = 0;
   int _imageSession = 0;
 
+  /// The session id of the most recently fragmented image, which the
+  /// glasses echo in that image's acknowledgement.
+  int get lastImageSession => _imageSession;
+
   int _nextMagic() {
     final value = _magicRandom;
     _magicRandom = (_magicRandom + 1) & 0xff;
