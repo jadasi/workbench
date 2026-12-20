@@ -300,6 +300,29 @@ void main() {
       expect(outbound.of('ep-a', 'ui.rendered').last['status'], 'deferred');
     });
 
+    test('a deferred widget update gets rendered when it lands', () async {
+      await router.handleInbound(
+        'ep-a',
+        widgetRenderJson(documentId: 'w1', title: 'One', value: 'a'),
+      );
+      await pump();
+      clock = clock.add(const Duration(seconds: 2));
+      await router.handleInbound('ep-a', <String, Object?>{
+        'type': 'ui.update',
+        'documentId': 'w1',
+        'revision': 2,
+        'patches': <Map<String, Object>>[
+          <String, Object>{'id': 'value', 'text': 'b'},
+        ],
+      });
+      await pump();
+      outbound.feedback.clear();
+      clock = clock.add(const Duration(seconds: 7));
+      arbiter.flushWidgets(clock);
+      await pump();
+      expect(outbound.of('ep-a', 'ui.rendered').single['status'], 'rendered');
+    });
+
     test('a widget over the limit is rejected with a reason', () async {
       for (var i = 0; i < 9; i++) {
         await router.handleInbound(

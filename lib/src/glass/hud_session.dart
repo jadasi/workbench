@@ -215,6 +215,10 @@ final class HudSession {
       return true;
     }
     final outcome = await _arbiter.applyUpdate(message);
+    if (outcome.deferred) {
+      // The refresh lands later; the widget reports `rendered` then.
+      _pendingFeedback.add(message.documentId);
+    }
     final status = !outcome.applied
         ? HudRenderStatus.rejected
         : outcome.deferred

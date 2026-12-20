@@ -2221,16 +2221,7 @@ base class WearableController extends ChangeNotifier
       final runtime = GlassSliceRuntime(
         driver: driver,
         handleGesture: driver.handleGesture,
-        seedStatus: () => SeedStatus(
-          glassesConnected: g2.isConnected,
-          batteryLevel: g2.batteryLevel,
-          ringConnected: r1.isConnected,
-          phoneReady: bleStatus == BleStatus.ready,
-          capturing: g2.audioEnabled || microphoneActive,
-          agentsConnected: _voiceWebSocket.endpointStates
-              .where((state) => state.status == VoiceWebSocketStatus.ready)
-              .length,
-        ),
+        seedStatus: _currentSeedStatus,
         log: (message) => addLog('Glass HUD', message),
       );
       _sliceRuntime = runtime;
@@ -2247,6 +2238,57 @@ base class WearableController extends ChangeNotifier
       _sliceRuntime = null;
       unawaited(_restoreLegacyDisplay(runtime));
     }
+  }
+
+  /// What the seed shows. `capturing` is true only while audio is actually
+  /// arriving (the G2 stream has delivered a frame, or the phone microphone
+  /// is recording), never merely because streaming was requested: the label
+  /// is the wearer's privacy cue.
+  SeedStatus _currentSeedStatus() {
+    final agentsConnected = _voiceWebSocket.endpointStates
+        .where((state) => state.status == VoiceWebSocketStatus.ready)
+        .length;
+    final agentNames = _voiceWebSocket.agentNames;
+    return SeedStatus(
+      glassesConnected: g2.isConnected,
+      batteryLevel: g2.batteryLevel,
+      ringConnected: r1.isConnected,
+      phoneReady: bleStatus == BleStatus.ready,
+      capturing:
+          (g2.audioEnabled && g2.lastAudioAt != null) || microphoneActive,
+      agentsConnected: agentsConnected,
+      // Names appear only once an agent is connected.
+      wakePhrase: agentsConnected > 0 && agentNames.isNotEmpty
+          ? 'Hey ${agentNames.first}'
+          : null,
+    );
+  }
+
+  /// The seed inputs last pushed to the runtime, so a change in any of them
+  /// (link, capture, agents, battery) refreshes the seed within one frame
+  /// instead of waiting for the next minute.
+  Object? _lastSeedInputs;
+
+  void _refreshSeedIfChanged() {
+    if (!_sliceModeEnabled) {
+      _lastSeedInputs = null;
+      return;
+    }
+    final status = _currentSeedStatus();
+    final inputs = (
+      status.glassesConnected,
+      status.batteryLevel,
+      status.ringConnected,
+      status.phoneReady,
+      status.capturing,
+      status.agentsConnected,
+      status.wakePhrase,
+    );
+    if (inputs == _lastSeedInputs) {
+      return;
+    }
+    _lastSeedInputs = inputs;
+    _sliceRuntime?.refreshSeed();
   }
 
   Future<void> _persistAgentHud(bool enabled) async {
@@ -3909,6 +3951,7 @@ base class WearableController extends ChangeNotifier
     if (_disposed) {
       return;
     }
+    _refreshSeedIfChanged();
     if (_lifecycleState == AppLifecycleState.resumed) {
       notifyListeners();
       return;

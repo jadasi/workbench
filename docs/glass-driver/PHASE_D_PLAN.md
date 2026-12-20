@@ -37,10 +37,11 @@ Each slice names the fixed-floor contract it extends (charter rule).
    scene goldens did not change.
 2. **Phone link** is the phone's Bluetooth radio being ready. **`n queued`**
    counts unanswered decisions: the one on the glasses plus any waiting.
-3. **Reach hint.** No agent wake phrase is configured anywhere in the app
-   (the only constant is the memo phrase), so the seed says
-   `Say "Hey" and an agent name` until a phrase is plumbed into
-   `SeedStatus.wakePhrase`.
+3. **Reach hint.** With an agent connected the seed says `Say "Hey <name>"`,
+   using the first configured agent name (the voice route is "hey" plus the
+   agent name). With none connected it says `Say the wake word` and shows no
+   name. The only fixed phrase in the app is the memo one, which is not the
+   agent route.
 4. **`space` lives on the document** (`doc.space`, like `priority`), and the
    flat tool form takes it as a top-level key. A decision is always
    `interrupt`; a `p0`/`p1` document with no `space` is `interrupt`; an
@@ -166,7 +167,10 @@ Remove each inherited branch once its replacement ships:
 
 Gate: slice mode off must stay byte-for-byte until the Kokoro audio
 validation and the C1 comparisons have a replacement baseline on the
-shell. Agent HUD then becomes the default and persists across restarts.
+shell. Agent HUD already became the default and persists across restarts
+(D1, owner decision 2026-12-20), so Kokoro audio runs now start with Agent
+HUD on unless it is toggled off first; the audio test must toggle it off or
+record the seed as part of its baseline.
 Retirement of the audio pulse waits for the audio migration
 (`GLASS_MIGRATION_PLAN.md`, LAST).
 

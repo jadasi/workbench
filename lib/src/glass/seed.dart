@@ -82,8 +82,8 @@ String seedTimeText(DateTime now) {
   return '$hour:$minute';
 }
 
-/// Generic reach hint used when the app has no wake phrase configured.
-const String seedGenericReachHint = 'Say "Hey" and an agent name';
+/// Generic reach hint used when no agent is connected to name.
+const String seedGenericReachHint = 'Say the wake word';
 
 /// Builds the seed document. [nonce] must differ per submission so the
 /// arbiter's replay dedupe never drops a legitimate refresh.
