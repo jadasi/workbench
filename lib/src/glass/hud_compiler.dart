@@ -135,7 +135,19 @@ final class HudCompiler {
     // expires the decision (design system §6: timeout means cancel).
     final decisionDeadline = _decisionDeadline(document);
     final effectiveTtl = decisionDeadline ?? document.ttl;
-    final run = _CompileRun(profile: profile, decisionStatus: decisionStatus);
+    // A driver that draws the title on the last grid row needs that row
+    // kept free, or the last content row of every page is lost under it.
+    final title = document.title;
+    final reservedRows = profile.capabilities.titleFooterRow &&
+            title != null &&
+            title.isNotEmpty
+        ? 1
+        : 0;
+    final run = _CompileRun(
+      profile: profile,
+      decisionStatus: decisionStatus,
+      reservedRows: reservedRows,
+    );
 
     final blocks = document.blocks;
     for (var blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
@@ -254,10 +266,13 @@ final class HudCompiler {
 /// real emission, and degrade to stack order whenever packing cannot honor
 /// the device contract.
 final class _CompileRun {
-  _CompileRun({required this.profile, required this.decisionStatus})
-      : metrics = profile.resolveGlyphMetrics(),
+  _CompileRun({
+    required this.profile,
+    required this.decisionStatus,
+    int reservedRows = 0,
+  })  : metrics = profile.resolveGlyphMetrics(),
         columns = profile.metrics.columnCount,
-        rows = profile.metrics.rowCount,
+        rows = profile.metrics.rowCount - reservedRows,
         paging = profile.capabilities.paging;
 
   final GlassDeviceProfile profile;

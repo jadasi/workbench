@@ -828,6 +828,44 @@ void main() {
   });
 
   group('compiler integration', () {
+    test('the title footer row never hides a content line', () async {
+      // Regression (C1 hardware, build 212): the compiler used all nine
+      // rows while the driver kept the last one for the title, so the last
+      // line of every page disappeared under it.
+      final lease = await connected();
+      final document = HudDocument(
+        documentId: 'doc-paged',
+        title: 'Log',
+        blocks: <HudBlock>[
+          for (var i = 0; i < 20; i++)
+            HudTextBlock(
+              elementId: HudElementId.parse('line-$i'),
+              text: 'log line $i',
+            ),
+        ],
+      );
+      final layout = HudCompiler(profile: g2DriverProfile).compile(
+        document,
+        now: clock,
+      );
+      expect(layout.pageCount, greaterThan(1));
+      await driver.renderPage(layout, leaseId: lease.leaseId);
+      for (var page = 1; page < layout.pageCount; page++) {
+        await driver.showPage(page, leaseId: lease.leaseId);
+      }
+      final shown = sink.pages.map((page) => page.text).join('\n');
+      for (var i = 0; i < 20; i++) {
+        expect(shown, contains('log line $i'), reason: 'line $i dropped');
+      }
+      for (final page in sink.pages) {
+        expect(page.text.split('\n').last, 'Log');
+        expect(
+          page.text.split('\n').length,
+          lessThanOrEqualTo(g2DriverProfile.metrics.rowCount),
+        );
+      }
+    });
+
     test('compiled G2 documents render through the sink', () async {
       final lease = await connected();
       final document = HudDocument(

@@ -51,6 +51,7 @@ const GlassDeviceProfile g2DriverProfile = GlassDeviceProfile(
     positionalInput: false,
     inPlaceTextUpdate: true,
     inPlaceImageUpdate: true,
+    titleFooterRow: true,
   ),
   cellWidthPixels: 12,
   cellHeightPixels: 32,

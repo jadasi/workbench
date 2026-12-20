@@ -25,6 +25,7 @@ final class GlassCapabilities {
     this.positionalInput = false,
     this.inPlaceTextUpdate = false,
     this.inPlaceImageUpdate = false,
+    this.titleFooterRow = false,
   });
 
   /// Full-page text rendering at all (every glass driver must have this).
@@ -68,6 +69,11 @@ final class GlassCapabilities {
 
   /// `updateImage` can replace an image in place.
   final bool inPlaceImageUpdate;
+
+  /// The driver draws the document title on the last grid row, so the
+  /// compiler keeps that row free of content whenever a title is present.
+  /// Without this, the last content row of every page is silently dropped.
+  final bool titleFooterRow;
 }
 
 /// A glyph measurement hook used by the compiler.
