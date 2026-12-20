@@ -837,7 +837,10 @@ List<String> g2ElementTextLines(LayoutElement element) {
       return <String>[
         if (prompt != null && prompt.isNotEmpty) ...prompt.split('\n'),
         for (final row in element.subRows)
-          '${row.selected ? '$_selectionMarker ' : '  '}${row.label}',
+          // A multi-select option shows its checked state as a dot glyph.
+          '${row.selected ? '$_selectionMarker ' : '  '}'
+              '${row.checked == null ? '' : row.checked! ? '● ' : '○ '}'
+              '${row.label}',
       ];
     case LayoutElementKind.keyValues:
       return <String>[

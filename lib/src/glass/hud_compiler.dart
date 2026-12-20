@@ -340,6 +340,11 @@ final class _CompileRun {
         orientation == HudBarOrientation.vertical
             ? 4
             : bars.length.clamp(2, 4),
+      HudGaugeBlock() => 2,
+      HudTimelineBlock() => 3,
+      HudDaystripBlock() => 3,
+      // A QR code gets the full 128 px so its modules stay at 3 px or more.
+      HudQrBlock() => 4,
       // An image gets the full 128 px an image container can show.
       HudImageBlock() => 4,
       _ => 1,
@@ -711,6 +716,9 @@ final class _CompileRun {
         final String? selectedOptionValue;
         final String? decisionValue;
         final String? agentValue;
+        // Checked option ids of a multi-select choice (Phase D8); null for
+        // every other decision.
+        Set<String>? checkedValues;
         if (block is HudConfirmBlock) {
           prompt = block.prompt;
           options = <HudChoiceOption>[
@@ -731,7 +739,23 @@ final class _CompileRun {
         } else {
           final choice = block as HudChoiceBlock;
           prompt = choice.prompt;
-          options = choice.options;
+          if (choice.multiple) {
+            // The `Done` row is the last focusable row; it submits, never
+            // answers.
+            checkedValues = <String>{
+              for (final id in choice.checkedOptionIds) id.value,
+            };
+            final missing = choice.minSelected - checkedValues.length;
+            options = <HudChoiceOption>[
+              ...choice.options,
+              HudChoiceOption(
+                optionId: HudElementId.parse(choice.doneOptionId),
+                label: missing > 0 ? 'Done (pick $missing more)' : 'Done',
+              ),
+            ];
+          } else {
+            options = choice.options;
+          }
           selectedOptionValue = choice.selectedOptionId?.value;
           decisionValue = choice.decisionId;
           agentValue = choice.agent;
@@ -811,6 +835,11 @@ final class _CompileRun {
               itemId: option.optionId.value,
               label: option.label,
               selected: option.optionId.value == selectedId,
+              checked:
+                  checkedValues != null &&
+                      i < options.length - 1
+                  ? checkedValues.contains(option.optionId.value)
+                  : null,
             ),
           );
         }
@@ -1146,6 +1175,150 @@ final class _CompileRun {
         );
         cursor += figureRows;
 
+      case HudGaugeBlock():
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
+          break;
+        }
+        final gaugeUnit = block.unit == null ? '' : ' ${block.unit}';
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.gauge,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: figureRows,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(
+              '${block.label == null ? '' : '${block.label}: '}'
+              '${_formatNumber(block.value)}$gaugeUnit '
+              '(${_formatNumber(block.min)}-${_formatNumber(block.max)})',
+              width,
+              metrics,
+            ),
+            figure: LayoutFigureData(
+              label: block.label,
+              unit: block.unit,
+              number: block.value,
+              min: block.min,
+              max: block.max,
+              thresholds: block.thresholds,
+            ),
+          ),
+        );
+        cursor += figureRows;
+
+      case HudTimelineBlock():
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
+          break;
+        }
+        final ordered = <HudTimelineEvent>[...block.events]
+          ..sort((a, b) => a.t.compareTo(b.t));
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.timeline,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: figureRows,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(
+              '${ordered.map((event) => event.label).join(', ')} '
+              '(${ordered.length})',
+              width,
+              metrics,
+            ),
+            figure: LayoutFigureData(
+              events: <LayoutFigureEvent>[
+                for (final event in ordered)
+                  LayoutFigureEvent(
+                    t: event.t,
+                    label: event.label,
+                    emphasis: _figureEmphasis(event.emphasis),
+                  ),
+              ],
+              windowStart: block.windowStart,
+              windowEnd: block.windowEnd,
+              now: block.now,
+              startLabel: block.startLabel,
+              endLabel: block.endLabel,
+            ),
+          ),
+        );
+        cursor += figureRows;
+
+      case HudDaystripBlock():
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
+          break;
+        }
+        final orderedBlocks = <HudDaystripEntry>[...block.blocks]
+          ..sort((a, b) => a.start.compareTo(b.start));
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.daystrip,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: figureRows,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine(
+              orderedBlocks
+                  .map((entry) => '${_formatHour(entry.start)} ${entry.label}')
+                  .join(', '),
+              width,
+              metrics,
+            ),
+            figure: LayoutFigureData(
+              spans: <LayoutFigureSpan>[
+                for (final entry in orderedBlocks)
+                  LayoutFigureSpan(
+                    start: entry.start,
+                    end: entry.end,
+                    label: entry.label,
+                    emphasis: _figureEmphasis(entry.emphasis),
+                  ),
+              ],
+              windowStart: block.rangeStart,
+              windowEnd: block.rangeEnd,
+              now: block.now,
+            ),
+          ),
+        );
+        cursor += figureRows;
+
+      case HudQrBlock():
+        final figureRows = _figureRows(block);
+        if (!reserve(figureRows)) {
+          break;
+        }
+        elements.add(
+          LayoutElement(
+            elementId: block.elementId.value,
+            kind: LayoutElementKind.qr,
+            rect: CellRect(
+              column: column,
+              row: cursor,
+              columnSpan: width,
+              rowSpan: figureRows,
+            ),
+            pageIndex: pageIndex,
+            text: _fitLine('QR: ${block.data}', width, metrics),
+            figure: LayoutFigureData(qrData: block.data),
+          ),
+        );
+        cursor += figureRows;
+
       case HudImageBlock():
         // Design system §5.2: the picture rides along as validated bytes;
         // [text] is the agent's alt text, the defined fallback for text-only
@@ -1182,6 +1355,23 @@ final class _CompileRun {
         break;
     }
   }
+}
+
+LayoutFigureEmphasis _figureEmphasis(HudEmphasis emphasis) =>
+    switch (emphasis) {
+      HudEmphasis.primary => LayoutFigureEmphasis.primary,
+      HudEmphasis.secondary => LayoutFigureEmphasis.secondary,
+      HudEmphasis.focus => LayoutFigureEmphasis.focus,
+    };
+
+/// `9:30` for 9.5 (hours of the day, no zero padding on the hour).
+String _formatHour(double hours) {
+  final whole = hours.floor();
+  final minutes = ((hours - whole) * 60).round();
+  final carry = minutes == 60;
+  final h = (carry ? whole + 1 : whole) % 24;
+  final m = carry ? 0 : minutes;
+  return '$h:${m.toString().padLeft(2, '0')}';
 }
 
 LayoutStatusState _mapStatus(HudStatusState state) => switch (state) {

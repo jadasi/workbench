@@ -93,6 +93,9 @@ GlassScene? g2DecisionScene(
         layout.armedDecisionId != null &&
         layout.armedDecisionId == element.decisionId,
     stakes: element.stakes,
+    checked: element.subRows.any((row) => row.checked != null)
+        ? <bool?>[for (final row in element.subRows) row.checked]
+        : null,
   );
 }
 

@@ -352,6 +352,7 @@ SceneImage _cursor(
   int rowHeight = _row,
   bool armed = false,
   int? dots,
+  List<bool?>? checks,
 }) {
   return SceneImage(
     id: 'cursor',
@@ -361,6 +362,20 @@ SceneImage _cursor(
     paint: (c, r) {
       for (var i = 0; i < (dots ?? rows); i++) {
         final cy = r.y + i * pitch + rowHeight / 2;
+        final checked = checks != null && i < checks.length ? checks[i] : null;
+        if (checked != null) {
+          // Multi-select option (Phase D8): a checkbox in the cursor column.
+          // The focused box is heavy and bright; a checked box is filled.
+          // Toggling or moving focus repaints this one image only.
+          final top = (cy - 6).round();
+          final focusedRow = i == focused;
+          final level = focusedRow ? _focus : _secondary;
+          c.strokeRect(r.x + 3, top, 13, 13, level, thickness: focusedRow ? 2 : 1);
+          if (checked) {
+            c.fillRect(r.x + 6, top + 3, 7, 7, focusedRow ? _focus : _primary);
+          }
+          continue;
+        }
         if (armed && i == focused) {
           // Armed high-risk answer: the hold glyph's dot in a heavy ring.
           _ring(c, r.x + 9.0, cy, 8.5, 2.2, _focus);
@@ -765,6 +780,10 @@ GlassScene _choicePaged() {
 /// - High risk: lock tag in the header, the stakes value as the subject
 ///   hero, the arm/answer/cancel footer, and [armed] draws the focused
 ///   cursor dot inside a heavy ring.
+/// - Multi-select (Phase D8): [checked] aligns with [answers] (null for a row
+///   with no checkbox, such as the final `Done` row). Each checkbox is drawn
+///   in the cursor column, so a toggle and a focus move both repaint only
+///   that one image; the footer reads `tap select` for toggle and submit.
 /// - Live values keep one width ([deadline], the `n of m` readout), so a
 ///   ticking countdown or a focus move never changes the container shape:
 ///   a focus move repaints only the cursor column, a tick only the status.
@@ -777,6 +796,7 @@ GlassScene decisionFrameScene({
   bool highRisk = false,
   bool armed = false,
   String? stakes,
+  List<bool?>? checked,
 }) {
   if (answers.isEmpty) {
     throw ArgumentError.value(answers, 'answers', 'needs at least one answer');
@@ -855,6 +875,8 @@ GlassScene decisionFrameScene({
   final footer = _footer(
     highRisk
         ? const [_swipeArm, _tapAnswer, _cancelHint]
+        : checked != null
+        ? const [_swipeFocus, _tapSelect, _backHint]
         : paged
         ? const [_swipeFocus, _tapChoose, _backHint]
         : const [_swipeFocus, _tapChoose, _backHint],
@@ -913,6 +935,7 @@ GlassScene decisionFrameScene({
           pitch: answerH + answerGap,
           rowHeight: answerH,
           armed: armed,
+          checks: checked,
         ),
       ],
       footer: footer,
@@ -953,6 +976,12 @@ GlassScene decisionFrameScene({
         focus - windowStart,
         armed: armed,
         dots: visible.length,
+        checks: checked == null
+            ? null
+            : checked.sublist(
+                windowStart,
+                (windowStart + 4).clamp(0, checked.length),
+              ),
       ),
     ],
     footer: footer,

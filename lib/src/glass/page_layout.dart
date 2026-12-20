@@ -90,6 +90,10 @@ enum LayoutElementKind {
   spark,
   line,
   bar,
+  gauge,
+  timeline,
+  daystrip,
+  qr,
 }
 
 /// One row inside a composite element (key/value pair, list item, choice
@@ -100,6 +104,7 @@ final class LayoutSubRow {
     required this.label,
     this.value,
     this.selected = false,
+    this.checked,
   });
 
   /// Stable item id from the semantic document, used for gesture targeting
@@ -115,16 +120,21 @@ final class LayoutSubRow {
   /// Whether this row currently holds selection/focus.
   final bool selected;
 
+  /// Checked state of a multi-select option (Phase D8); null for every row
+  /// that has no checkbox, including the multi-select `Done` row.
+  final bool? checked;
+
   @override
   bool operator ==(Object other) =>
       other is LayoutSubRow &&
       other.itemId == itemId &&
       other.label == label &&
       other.value == value &&
-      other.selected == selected;
+      other.selected == selected &&
+      other.checked == checked;
 
   @override
-  int get hashCode => Object.hash(itemId, label, value, selected);
+  int get hashCode => Object.hash(itemId, label, value, selected, checked);
 }
 
 /// Bar orientation for a bar-chart figure (design system §5.2).
@@ -170,8 +180,43 @@ final class LayoutFigureBar {
   int get hashCode => Object.hash(label, value);
 }
 
-/// Figure data for `stat`, `spark`, `line`, and `bar` elements (design
-/// system §5.2, Tier 2).
+/// Emphasis of one mark inside a figure (timeline event, daystrip block).
+enum LayoutFigureEmphasis { primary, secondary, focus }
+
+/// One event of a `timeline` figure, in the figure's window units.
+final class LayoutFigureEvent {
+  const LayoutFigureEvent({
+    required this.t,
+    required this.label,
+    this.emphasis = LayoutFigureEmphasis.primary,
+  });
+
+  final double t;
+  final String label;
+  final LayoutFigureEmphasis emphasis;
+
+  String get key => '$t/$label/${emphasis.name}';
+}
+
+/// One calendar block of a `daystrip` figure, in hours of the day.
+final class LayoutFigureSpan {
+  const LayoutFigureSpan({
+    required this.start,
+    required this.end,
+    required this.label,
+    this.emphasis = LayoutFigureEmphasis.primary,
+  });
+
+  final double start;
+  final double end;
+  final String label;
+  final LayoutFigureEmphasis emphasis;
+
+  String get key => '$start-$end/$label/${emphasis.name}';
+}
+
+/// Figure data for `stat`, `spark`, `line`, `bar`, `gauge`, `timeline`,
+/// `daystrip`, and `qr` elements (design system §5.2, Tier 2).
 ///
 /// The agent never draws: it supplies data and the chart kind, and the
 /// phone renders in house style. Drivers with image support rasterize these
@@ -190,9 +235,21 @@ final class LayoutFigureData {
     this.orientation,
     this.xLabel,
     this.yLabel,
+    this.number,
+    this.min,
+    this.max,
+    this.thresholds = const <double>[],
+    this.events = const <LayoutFigureEvent>[],
+    this.spans = const <LayoutFigureSpan>[],
+    this.windowStart,
+    this.windowEnd,
+    this.now,
+    this.startLabel,
+    this.endLabel,
+    this.qrData,
   });
 
-  /// Shared caption (stat label, spark label).
+  /// Shared caption (stat label, spark label, gauge label).
   final String? label;
 
   /// Large numeric value for a `stat`, pre-formatted by the agent.
@@ -222,6 +279,61 @@ final class LayoutFigureData {
 
   /// Y-axis hint for a line chart.
   final String? yLabel;
+
+  /// The gauge reading ([unit] applies); the gauge range is [min]..[max].
+  final double? number;
+  final double? min;
+  final double? max;
+
+  /// Ascending gauge threshold ticks inside (min, max).
+  final List<double> thresholds;
+
+  /// Events of a `timeline`, in time order.
+  final List<LayoutFigureEvent> events;
+
+  /// Calendar blocks of a `daystrip`.
+  final List<LayoutFigureSpan> spans;
+
+  /// The visible window of a `timeline` or the hour range of a `daystrip`.
+  final double? windowStart;
+  final double? windowEnd;
+
+  /// Optional "now" marker of a `timeline` or `daystrip`.
+  final double? now;
+
+  /// Agent-formatted end labels of a `timeline` window.
+  final String? startLabel;
+  final String? endLabel;
+
+  /// The payload of a `qr` figure.
+  final String? qrData;
+
+  /// A copy with a new stat [value]; every other field is kept. Used to
+  /// repaint a bound stat in place.
+  LayoutFigureData withValue(String value) => LayoutFigureData(
+    label: label,
+    value: value,
+    unit: unit,
+    delta: delta,
+    trend: trend,
+    series: series,
+    bars: bars,
+    orientation: orientation,
+    xLabel: xLabel,
+    yLabel: yLabel,
+    number: number,
+    min: min,
+    max: max,
+    thresholds: thresholds,
+    events: events,
+    spans: spans,
+    windowStart: windowStart,
+    windowEnd: windowEnd,
+    now: now,
+    startLabel: startLabel,
+    endLabel: endLabel,
+    qrData: qrData,
+  );
 }
 
 /// Picture data for an `image` element (design system §5.2, Tier 2).

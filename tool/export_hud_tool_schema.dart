@@ -195,7 +195,10 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'with value; a trend -> data with series; ranking -> data with '
           'ranking; parts of a whole -> data with parts (no pie charts); '
           'label/value pairs -> keyValue; rows of 3-4 short fields -> '
-          'table; plan progress -> checklist; state -> status; a picture the '
+          'table; plan progress -> checklist; state -> status; a value against '
+          'a range -> gauge; events on a time axis -> timeline; calendar '
+          'blocks -> daystrip; something to scan -> qr (data, at most 213 '
+          'bytes); a picture the '
           'wearer must see (never data) -> image with props src (a '
           'data:image/png or data:image/jpeg base64 URI, at most 256 KiB '
           'and 4,000,000 pixels, no URLs), alt (required), fit (contain or '
@@ -223,7 +226,11 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           'answer returns as decision.response with that decisionId. '
           'No answer after the ttl means not answered. Use risk high for '
           'anything destructive or costly. A vote is a choice. Up to 4 '
-          'options show inline, 5-8 page; split larger decisions. Never '
+          'options show inline, 5-8 page; split larger decisions. For several '
+          'answers set multiple true on a choice (minSelected, maxSelected, '
+          'checkedOptionIds optional): tap toggles, a final Done row '
+          'submits, and decision.response carries choiceIds (choiceId is '
+          'empty); a confirm is never multiple. Never '
           'style or embed a decision inside a layout.',
       all,
       full: true,
@@ -238,7 +245,9 @@ List<Map<String, Object?>> buildHudToolSchemas() {
           '(including a table with 3-4 columns or a checklist); {bind, '
           'value} sets a data-model path that bound text components show. '
           'Use it for ticking numbers: render the number as a text component '
-          'with a bind, then patch the bind. Other component types cannot be '
+          'with a bind, then patch the bind; a stat value may bind the same '
+          'way and repaints only its own figure. Other component types '
+          'cannot be '
           'patched yet; re-render them with hud_render and a larger revision. '
           'See docs/glass-driver/AGENT_HUD_GUIDE.md; '
           'contractRevision $hudContractRevision.',

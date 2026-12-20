@@ -113,10 +113,15 @@ final class ArbiterDecision {
     this.targetElementId,
     this.nonce,
     this.documentId,
+    this.choiceIds,
   });
 
   /// Correlation id from the semantic document.
   final String decisionId;
+
+  /// The checked option ids of a multi-select answer (Phase D8), in option
+  /// order; null for every single answer. [choiceId] is empty then.
+  final List<String>? choiceIds;
 
   /// Selected option id.
   final String choiceId;
@@ -1156,10 +1161,12 @@ final class DisplayArbiter implements HudSurface {
       case HudListBlock(:final items):
         itemIds = items.map((item) => item.itemId.value).toList();
         currentItemId = interactive.focusItemId ?? '';
-      case HudChoiceBlock(:final options):
-        itemIds = options
-            .map((option) => option.optionId.value)
-            .toList();
+      case HudChoiceBlock(:final options, :final multiple, :final doneOptionId):
+        itemIds = <String>[
+          for (final option in options) option.optionId.value,
+          // A multi-select choice ends with its `Done` row.
+          if (multiple) doneOptionId,
+        ];
         currentItemId = interactive.focusItemId ?? '';
       case HudConfirmBlock(:final elementId):
         itemIds = <String>[
@@ -1207,6 +1214,10 @@ final class DisplayArbiter implements HudSurface {
     final document = _currentDocument;
     if (document != null) {
       final block = _findBlock(document.blocks, interactive.elementId);
+      if (block is HudChoiceBlock && block.multiple) {
+        _selectMultiple(document, block, layout, choiceId, decisionId);
+        return;
+      }
       if (block is HudConfirmBlock) {
         if (block.risk == HudRisk.high) {
           // High-risk gate (design system §6 v3.1): a stray tap alone can
@@ -1256,6 +1267,64 @@ final class DisplayArbiter implements HudSurface {
         deadline: layout.expiresAt ?? _now().add(const Duration(minutes: 2)),
       );
     }
+  }
+
+  /// Tap on a multi-select choice (Phase D8): a tap on an option toggles
+  /// it, a tap on the final `Done` row submits the checked set. Toggling
+  /// re-renders as a selection move, so it reaches the glasses as the same
+  /// cursor-only update a focus move is. A check past `maxSelected` and a
+  /// `Done` below `minSelected` are ignored.
+  void _selectMultiple(
+    HudDocument document,
+    HudChoiceBlock block,
+    PageLayout layout,
+    String focusId,
+    String decisionId,
+  ) {
+    _consecutiveFocusSwipes = 0;
+    if (focusId != block.doneOptionId) {
+      final toggled = document.withToggledOption(
+        block.elementId.value,
+        HudElementId.parse(focusId),
+      );
+      if (toggled == null) {
+        onWarning?.call('multi-select check refused (maximum reached): '
+            '$decisionId');
+        return;
+      }
+      unawaited(_render(toggled, ArbiterRenderReason.selectionMove));
+      return;
+    }
+    final checked = block.checkedOptionIds.length;
+    if (checked < block.minSelected) {
+      onWarning?.call(
+        'multi-select Done ignored ($checked of ${block.minSelected} '
+        'required): $decisionId',
+      );
+      return;
+    }
+    if (_decisions.isClosed) {
+      return;
+    }
+    _armedDecisionId = null;
+    _decisions.add(
+      ArbiterDecision(
+        decisionId: decisionId,
+        choiceId: '',
+        confirmed: false,
+        decidedAt: _now(),
+        targetElementId: block.elementId.value,
+        nonce: block.nonce,
+        documentId: document.documentId,
+        choiceIds: <String>[for (final id in block.checkedOptionIds) id.value],
+      ),
+    );
+    _showReceipt(
+      document: document,
+      decisionId: decisionId,
+      label: checked == 0 ? 'None selected' : '$checked selected',
+      deadline: layout.expiresAt ?? _now().add(const Duration(minutes: 2)),
+    );
   }
 
   // --- Answer receipts ---------------------------------------------------------

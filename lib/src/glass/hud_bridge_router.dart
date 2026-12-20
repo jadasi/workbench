@@ -698,6 +698,7 @@ final class _ScopedSurface implements HudSurface {
         decidedAt: decision.decidedAt,
         targetElementId: decision.targetElementId,
         nonce: decision.nonce,
+        choiceIds: decision.choiceIds,
         documentId: scopedId.substring(prefix.length),
       ),
     );

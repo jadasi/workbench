@@ -1,5 +1,6 @@
-/// Rasterizes Tier 2 figures (`stat`, `spark`, `line`, `bar`) for G2 image
-/// containers (design system §5.2, Phase C2).
+/// Rasterizes Tier 2 figures (`stat`, `spark`, `line`, `bar`, and the D8
+/// `gauge`, `timeline`, `daystrip`, `qr`) for G2 image containers (design
+/// system §5.2, Phases C2 and D8).
 ///
 /// The agent supplies data and a figure kind; the phone paints it in house
 /// style with the same marks, type atlas, and tokens as the reference
@@ -17,6 +18,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'hud_figure_catalog_raster.dart';
 import 'hud_tokens.dart';
 import 'page_layout.dart';
 import 'preview/hud_canvas.dart';
@@ -34,7 +36,11 @@ bool isRasterFigureKind(LayoutElementKind kind) => switch (kind) {
   LayoutElementKind.stat ||
   LayoutElementKind.spark ||
   LayoutElementKind.line ||
-  LayoutElementKind.bar => true,
+  LayoutElementKind.bar ||
+  LayoutElementKind.gauge ||
+  LayoutElementKind.timeline ||
+  LayoutElementKind.daystrip ||
+  LayoutElementKind.qr => true,
   _ => false,
 };
 
@@ -60,6 +66,10 @@ Uint8List? rasterizeHudFigure({
     LayoutElementKind.spark => _paintSpark(canvas, area, figure),
     LayoutElementKind.line => _paintLine(canvas, area, figure),
     LayoutElementKind.bar => _paintBar(canvas, area, figure),
+    LayoutElementKind.gauge => paintGauge(canvas, area, figure),
+    LayoutElementKind.timeline => paintTimeline(canvas, area, figure),
+    LayoutElementKind.daystrip => paintDaystrip(canvas, area, figure),
+    LayoutElementKind.qr => paintQr(canvas, area, figure),
     _ => false,
   };
   return painted ? canvas.levels : null;

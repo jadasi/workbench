@@ -593,6 +593,7 @@ final class HudSession {
         nonce: decision.nonce ?? '',
         choiceId: decision.choiceId,
         confirmed: decision.confirmed,
+        choiceIds: decision.choiceIds,
       ),
     );
   }

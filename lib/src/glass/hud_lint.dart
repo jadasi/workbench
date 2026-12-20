@@ -18,6 +18,8 @@
 /// Pure Dart, no Flutter imports.
 library;
 
+import 'dart:convert';
+
 import '../protocol/g2_display_text.dart';
 import 'hud_document.dart';
 import 'hud_tokens.dart';
@@ -237,6 +239,50 @@ HudLintReport lintDocument(HudDocument document) {
                 'line, or bar for data).',
           ),
         );
+      case HudTimelineBlock(:final events):
+        if (events.length > maximumTimelineLabels) {
+          findings.add(
+            HudLintFinding(
+              code: HudLintCode.figureDensity,
+              severity: HudLintSeverity.warning,
+              elementId: block.elementId.value,
+              message: 'Timeline has ${events.length} events, more than the '
+                  '$maximumTimelineLabels whose labels stay legible; '
+                  'neighbouring labels will be cut.',
+              fix: 'Send at most $maximumTimelineLabels events or keep the '
+                  'ones that matter.',
+            ),
+          );
+        }
+      case HudDaystripBlock(:final blocks):
+        final lanes = daystripLaneCount(blocks);
+        if (lanes > maximumDaystripLanes) {
+          findings.add(
+            HudLintFinding(
+              code: HudLintCode.figureDensity,
+              severity: HudLintSeverity.warning,
+              elementId: block.elementId.value,
+              message: 'Daystrip needs $lanes lanes for overlapping blocks; '
+                  'more than $maximumDaystripLanes are not drawn.',
+              fix: 'Send at most $maximumDaystripLanes overlapping blocks.',
+            ),
+          );
+        }
+      case HudQrBlock(:final data):
+        final bytes = utf8.encode(data).length;
+        if (bytes > maximumQrBytesForScanning) {
+          findings.add(
+            HudLintFinding(
+              code: HudLintCode.figureDensity,
+              severity: HudLintSeverity.warning,
+              elementId: block.elementId.value,
+              message: 'QR payload is $bytes bytes; above '
+                  '$maximumQrBytesForScanning the modules shrink below 3 px '
+                  'and are hard to scan from glasses.',
+              fix: 'Send a shorter payload, for example a short link.',
+            ),
+          );
+        }
       case HudBarBlock(:final bars):
         if (bars.length < 2) {
           findings.add(_chartUnwarranted(block.elementId.value, 'Bar chart'));
@@ -383,6 +429,19 @@ List<String> _displayStrings(HudBlock block) => switch (block) {
           if (block.label != null) block.label!,
         ],
       HudImageBlock() => [block.alt],
+      HudGaugeBlock() => [
+          if (block.label != null) block.label!,
+          if (block.unit != null) block.unit!,
+        ],
+      HudTimelineBlock() => [
+          for (final event in block.events) event.label,
+          if (block.startLabel != null) block.startLabel!,
+          if (block.endLabel != null) block.endLabel!,
+        ],
+      HudDaystripBlock() => [
+          for (final entry in block.blocks) entry.label,
+        ],
+      HudQrBlock() => const [],
       HudLineBlock() => [
           for (final lineSeries in block.series) lineSeries.name,
           if (block.xLabel != null) block.xLabel!,
@@ -423,6 +482,33 @@ const int maximumTextContainers = 8;
 /// Maximum bars in a [HudBarBlock] before `FIGURE_DENSITY` warns
 /// (G2_HUD_DESIGN_SYSTEM.md §8).
 const int maximumBarCount = 12;
+
+/// Timeline events that keep legible labels (`FIGURE_DENSITY` above this).
+const int maximumTimelineLabels = 6;
+
+/// Overlap lanes a daystrip draws (`FIGURE_DENSITY` above this).
+const int maximumDaystripLanes = 3;
+
+/// QR payload size above which modules fall under 3 px at the largest image
+/// container (QR version 4 holds 62 bytes at level M).
+const int maximumQrBytesForScanning = 62;
+
+/// Lanes [blocks] need when overlapping blocks stack, assigned greedily in
+/// start order (the same assignment the daystrip painter uses).
+int daystripLaneCount(List<HudDaystripEntry> blocks) {
+  final ordered = <HudDaystripEntry>[...blocks]
+    ..sort((a, b) => a.start.compareTo(b.start));
+  final laneEnds = <double>[];
+  for (final entry in ordered) {
+    final lane = laneEnds.indexWhere((end) => end <= entry.start);
+    if (lane < 0) {
+      laneEnds.add(entry.end);
+    } else {
+      laneEnds[lane] = entry.end;
+    }
+  }
+  return laneEnds.length;
+}
 
 /// Maximum image containers per packed page (`CONTAINER_BUDGET`).
 const int maximumImageContainers = 4;

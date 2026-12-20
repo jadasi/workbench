@@ -572,6 +572,22 @@ List<HudBlock> _resolveBoundText(
     final result = <HudBlock>[];
     for (final block in blocks) {
       final bind = binds[block.elementId.value];
+      if (block is HudStatBlock && bind != null) {
+        final value = HudDocument.resolveDataModelPath(model, bind);
+        if (value != null) {
+          result.add(
+            HudStatBlock(
+              elementId: block.elementId,
+              value: HudDocument.formatHudDataValue(value),
+              unit: block.unit,
+              label: block.label,
+              delta: block.delta,
+              trend: block.trend,
+            ),
+          );
+          continue;
+        }
+      }
       if (block is HudTextBlock && bind != null) {
         final value = HudDocument.resolveDataModelPath(model, bind);
         if (value != null) {
@@ -726,6 +742,19 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
         ttl: _optionalDuration(props, 'ttl'),
         nonce: _optionalString(props, 'nonce'),
         agent: _optionalString(props, 'agent'),
+        multiple: _optionalBool(props, 'multiple') ?? false,
+        minSelected: props['minSelected'] == null
+            ? 0
+            : _requireNonNegativeInt(props, 'minSelected'),
+        maxSelected: props['maxSelected'] == null
+            ? null
+            : _requireNonNegativeInt(props, 'maxSelected'),
+        checkedOptionIds: props['checkedOptionIds'] == null
+            ? const []
+            : [
+                for (final id in _parseStringList(props, 'checkedOptionIds'))
+                  HudElementId.parse(id),
+              ],
       ),
       'confirm' => HudConfirmBlock(
         elementId: HudElementId.parse(id),
@@ -772,7 +801,11 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
       ),
       'stat' => HudStatBlock(
         elementId: HudElementId.parse(id),
-        value: _requireString(props, 'value'),
+        // A bound stat may omit its static value: the data model supplies
+        // it at wire-map time.
+        value: props['value'] == null && bind != null
+            ? ''
+            : _requireString(props, 'value'),
         unit: _optionalString(props, 'unit'),
         label: _optionalString(props, 'label'),
         delta: _optionalString(props, 'delta'),
@@ -800,6 +833,37 @@ HudBlock _parseBlock(Object? raw, Map<String, String> binds) {
         orientation: props['orientation'] == null
             ? HudBarOrientation.vertical
             : _parseBarOrientation(props['orientation']),
+      ),
+      'gauge' => HudGaugeBlock(
+        elementId: HudElementId.parse(id),
+        value: _requireDouble(props, 'value'),
+        min: props['min'] == null ? 0 : _requireDouble(props, 'min'),
+        max: props['max'] == null ? 100 : _requireDouble(props, 'max'),
+        thresholds: props['thresholds'] == null
+            ? const []
+            : _parseDoubleList(props, 'thresholds'),
+        label: _optionalString(props, 'label'),
+        unit: _optionalString(props, 'unit'),
+      ),
+      'timeline' => HudTimelineBlock(
+        elementId: HudElementId.parse(id),
+        events: _parseEntryList(props, 'events', _parseTimelineEvent),
+        windowStart: _parseWindow(props, 'window').$1,
+        windowEnd: _parseWindow(props, 'window').$2,
+        now: props['now'] == null ? null : _requireDouble(props, 'now'),
+        startLabel: _optionalString(props, 'startLabel'),
+        endLabel: _optionalString(props, 'endLabel'),
+      ),
+      'daystrip' => HudDaystripBlock(
+        elementId: HudElementId.parse(id),
+        rangeStart: _parseWindow(props, 'range').$1,
+        rangeEnd: _parseWindow(props, 'range').$2,
+        blocks: _parseEntryList(props, 'blocks', _parseDaystripEntry),
+        now: props['now'] == null ? null : _requireDouble(props, 'now'),
+      ),
+      'qr' => HudQrBlock(
+        elementId: HudElementId.parse(id),
+        data: _requireString(props, 'data'),
       ),
       'image' => HudImageBlock(
         elementId: HudElementId.parse(id),
@@ -860,10 +924,10 @@ String? _parseBind(
       'Component "bind" must be a non-empty string.',
     );
   }
-  if (type != 'text') {
+  if (type != 'text' && type != 'stat') {
     throw HudWireException(
       HudWireErrorCode.invalidBind,
-      'Bind is only supported on text components in this slice; '
+      'Bind is only supported on text components and stat values; '
       '"$componentId" is "$type".',
     );
   }
@@ -889,6 +953,10 @@ const Set<String> _choiceProps = {
   'ttl',
   'nonce',
   'agent',
+  'multiple',
+  'minSelected',
+  'maxSelected',
+  'checkedOptionIds',
 };
 const Set<String> _confirmProps = {
   'prompt',
@@ -911,6 +979,23 @@ const Set<String> _statProps = {'value', 'unit', 'label', 'delta', 'trend'};
 const Set<String> _sparkProps = {'series', 'label', 'range'};
 const Set<String> _lineProps = {'series', 'xLabel', 'yLabel'};
 const Set<String> _barProps = {'bars', 'orientation'};
+const Set<String> _gaugeProps = {
+  'value',
+  'min',
+  'max',
+  'thresholds',
+  'label',
+  'unit',
+};
+const Set<String> _timelineProps = {
+  'events',
+  'window',
+  'now',
+  'startLabel',
+  'endLabel',
+};
+const Set<String> _daystripProps = {'range', 'blocks', 'now'};
+const Set<String> _qrProps = {'data'};
 const Set<String> _imageProps = {'src', 'alt', 'fit'};
 const Set<String> _stackProps = {'children'};
 const Set<String> _rowProps = {'split', 'children'};
@@ -949,6 +1034,10 @@ Set<String>? _propsKeysFor(String type) => switch (type) {
   'spark' => _sparkProps,
   'line' => _lineProps,
   'bar' => _barProps,
+  'gauge' => _gaugeProps,
+  'timeline' => _timelineProps,
+  'daystrip' => _daystripProps,
+  'qr' => _qrProps,
   'image' => _imageProps,
   'stack' => _stackProps,
   'row' => _rowProps,
@@ -1183,6 +1272,55 @@ HudBarEntry _parseBarEntry(Map<String, dynamic> entry) {
     label: _requireString(entry, 'label'),
     value: _requireDouble(entry, 'value'),
   );
+}
+
+HudTimelineEvent _parseTimelineEvent(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'t', 'label', 'emphasis'});
+  return HudTimelineEvent(
+    t: _requireDouble(entry, 't'),
+    label: _requireString(entry, 'label'),
+    emphasis: entry['emphasis'] == null
+        ? HudEmphasis.primary
+        : _parseEmphasis(entry['emphasis']),
+  );
+}
+
+HudDaystripEntry _parseDaystripEntry(Map<String, dynamic> entry) {
+  _rejectUnknownKeys(entry, {'start', 'end', 'label', 'emphasis'});
+  return HudDaystripEntry(
+    start: _requireDouble(entry, 'start'),
+    end: _requireDouble(entry, 'end'),
+    label: _requireString(entry, 'label'),
+    emphasis: entry['emphasis'] == null
+        ? HudEmphasis.primary
+        : _parseEmphasis(entry['emphasis']),
+  );
+}
+
+/// A required `[start, end]` pair of numbers.
+(double, double) _parseWindow(Map<String, dynamic> props, String key) {
+  final values = _parseDoubleList(props, key);
+  if (values.length != 2) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      '"$key" must be [start, end].',
+    );
+  }
+  return (values[0], values[1]);
+}
+
+bool? _optionalBool(Map<String, dynamic> props, String key) {
+  final value = props[key];
+  if (value == null) {
+    return null;
+  }
+  if (value is! bool) {
+    throw HudWireException(
+      HudWireErrorCode.malformed,
+      'Field "$key" must be true or false.',
+    );
+  }
+  return value;
 }
 
 HudSpace _parseSpace(Object? value) => switch (value) {
@@ -1490,6 +1628,14 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
         if (block.ttl != null) 'ttl': block.ttl!.inSeconds,
         if (block.nonce != null) 'nonce': block.nonce,
         if (block.agent != null) 'agent': block.agent,
+        if (block.multiple) 'multiple': true,
+        if (block.multiple && block.minSelected != 0)
+          'minSelected': block.minSelected,
+        if (block.maxSelected != null) 'maxSelected': block.maxSelected,
+        if (block.checkedOptionIds.isNotEmpty)
+          'checkedOptionIds': [
+            for (final id in block.checkedOptionIds) id.value,
+          ],
       },
     },
     HudConfirmBlock() => {
@@ -1586,6 +1732,58 @@ Map<String, dynamic> _blockToJson(HudBlock block, Map<String, String>? binds) {
         ],
         'orientation': _barOrientationWireName(block.orientation),
       },
+    },
+    HudGaugeBlock() => {
+      'id': id,
+      'type': 'gauge',
+      'props': {
+        'value': block.value,
+        'min': block.min,
+        'max': block.max,
+        if (block.thresholds.isNotEmpty) 'thresholds': block.thresholds,
+        if (block.label != null) 'label': block.label,
+        if (block.unit != null) 'unit': block.unit,
+      },
+    },
+    HudTimelineBlock() => {
+      'id': id,
+      'type': 'timeline',
+      'props': {
+        'events': [
+          for (final event in block.events)
+            {
+              't': event.t,
+              'label': event.label,
+              'emphasis': event.emphasis.name,
+            },
+        ],
+        'window': [block.windowStart, block.windowEnd],
+        if (block.now != null) 'now': block.now,
+        if (block.startLabel != null) 'startLabel': block.startLabel,
+        if (block.endLabel != null) 'endLabel': block.endLabel,
+      },
+    },
+    HudDaystripBlock() => {
+      'id': id,
+      'type': 'daystrip',
+      'props': {
+        'range': [block.rangeStart, block.rangeEnd],
+        'blocks': [
+          for (final entry in block.blocks)
+            {
+              'start': entry.start,
+              'end': entry.end,
+              'label': entry.label,
+              'emphasis': entry.emphasis.name,
+            },
+        ],
+        if (block.now != null) 'now': block.now,
+      },
+    },
+    HudQrBlock() => {
+      'id': id,
+      'type': 'qr',
+      'props': {'data': block.data},
     },
     HudImageBlock() => {
       'id': id,
@@ -1735,23 +1933,29 @@ Map<String, dynamic> hudPreviewResultJson({
 /// confirmed}` envelope (design system §6). It reuses the bounded FIFO and
 /// `message.accepted`-style acknowledgement discipline of agent messages;
 /// a negative or missing ack never claims delivery.
+///
+/// A multi-select answer (contract revision 10) also carries `choiceIds`,
+/// the checked option ids in option order; its `choiceId` is empty and
+/// `confirmed` is false.
 Map<String, dynamic> decisionResponseJson({
   required String decisionId,
   required String nonce,
   required String choiceId,
   required bool confirmed,
+  List<String>? choiceIds,
 }) => {
   'type': 'decision.response',
   'decisionId': decisionId,
   'nonce': nonce,
   'choiceId': choiceId,
   'confirmed': confirmed,
+  if (choiceIds != null) 'choiceIds': List<String>.unmodifiable(choiceIds),
 };
 
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 9;
+const int hudContractRevision = 10;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the
@@ -1773,6 +1977,10 @@ const List<String> hudWireComponentTypes = <String>[
   'spark',
   'line',
   'bar',
+  'gauge',
+  'timeline',
+  'daystrip',
+  'qr',
   'image',
   'stack',
   'row',
@@ -1818,6 +2026,11 @@ Map<String, dynamic> hudCapabilitiesJson({
     'maxListItems': HudDocument.maximumListItems,
     'maxLineSeries': HudDocument.maximumLineSeries,
     'maxBarEntries': HudDocument.maximumBarEntries,
+    'maxGaugeThresholds': HudDocument.maximumGaugeThresholds,
+    'maxTimelineEvents': HudDocument.maximumTimelineEvents,
+    'maxDaystripBlocks': HudDocument.maximumDaystripBlocks,
+    'maxFigureLabelCharacters': HudDocument.maximumFigureLabelCharacters,
+    'maxQrBytes': HudDocument.maximumQrBytes,
     'maxContainerDepth': HudDocument.maximumContainerDepth,
     'maxImageBlocks': HudDocument.maximumImageBlocks,
     'maxImageAltCharacters': HudDocument.maximumImageAltCharacters,

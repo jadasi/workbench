@@ -6,6 +6,8 @@
 /// `PageLayout`. Pure Dart, no Flutter imports.
 library;
 
+import 'dart:convert';
+
 import 'hud_image_source.dart';
 
 export 'hud_image_source.dart' show HudImageFit, HudImageFormat, HudImageSource;
@@ -230,11 +232,37 @@ final class HudChoiceBlock extends HudBlock {
     this.ttl,
     this.nonce,
     this.agent,
+    this.multiple = false,
+    this.minSelected = 0,
+    this.maxSelected,
+    this.checkedOptionIds = const [],
   });
 
   final String prompt;
   final List<HudChoiceOption> options;
   final HudElementId? selectedOptionId;
+
+  /// Multi-select variant (Phase D8): tap toggles the focused option and a
+  /// final `Done` row submits. The answer carries `choiceIds`.
+  final bool multiple;
+
+  /// Fewest options the wearer must check before `Done` answers
+  /// (multi-select only).
+  final int minSelected;
+
+  /// Most options the wearer may check; null means every option
+  /// (multi-select only).
+  final int? maxSelected;
+
+  /// Options currently checked, in option order (multi-select only).
+  final List<HudElementId> checkedOptionIds;
+
+  /// The id of the synthetic `Done` row of a multi-select choice. It is the
+  /// last focusable row and never an answer.
+  String get doneOptionId => '${elementId.value}-done';
+
+  /// [maxSelected] with its default applied.
+  int get effectiveMaxSelected => maxSelected ?? options.length;
 
   /// Correlation id for the decision response. Null for non-decision choices
   /// (for example a list detail view).
@@ -469,6 +497,116 @@ final class HudBarBlock extends HudBlock {
   final HudBarOrientation orientation;
 }
 
+/// A value against a range (design system §5.2, Phase D8): a horizontal
+/// gauge with optional threshold ticks. The agent supplies numbers; the
+/// phone paints the marks.
+final class HudGaugeBlock extends HudBlock {
+  const HudGaugeBlock({
+    required super.elementId,
+    required this.value,
+    this.min = 0,
+    this.max = 100,
+    this.thresholds = const [],
+    this.label,
+    this.unit,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+
+  /// Ascending tick positions strictly inside `(min, max)`; at most
+  /// [HudDocument.maximumGaugeThresholds].
+  final List<double> thresholds;
+  final String? label;
+  final String? unit;
+}
+
+/// One event inside a [HudTimelineBlock].
+final class HudTimelineEvent {
+  const HudTimelineEvent({
+    required this.t,
+    required this.label,
+    this.emphasis = HudEmphasis.primary,
+  });
+
+  /// Position in the same unit as the timeline window.
+  final double t;
+  final String label;
+  final HudEmphasis emphasis;
+}
+
+/// Events on a time axis (design system §5.2, Phase D8). Times are plain
+/// numbers in whatever unit the agent picks (minutes from now, hours of the
+/// day); [startLabel] and [endLabel] are the agent's own formatted end
+/// labels, so the phone never formats a time zone.
+final class HudTimelineBlock extends HudBlock {
+  const HudTimelineBlock({
+    required super.elementId,
+    required this.events,
+    required this.windowStart,
+    required this.windowEnd,
+    this.now,
+    this.startLabel,
+    this.endLabel,
+  });
+
+  final List<HudTimelineEvent> events;
+  final double windowStart;
+  final double windowEnd;
+
+  /// Optional "now" marker inside the window.
+  final double? now;
+  final String? startLabel;
+  final String? endLabel;
+}
+
+/// One calendar block inside a [HudDaystripBlock].
+final class HudDaystripEntry {
+  const HudDaystripEntry({
+    required this.start,
+    required this.end,
+    required this.label,
+    this.emphasis = HudEmphasis.primary,
+  });
+
+  /// Hours of the day (fractions allowed): 9.5 is 09:30.
+  final double start;
+  final double end;
+  final String label;
+  final HudEmphasis emphasis;
+}
+
+/// Calendar blocks over a range of hours (design system §5.2, Phase D8).
+/// Overlapping blocks stack in lanes.
+final class HudDaystripBlock extends HudBlock {
+  const HudDaystripBlock({
+    required super.elementId,
+    required this.rangeStart,
+    required this.rangeEnd,
+    required this.blocks,
+    this.now,
+  });
+
+  /// Hours of the day the strip spans, `0 <= start < end <= 24`.
+  final double rangeStart;
+  final double rangeEnd;
+  final List<HudDaystripEntry> blocks;
+
+  /// Optional "now" marker, in hours.
+  final double? now;
+}
+
+/// A QR code for the wearer to scan with a phone (design system §5.2,
+/// Phase D8). Byte mode, error correction M, rendered as solid modules of at
+/// least 2 px, never dithered.
+final class HudQrBlock extends HudBlock {
+  const HudQrBlock({required super.elementId, required this.data});
+
+  /// The payload, at most [HudDocument.maximumQrBytes] UTF-8 bytes.
+  final String data;
+}
+
 /// A picture the wearer needs to see (design system §5.2, Tier 2 `image`).
 ///
 /// [source] holds validated PNG or JPEG bytes (never a URL: the phone does
@@ -591,7 +729,7 @@ final class HudDocument {
 
   /// Data-model binding index (design system §3): element id → normalized
   /// bind path for components the wire declared with `bind`. Null when no
-  /// component binds. In this slice a bind target must be a text component;
+  /// component binds. A bind target must be a text or a stat component;
   /// [validate] enforces the path grammar and the target type. The wire
   /// layer resolves bound text from [dataModel] at parse time; `ui.update`
   /// re-resolves it when a data patch lands.
@@ -648,6 +786,22 @@ final class HudDocument {
 
   /// Maximum bars per [HudBarBlock] (design system §5.2).
   static const int maximumBarEntries = 12;
+
+  /// Maximum threshold ticks on a [HudGaugeBlock].
+  static const int maximumGaugeThresholds = 4;
+
+  /// Maximum events on a [HudTimelineBlock].
+  static const int maximumTimelineEvents = 8;
+
+  /// Maximum calendar blocks on a [HudDaystripBlock].
+  static const int maximumDaystripBlocks = 12;
+
+  /// Maximum characters in a timeline event or daystrip block label.
+  static const int maximumFigureLabelCharacters = 24;
+
+  /// Maximum UTF-8 bytes in a [HudQrBlock] payload (QR version 10, level M,
+  /// byte mode).
+  static const int maximumQrBytes = 213;
 
   /// Maximum [HudImageBlock]s per document. A bound on the memory and
   /// transfer one document can ask for (each image may carry 256 KiB).
@@ -710,7 +864,7 @@ final class HudDocument {
   }
 
   /// Validates the [binds] index: every path must be well formed and every
-  /// target must be a known text component. The wire layer rejects the same
+  /// target must be a known text or stat component. The wire layer rejects the same
   /// conditions earlier with machine-readable codes; this check guards
   /// programmatic construction.
   void _validateBinds(Set<String> seenIds) {
@@ -719,7 +873,7 @@ final class HudDocument {
       return;
     }
     final textIds = <String>{
-      for (final block in blocks) ..._collectTextIds(block),
+      for (final block in blocks) ..._collectBindableIds(block),
     };
     for (final entry in binds.entries) {
       normalizeBindPath(entry.value); // throws on a malformed path
@@ -730,15 +884,15 @@ final class HudDocument {
       }
       if (!textIds.contains(entry.key)) {
         throw HudValidationException(
-          'Bind target "${entry.key}" is not a text component; in this '
-          'slice binds are only supported on text.',
+          'Bind target "${entry.key}" is not a text or stat component; '
+          'binds are only supported on text and stat values.',
         );
       }
     }
   }
 
-  static Iterable<String> _collectTextIds(HudBlock block) sync* {
-    if (block is HudTextBlock) {
+  static Iterable<String> _collectBindableIds(HudBlock block) sync* {
+    if (block is HudTextBlock || block is HudStatBlock) {
       yield block.elementId.value;
     }
     switch (block) {
@@ -747,7 +901,7 @@ final class HudDocument {
       case HudTilesBlock(:final children):
       case HudCardBlock(:final children):
         for (final child in children) {
-          yield* _collectTextIds(child);
+          yield* _collectBindableIds(child);
         }
       default:
         break;
@@ -1000,8 +1154,11 @@ final class HudDocument {
         bytes += prompt.length;
         _validateOptions(options, block.elementId);
         _validateDeadline(ttl, nonce, block.elementId);
+        _validateMultiSelect(block);
         if (selectedOptionId != null &&
-            !options.any((option) => option.optionId == selectedOptionId)) {
+            !options.any((option) => option.optionId == selectedOptionId) &&
+            !(block.multiple &&
+                selectedOptionId.value == block.doneOptionId)) {
           throw const HudValidationException(
             'Choice selectedOptionId is not among the options.',
           );
@@ -1138,6 +1295,25 @@ final class HudDocument {
         }
         _rejectControlCharacters(alt, block.elementId);
         bytes += alt.length;
+      case HudGaugeBlock():
+        bytes += _validateGauge(block);
+      case HudTimelineBlock():
+        bytes += _validateTimeline(block);
+      case HudDaystripBlock():
+        bytes += _validateDaystrip(block);
+      case HudQrBlock(:final data):
+        if (data.isEmpty) {
+          throw HudValidationException(
+            'QR "${block.elementId.value}" has no data.',
+          );
+        }
+        final size = utf8.encode(data).length;
+        if (size > maximumQrBytes) {
+          throw HudValidationException(
+            'QR data is $size UTF-8 bytes; maximum is $maximumQrBytes.',
+          );
+        }
+        bytes += size;
       case HudBarBlock(:final bars):
         if (bars.isEmpty || bars.length > maximumBarEntries) {
           throw HudValidationException(
@@ -1151,6 +1327,198 @@ final class HudDocument {
     }
     return bytes;
   }
+
+  int _validateGauge(HudGaugeBlock block) {
+    final id = block.elementId.value;
+    if (!_finite(block.value) || !_finite(block.min) || !_finite(block.max)) {
+      throw HudValidationException('Gauge "$id" needs finite numbers.');
+    }
+    if (block.min >= block.max) {
+      throw HudValidationException('Gauge "$id" needs min < max.');
+    }
+    if (block.thresholds.length > maximumGaugeThresholds) {
+      throw HudValidationException(
+        'Gauge "$id" has ${block.thresholds.length} thresholds; maximum is '
+        '$maximumGaugeThresholds.',
+      );
+    }
+    var previous = block.min;
+    for (final threshold in block.thresholds) {
+      if (!_finite(threshold) ||
+          threshold <= previous ||
+          threshold >= block.max) {
+        throw HudValidationException(
+          'Gauge "$id" thresholds must ascend strictly inside (min, max).',
+        );
+      }
+      previous = threshold;
+    }
+    var bytes = 0;
+    for (final text in [block.label, block.unit]) {
+      if (text != null) {
+        _rejectControlCharacters(text, block.elementId);
+        bytes += text.length;
+      }
+    }
+    return bytes;
+  }
+
+  void _validateFigureLabel(String label, HudElementId blockId) {
+    _rejectControlCharacters(label, blockId);
+    if (label.trim().isEmpty) {
+      throw HudValidationException('"${blockId.value}" has a blank label.');
+    }
+    if (label.runes.length > maximumFigureLabelCharacters) {
+      throw HudValidationException(
+        'A label in "${blockId.value}" is longer than '
+        '$maximumFigureLabelCharacters characters.',
+      );
+    }
+  }
+
+  int _validateTimeline(HudTimelineBlock block) {
+    final id = block.elementId.value;
+    if (!_finite(block.windowStart) ||
+        !_finite(block.windowEnd) ||
+        block.windowStart >= block.windowEnd) {
+      throw HudValidationException('Timeline "$id" needs window start < end.');
+    }
+    if (block.events.isEmpty || block.events.length > maximumTimelineEvents) {
+      throw HudValidationException(
+        'Timeline needs 1..$maximumTimelineEvents events; got '
+        '${block.events.length}.',
+      );
+    }
+    var bytes = 0;
+    for (final event in block.events) {
+      if (!_finite(event.t) ||
+          event.t < block.windowStart ||
+          event.t > block.windowEnd) {
+        throw HudValidationException(
+          'A timeline event in "$id" is outside the window.',
+        );
+      }
+      _validateFigureLabel(event.label, block.elementId);
+      bytes += event.label.length;
+    }
+    final now = block.now;
+    if (now != null &&
+        (!_finite(now) || now < block.windowStart || now > block.windowEnd)) {
+      throw HudValidationException('Timeline "$id" now is outside the window.');
+    }
+    for (final text in [block.startLabel, block.endLabel]) {
+      if (text != null) {
+        _rejectControlCharacters(text, block.elementId);
+        if (text.runes.length > maximumFigureLabelCharacters) {
+          throw HudValidationException(
+            'A window label in "$id" is longer than '
+            '$maximumFigureLabelCharacters characters.',
+          );
+        }
+        bytes += text.length;
+      }
+    }
+    return bytes;
+  }
+
+  int _validateDaystrip(HudDaystripBlock block) {
+    final id = block.elementId.value;
+    if (!_finite(block.rangeStart) ||
+        !_finite(block.rangeEnd) ||
+        block.rangeStart < 0 ||
+        block.rangeEnd > 24 ||
+        block.rangeStart >= block.rangeEnd) {
+      throw HudValidationException(
+        'Daystrip "$id" needs a range of hours 0 <= start < end <= 24.',
+      );
+    }
+    if (block.blocks.isEmpty || block.blocks.length > maximumDaystripBlocks) {
+      throw HudValidationException(
+        'Daystrip needs 1..$maximumDaystripBlocks blocks; got '
+        '${block.blocks.length}.',
+      );
+    }
+    var bytes = 0;
+    for (final entry in block.blocks) {
+      if (!_finite(entry.start) ||
+          !_finite(entry.end) ||
+          entry.start >= entry.end ||
+          entry.start < block.rangeStart ||
+          entry.end > block.rangeEnd) {
+        throw HudValidationException(
+          'A daystrip block in "$id" must satisfy range start <= start < '
+          'end <= range end.',
+        );
+      }
+      _validateFigureLabel(entry.label, block.elementId);
+      bytes += entry.label.length;
+    }
+    final now = block.now;
+    if (now != null &&
+        (!_finite(now) || now < block.rangeStart || now > block.rangeEnd)) {
+      throw HudValidationException('Daystrip "$id" now is outside the range.');
+    }
+    return bytes;
+  }
+
+  /// Validates the multi-select fields of [block] (Phase D8). The single
+  /// choice form must not carry any of them.
+  void _validateMultiSelect(HudChoiceBlock block) {
+    final id = block.elementId.value;
+    if (!block.multiple) {
+      if (block.minSelected != 0 ||
+          block.maxSelected != null ||
+          block.checkedOptionIds.isNotEmpty) {
+        throw HudValidationException(
+          'Choice "$id" sets minSelected, maxSelected, or checked options '
+          'without multiple: true.',
+        );
+      }
+      return;
+    }
+    if (block.decisionId == null) {
+      throw HudValidationException(
+        'Choice "$id" is multi-select and needs a decisionId; send it with '
+        'hud_decide.',
+      );
+    }
+    final count = block.options.length;
+    final max = block.effectiveMaxSelected;
+    if (block.minSelected < 0 || block.minSelected > count) {
+      throw HudValidationException(
+        'Choice "$id" minSelected must be 0..$count.',
+      );
+    }
+    if (max < 1 || max > count) {
+      throw HudValidationException('Choice "$id" maxSelected must be 1..$count.');
+    }
+    if (block.minSelected > max) {
+      throw HudValidationException(
+        'Choice "$id" minSelected is larger than maxSelected.',
+      );
+    }
+    final seen = <String>{};
+    for (final checked in block.checkedOptionIds) {
+      if (!block.options.any((option) => option.optionId == checked)) {
+        throw HudValidationException(
+          'Choice "$id" checks "${checked.value}", which is not an option.',
+        );
+      }
+      if (!seen.add(checked.value)) {
+        throw HudValidationException(
+          'Choice "$id" checks "${checked.value}" twice.',
+        );
+      }
+    }
+    if (seen.length > max) {
+      throw HudValidationException(
+        'Choice "$id" starts with ${seen.length} options checked; '
+        'maxSelected is $max.',
+      );
+    }
+  }
+
+  static bool _finite(double value) => value.isFinite;
 
   /// Validates a decision block's deadline fields (design system §6): the
   /// ttl is at least one second, and a supplied nonce is not blank. The
@@ -1237,6 +1605,10 @@ final class HudDocument {
                   ttl: block.ttl,
                   nonce: block.nonce,
                   agent: block.agent,
+                  multiple: block.multiple,
+                  minSelected: block.minSelected,
+                  maxSelected: block.maxSelected,
+                  checkedOptionIds: block.checkedOptionIds,
                 ),
               );
               replaced = true;
@@ -1272,6 +1644,78 @@ final class HudDocument {
       throw HudValidationException(
         'No interactive block with element id "$blockElementId".',
       );
+    }
+    return HudDocument(
+      documentId: documentId,
+      blocks: blocks,
+      priority: priority,
+      ttl: ttl,
+      nonce: nonce,
+      title: title,
+      revision: revision,
+      dataModel: dataModel,
+      binds: binds,
+      space: space,
+    );
+  }
+
+  /// Returns a copy with [optionId] of the multi-select choice
+  /// [blockElementId] checked or unchecked (Phase D8), or null when the
+  /// toggle is refused: the option is unknown, or checking it would pass
+  /// `maxSelected`. Unchecking is always allowed. Checked ids keep option
+  /// order, so the same set always compiles to the same layout.
+  HudDocument? withToggledOption(
+    String blockElementId,
+    HudElementId optionId,
+  ) {
+    HudChoiceBlock? toggled;
+
+    List<HudBlock> rebuild(List<HudBlock> blocks) {
+      final result = <HudBlock>[];
+      for (final block in blocks) {
+        if (block.elementId.value == blockElementId &&
+            block is HudChoiceBlock &&
+            block.multiple) {
+          if (!block.options.any((option) => option.optionId == optionId)) {
+            return blocks;
+          }
+          final checked = block.checkedOptionIds.contains(optionId);
+          if (!checked &&
+              block.checkedOptionIds.length >= block.effectiveMaxSelected) {
+            return blocks;
+          }
+          final next = <HudElementId>[
+            for (final option in block.options)
+              if (option.optionId == optionId
+                  ? !checked
+                  : block.checkedOptionIds.contains(option.optionId))
+                option.optionId,
+          ];
+          toggled = HudChoiceBlock(
+            elementId: block.elementId,
+            prompt: block.prompt,
+            options: block.options,
+            selectedOptionId: block.selectedOptionId,
+            decisionId: block.decisionId,
+            ttl: block.ttl,
+            nonce: block.nonce,
+            agent: block.agent,
+            multiple: true,
+            minSelected: block.minSelected,
+            maxSelected: block.maxSelected,
+            checkedOptionIds: next,
+          );
+          result.add(toggled!);
+        } else {
+          result.add(_rebuildContainer(block, rebuild));
+        }
+      }
+      return result;
+    }
+
+    final blocks = rebuild(this.blocks);
+    if (toggled == null) {
+      return null;
     }
     return HudDocument(
       documentId: documentId,
