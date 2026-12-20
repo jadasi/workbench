@@ -249,7 +249,8 @@ legacy UI"). Each inherited glasses branch was removed:
    shell baseline. The owner's explicit removal request overrides it. The new
    baseline: Agent HUD on shows the seed (and agent documents), off is a blank
    page. The Kokoro skill never asserted glasses display text, so its pass
-   criteria did not change; the audio test records which state was active.
+   criteria did not change; the operator records which state was active (the
+   runner does not read the HUD marker).
 2. **Agent HUD off means blank.** The switch (Tools, Glasses display) stays,
    default on and persisted. Off tears down the runtime and leaves the
    glasses on a blank full-height text page (built with the rebuild command,

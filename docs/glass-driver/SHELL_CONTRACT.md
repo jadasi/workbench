@@ -199,7 +199,8 @@ Not part of the retirement (still present, phone side): `home_page.dart` and
 
 The Kokoro audio validation and the C1 comparisons never asserted glasses
 display text. Their baseline is the shell: Agent HUD on shows the seed, off is
-a blank page; the audio test records which of the two was active.
+a blank page; the operator records which of the two was active (the runner does
+not read it).
 
 ## 7. New wire surface Phase D needs
 

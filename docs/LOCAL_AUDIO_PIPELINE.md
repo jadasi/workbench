@@ -133,6 +133,9 @@ The package README, patch, licenses, and SHA-256 runtime manifest are under
 - VAD saves speech only. It keeps two seconds before speech. The default flow
   requires 1,500 ms continuously VAD-inactive after Silero's 500 ms silence
   qualification, for a nominal two-second acoustic-silence boundary.
+  (Phase D6: no wearable control starts Listen Mode any more; the selected-agent
+  hooks below stay in the pipeline but are unreachable until an agent-owned
+  surface re-exposes them.)
   Selected-agent Listen Mode is a separate, manually bounded mode with a
   one-second VAD-inactive audio-chunk endpoint. Speech resuming during either
   endpoint cancels that pending chunk boundary. In default mode it remains in

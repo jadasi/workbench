@@ -77,7 +77,8 @@ Legacy `<segment>.txt` files remain readable as original-only transcripts.
 Correction is attention-gated before it enters the durable Gemma queue. A live
 raw chunk is eligible when it begins with the complete word `hey`, matched
 case-insensitively. A complete manual transcript submitted by the second tap of
-an explicitly selected agent Listen Mode session is also eligible in the live
+an explicitly selected agent Listen Mode session (unreachable since D6, when the
+glasses control that started it was removed) is also eligible in the live
 process. Its individual VAD/STT chunks remain collection-only. An unselected chunk without the leading
 word is saved normally and receives a durable `no_wake_word` skip record;
 startup recovery therefore cannot turn ambient speech or a mid-sentence mention

@@ -760,10 +760,27 @@ final class G2Connection {
     }
   }
 
+  /// Blanks whatever currently owns the display: a full-page text page or a
+  /// multi-container (HUD figure, widget, or probe) page. [exitFullPageText]
+  /// only acts on a full-page text page, so a multi-container page would
+  /// otherwise stay up until some later write replaced it. The new display
+  /// generation also ends the multi-container hold, so a stale page is not
+  /// re-sent by an in-place update or a page restore.
+  Future<void> blankDisplay() async {
+    if (!_fullPageTextActive && !_multiContainerPageActive) {
+      return;
+    }
+    await _exitToBlankPage();
+  }
+
   Future<void> exitFullPageText() async {
     if (!_fullPageTextActive) {
       return;
     }
+    await _exitToBlankPage();
+  }
+
+  Future<void> _exitToBlankPage() async {
     final displayGeneration = _beginDisplayGeneration('blank');
     _fullPageTextActive = false;
     _fullPageTextIndicatorActive = false;
@@ -773,13 +790,16 @@ final class G2Connection {
     _fullPageTextBorderColor = G2Protocol.fullPageTextBorderColor;
     _fullPageTextPaddingLength = G2Protocol.fullPageTextPaddingLength;
     _lastPageContent = '';
+    _multiContainerGeneration = null;
+    _multiContainerTexts = null;
+    _multiContainerImages = null;
     if (!isConnected || terminalModeEnabled) {
       _pageCreated = false;
       return;
     }
     _pageCreated = false;
     await _createPage('', displayGeneration: displayGeneration);
-    _log('G2 TX', 'Full-page text closed; blank page restored');
+    _log('G2 TX', 'Display closed; blank page restored');
   }
 
   Future<void> _createFullPageText(

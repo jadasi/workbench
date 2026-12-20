@@ -1800,7 +1800,9 @@ base class WearableController extends ChangeNotifier
       return;
     }
     try {
-      await g2.exitFullPageText();
+      // A multi-container page (figure, widget) is not a full-page text page,
+      // so exitFullPageText alone would leave it standing.
+      await g2.blankDisplay();
     } on Object catch (error) {
       addLog(
         'Glass HUD',
