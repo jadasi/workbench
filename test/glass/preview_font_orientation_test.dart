@@ -2,52 +2,33 @@
 //
 // `kFont8x8Basic` is byte-faithful to the upstream public-domain font8x8,
 // which stores each scanline LSB-first (bit 0 = leftmost pixel). Both blit
-// consumers — `hud_preview_renderer.dart` `_drawGlyph` (phone preview +
-// goldens) and `calibration_probe.dart` `_paintText` (glasses raster path) —
-// must iterate bits in that order. Blitting MSB-first (`1 << (7 - column)`)
+// consumers — `hud_canvas.dart` `HudCanvas.text` (phone preview + goldens)
+// and `calibration_probe.dart` `_paintText` (glasses raster path) — must
+// iterate bits in that order. Blitting MSB-first (`1 << (7 - column)`)
 // mirrors every glyph in the source, which is exactly the B0b P11 defect:
 // shapes and layout stayed correct while letters/digits read flipped in
-// place. These tests render directional glyphs through the real renderer and
+// place. These tests draw directional glyphs through the real canvas and
 // assert the true shapes, so any flip of the bit order fails loudly.
-import 'package:even_g2_r1_poc/src/glass/page_layout.dart';
-import 'package:even_g2_r1_poc/src/glass/preview/hud_preview_renderer.dart';
+import 'package:even_g2_r1_poc/src/glass/preview/hud_canvas.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Renders [text] as a single-cell page at scale 1 and returns the 8x8 glyph
-/// pixel grid for the first character (true = ink).
-///
-/// With 8x8 cells, scale 1, and column/row 0 the glyph lands at pixel (16,
-/// 16): content origin is 2 cells = 16 px, and an 8 px cell has no intra-cell
-/// offset. The 1 px content border sits one pixel outside that box, so it
-/// never contaminates the sampled region.
+/// Draws [text] on a canvas and returns the 8x8 glyph pixel grid for the
+/// first character (true = ink). The glyph is drawn at (8, 8), so its
+/// advance trimming (`HudGlyph.left`) is undone by sampling from the
+/// font's own left edge.
 List<List<bool>> renderGlyphGrid(String text) {
-  final layout = PageLayout(
-    layoutId: 'orientation-test',
-    documentId: 'orientation-test',
-    metrics: const DeviceMetrics(columnCount: 1, rowCount: 1),
-    pageCount: 1,
-    elements: [
-      LayoutElement(
-        elementId: 'glyph',
-        kind: LayoutElementKind.text,
-        rect: const CellRect(column: 0, row: 0, columnSpan: 1, rowSpan: 1),
-        pageIndex: 0,
-        text: text,
-      ),
-    ],
-    bindings: const [],
-  );
-  const renderer = HudPreviewRenderer(
-    scale: 1,
-    cellWidthPixels: 8,
-    cellHeightPixels: 8,
-  );
-  final image = renderer.renderPage(layout);
+  final canvas = HudCanvas();
+  canvas.text(text, 8, 8, 15);
+  final glyph = hudGlyph(text.runes.first);
   final grid = <List<bool>>[];
   for (var row = 0; row < 8; row++) {
     final line = <bool>[];
     for (var col = 0; col < 8; col++) {
-      line.add(image.pixels[(16 + row) * image.width + (16 + col)] == 0);
+      // The canvas trims leading blank columns; map back to font columns.
+      final x = 8 + (col - glyph.left);
+      line.add(col >= glyph.left && col <= glyph.right
+          ? canvas.levelAt(x, 8 + row) == 15
+          : false);
     }
     grid.add(line);
   }

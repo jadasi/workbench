@@ -1,24 +1,31 @@
-// Golden PNG tests for the HUD preview pipeline.
+// Golden PNG tests for the agent preview.
 //
-// Renders every preview sample through the compiler and the preview renderer
-// and compares the bytes against the checked-in goldens in
-// `test/glass/goldens/`. Regenerate after an intentional layout change:
+// Renders every preview sample through the compiler and the G2 page preview
+// (`previewG2Page`, the same planners the driver uses) and compares the
+// bytes against the checked-in goldens in `test/glass/goldens/`. Each golden
+// is what the glasses show for that document. Regenerate after an
+// intentional layout or planner change:
 //
 //   UPDATE_GOLDENS=1 flutter test test/glass/golden_png_test.dart
 //
 // The goldens are committed review artifacts: a diff means the compiled
-// layout changed, so inspect the PNGs before accepting.
+// layout or the G2 plan changed, so inspect the PNGs before accepting.
+// They are synthetic renders of generic sample documents, never captures.
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
+import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_compiler.dart';
-import 'package:even_g2_r1_poc/src/glass/preview/hud_preview_renderer.dart';
+import 'package:even_g2_r1_poc/src/glass/preview/g2_page_preview.dart';
 import 'package:even_g2_r1_poc/src/glass/preview/preview_samples.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Fixed clock keeps layout ids and TTL anchoring deterministic, so goldens
 /// are byte-stable across runs.
 final DateTime fixedNow = DateTime.utc(2026, 1, 1, 12);
+
+Uint8List _zlib(Uint8List raw) =>
+    Uint8List.fromList(ZLibCodec(level: 9).encode(raw));
 
 void main() {
   final goldensEnabled = Platform.environment['UPDATE_GOLDENS'] == '1';
@@ -36,16 +43,14 @@ void main() {
   for (final key in previewSampleKeys) {
     test('golden matches for $key', () {
       final document = previewSampleDocument(key);
-      final layout = HudCompiler(profile: previewTestProfile).compile(
+      final layout = HudCompiler(profile: g2DriverProfile).compile(
         document,
         now: fixedNow,
       );
-      final renderer = HudPreviewRenderer(
-        scale: 2,
-        cellWidthPixels: previewTestProfile.cellWidthPixels,
-        cellHeightPixels: previewTestProfile.cellHeightPixels,
-      );
-      final png = renderer.renderPng(layout, pageIndex: 0);
+      final png = previewG2Page(
+        layout,
+        now: fixedNow,
+      ).canvas.toPng(zlib: _zlib);
 
       // Sanity: a real PNG signature.
       expect(

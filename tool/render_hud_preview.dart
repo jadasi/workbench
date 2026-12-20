@@ -1,4 +1,5 @@
-// Renders the preview sample documents to PNG files for visual inspection.
+// Renders the preview sample documents to PNG files for visual inspection,
+// exactly as the G2 glasses would show them (the agent preview renderer).
 //
 // Usage:
 //   dart run tool/render_hud_preview.dart [output-dir]
@@ -11,11 +12,12 @@
 //
 // Pure Dart tool; file output only.
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:even_g2_r1_poc/src/glass/glass_capabilities.dart';
+import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_compiler.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_lint.dart';
-import 'package:even_g2_r1_poc/src/glass/preview/hud_preview_renderer.dart';
+import 'package:even_g2_r1_poc/src/glass/preview/g2_page_preview.dart';
 import 'package:even_g2_r1_poc/src/glass/preview/preview_samples.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -28,20 +30,21 @@ Future<void> main(List<String> arguments) async {
 
   // Fixed clock keeps layout ids and TTL anchoring deterministic.
   final fixedNow = DateTime.utc(2026, 1, 1, 12);
-  final compiler = HudCompiler(profile: previewTestProfile);
-  final renderer = HudPreviewRenderer(
-    scale: 2,
-    cellWidthPixels: previewTestProfile.cellWidthPixels,
-    cellHeightPixels: previewTestProfile.cellHeightPixels,
-  );
+  final compiler = HudCompiler(profile: g2DriverProfile);
 
   for (final key in previewSampleKeys) {
     final document = previewSampleDocument(key);
     final layout = compiler.compile(document, now: fixedNow);
-    final png = renderer.renderPng(layout, pageIndex: 0);
+    final preview = previewG2Page(layout, now: fixedNow);
+    final png = preview.canvas.toPng(
+      zlib: (raw) => Uint8List.fromList(ZLibCodec(level: 9).encode(raw)),
+    );
     final file = File('${directory.path}/$key.png');
     file.writeAsBytesSync(png);
-    stdout.writeln('wrote ${file.path} (${png.length} bytes, $layout)');
+    stdout.writeln(
+      'wrote ${file.path} (${png.length} bytes, ${preview.path.name}, '
+      '$layout)',
+    );
 
     // Report design-system lint findings so gallery regressions surface as
     // readable codes, not just a PNG diff.
