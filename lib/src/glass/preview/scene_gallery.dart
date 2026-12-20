@@ -278,6 +278,7 @@ const _swipeArm = _Hint('swipe', 'arm');
 const _backHint = _Hint('double', 'back');
 const _cancelHint = _Hint('double', 'cancel');
 const _swipeMore = _Hint('swipe', 'more');
+const _swipeWidgets = _Hint('swipe', 'widgets');
 
 const int _hintIcon = 22;
 const int _hintGap = 10;
@@ -427,6 +428,7 @@ const List<String> sceneGalleryKeys = <String>[
   'agent_progress',
   'error_state',
   'empty_state',
+  'home_seed',
 ];
 
 GlassScene sceneGalleryScene(String key) {
@@ -462,6 +464,7 @@ final Map<String, GlassScene Function()> _builders = {
   'agent_progress': _agentProgress,
   'error_state': _errorState,
   'empty_state': _emptyState,
+  'home_seed': _homeSeed,
 };
 
 const List<_Status> _ambientStatus = <_Status>[
@@ -518,6 +521,53 @@ GlassScene _statusDashboard() {
         padding: 7,
       ),
     ],
+  );
+}
+
+/// The seed (shell contract §1, Phase D0) in direction B: the design target
+/// for the home screen. Time leads; link, capture, and agent counts sit
+/// beside and under it as text labels; one widget fills the bottom band at
+/// full width, and the footer says how to move between widgets. The
+/// shipped seed is the firmware-text equivalent (`seed.dart`); this scene is
+/// what a raster seed would draw. Synthetic values only.
+GlassScene _homeSeed() {
+  const bandY = _bodyY + _u + 104 + _u;
+  return _scene(
+    'home_seed',
+    'The seed: time, link and capture as text labels, agent counts, and one '
+        'home widget at full width. Swipe moves between widgets.',
+    header: _header(
+      'Work Bench',
+      status: _ambientStatus,
+      statusFallback: 'Link 3 of 4  82%',
+    ),
+    images: [
+      SceneImage(
+        id: 'hero-time',
+        rect: const PixelRect(_m, _bodyY + _u, 248, 104),
+        fallback: '09:41  2 connected  0 queued',
+        paint: (c, r) {
+          c.type(HudFace.hero, '9:41', r.x - 2, r.y + 64, _primary);
+          c.label('2 connected · 0 queued', r.x, r.y + 92);
+        },
+      ),
+    ],
+    texts: const [
+      SceneText(
+        id: 'txt-links',
+        rect: PixelRect(312, _bodyY + _u, 248, 3 * _row),
+        text: 'Glasses on 86%\nRing on · Phone on\nMics streaming',
+      ),
+      SceneText(
+        id: 'txt-widget',
+        rect: PixelRect(_m, bandY, _contentW, 2 * _row),
+        text: 'Build\npassing, 41 tests',
+        eventCapture: true,
+      ),
+    ],
+    footer: _footer(const [_tapOpen, _swipeWidgets]),
+    footerHints: 2,
+    interactive: true,
   );
 }
 

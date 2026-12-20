@@ -20,20 +20,24 @@ Each slice names the fixed-floor contract it extends (charter rule).
 
 | Slice | Status | Notes |
 |---|---|---|
-| D0 — the seed | Done in code (2026-12-20); hardware hour pending | `seed.dart`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
+| D0 — the seed | Text seed done in code (2026-12-20); direction-B raster render and the hardware hour pending | `seed.dart`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
 | D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware run pending | Arbiter rules, widgets, Agent HUD default on and persisted |
 | D2 — wire revision 8 | Done (2026-12-20) | `space`, `ui.event`, `deferred`/`muted`, capabilities spaces; guide, schema, eval updated. `muted` is defined but produced only by D4 |
 | D3 to D8 | Not started | |
 
 ### Decisions made during D0 to D2 (owner asleep; review on return)
 
-1. **Seed rendering.** The seed goes through the normal compile path as
-   firmware text: one three-line status block (time, links, capture and
-   agent counts) plus a footer row (reach hint, and the widget position).
-   Not a raster direction-B scene: the text path already updates in place,
-   keeps container shape stable, and costs no image round trip each minute.
-   A direction-B raster seed can replace it later without changing the
-   contract. The seed goldens are `test/glass/goldens/seed/`; the owner-approved
+1. **Seed rendering (D0 left partly undone).** The shipped seed goes
+   through the normal compile path as firmware text: one three-line status
+   block (time, links, capture and agent counts) plus a footer row (reach
+   hint, and the widget position). It is **not yet rendered in direction B**:
+   a raster seed (hero time image, status icons, widget band) needs a
+   scene-to-plan path in the G2 driver like the decision frame's, and I did
+   not ship an unvalidated raster path as the default-on home screen. The
+   design target is the new gallery scene `home_seed`
+   (`test/glass/goldens/scenes/home_seed.png`, owner review pending); the
+   text seed already updates in place and keeps container shape stable. The
+   seed states' goldens are `test/glass/goldens/seed/`. The owner-approved
    scene goldens did not change.
 2. **Phone link** is the phone's Bluetooth radio being ready. **`n queued`**
    counts unanswered decisions: the one on the glasses plus any waiting.
