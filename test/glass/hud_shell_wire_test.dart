@@ -427,6 +427,27 @@ void main() {
       expect(statuses, contains('deferred'));
     });
 
+    test('charts: figures, then a QR code, then a multi-select', () async {
+      final script = hudScenarioScript('charts')!;
+      expect(script.length, 4);
+      Future<String?> after(int index) async {
+        await router.handleInbound('ep-a', script[index].message);
+        await pump();
+        return arbiter.currentDocument?.documentId
+            .split(hudScopeSeparator)
+            .last;
+      }
+
+      expect(await after(0), 'charts-doc');
+      expect(await after(1), 'charts-doc');
+      await after(2);
+      expect(await after(3), 'multi-doc');
+      expect(
+        outbound.of('ep-a', 'ui.rendered').map((m) => m['status']),
+        isNot(contains('rejected')),
+      );
+    });
+
     test(
       'spaces: focus, then an alert over it, then back, then home',
       () async {

@@ -274,6 +274,129 @@ Map<String, Object?> imageRenderJson({
   };
 }
 
+/// D8 figures (contract revision 10): a gauge, a timeline and a day strip.
+Map<String, Object?> chartsRenderJson({
+  String documentId = 'charts-doc',
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Today',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'load',
+          'type': 'gauge',
+          'props': <String, Object>{
+            'value': 72,
+            'label': 'Load',
+            'unit': '%',
+            'thresholds': <int>[60, 80],
+          },
+        },
+        <String, Object>{
+          'id': 'events',
+          'type': 'timeline',
+          'props': <String, Object>{
+            'events': <Map<String, Object>>[
+              <String, Object>{'t': 5, 'label': 'Build'},
+              <String, Object>{'t': 40, 'label': 'Deploy', 'emphasis': 'focus'},
+            ],
+            'window': <int>[0, 60],
+            'now': 20,
+            'startLabel': '-20m',
+            'endLabel': '+40m',
+          },
+        },
+        <String, Object>{
+          'id': 'day',
+          'type': 'daystrip',
+          'props': <String, Object>{
+            'range': <int>[8, 18],
+            'blocks': <Map<String, Object>>[
+              <String, Object>{'start': 9.5, 'end': 10.25, 'label': 'Standup'},
+              <String, Object>{
+                'start': 13,
+                'end': 14.5,
+                'label': 'Review',
+                'emphasis': 'focus',
+              },
+            ],
+            'now': 12,
+          },
+        },
+      ],
+    },
+  };
+}
+
+/// A QR figure with a synthetic payload (contract revision 10).
+Map<String, Object?> qrRenderJson({
+  String documentId = 'charts-doc',
+  int revision = 1,
+}) {
+  return <String, Object?>{
+    'type': 'ui.render',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'title': 'Link',
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'code',
+          'type': 'qr',
+          'props': <String, Object>{'data': 'https://example.invalid/hud'},
+        },
+      ],
+    },
+  };
+}
+
+/// A multi-select decision (contract revision 10): pick one or two.
+Map<String, Object?> multiSelectRequestJson({
+  String documentId = 'multi-doc',
+  int revision = 1,
+  String decisionId = 'decision-multi',
+  String nonce = 'nonce-multi',
+  int ttlSeconds = 30,
+}) {
+  return <String, Object?>{
+    'type': 'decision.request',
+    'documentId': documentId,
+    'revision': revision,
+    'doc': <String, Object?>{
+      'documentId': documentId,
+      'revision': revision,
+      'ttl': ttlSeconds,
+      'blocks': <Map<String, Object>>[
+        <String, Object>{
+          'id': 'pick',
+          'type': 'choice',
+          'props': <String, Object>{
+            'prompt': 'Which sources?',
+            'options': <Map<String, Object>>[
+              <String, Object>{'optionId': 'a', 'label': 'Alpha'},
+              <String, Object>{'optionId': 'b', 'label': 'Beta'},
+              <String, Object>{'optionId': 'c', 'label': 'Gamma'},
+            ],
+            'decisionId': decisionId,
+            'nonce': nonce,
+            'multiple': true,
+            'minSelected': 1,
+            'maxSelected': 2,
+          },
+        },
+      ],
+    },
+  };
+}
+
 /// A home-screen widget (`space: glance`, contract revision 8): a title and
 /// one value line. The value line (`value`) is the refresh target.
 Map<String, Object?> widgetRenderJson({
@@ -593,6 +716,23 @@ List<HudScenarioStep>? hudScenarioScript(
               ],
             },
           ),
+      ];
+    case 'charts':
+      // D8 figures on hardware: a gauge, timeline and day strip; the same
+      // document then becomes a QR code; then a multi-select decision.
+      // Spread the steps with MOCK_HUD_STEP_MS=20000 to look at each.
+      return <HudScenarioStep>[
+        HudScenarioStep(0, chartsRenderJson(revision: r + 1)),
+        HudScenarioStep(1, qrRenderJson(revision: r + 2)),
+        HudScenarioStep(2, clearJson('charts-doc')),
+        HudScenarioStep(
+          2,
+          multiSelectRequestJson(
+            revision: r + 1,
+            nonce: 'nonce-multi-${r + 1}',
+            ttlSeconds: decisionTtlSeconds,
+          ),
+        ),
       ];
     case 'image':
       // C2: an agent picture as image containers, then [liveTicks] in-place

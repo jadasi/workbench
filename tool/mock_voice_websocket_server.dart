@@ -162,6 +162,7 @@ void _serveSocket(
         'decision_response_received '
         'decision_id=${decoded['decisionId']} '
         'choice_id=${decoded['choiceId']} '
+        'choice_ids=${(decoded['choiceIds'] as List?)?.join('+') ?? ''} '
         'confirmed=${decoded['confirmed']} '
         'request_id_present=${decisionRequestId is String}',
       );
