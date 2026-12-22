@@ -20,8 +20,8 @@ Each slice names the fixed-floor contract it extends (charter rule).
 
 | Slice | Status | Notes |
 |---|---|---|
-| D0 — the seed | Done in code (2026-12-20): text seed plus the direction-B raster seed (`rasterSeed`, on for G2, text seed is the fallback). Hardware hour pending | `seed.dart`, `g2_seed_plan.dart`, `homeSeedScene`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
-| D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware run pending | Arbiter rules, widgets, Agent HUD default on and persisted |
+| D0 — the seed | Done in code (2026-12-20): text seed plus the direction-B raster seed (`rasterSeed`, on for G2, text seed is the fallback). Hardware hour skipped by owner decision (2026-12-22) | `seed.dart`, `g2_seed_plan.dart`, `homeSeedScene`, arbiter home builder, goldens in `test/glass/goldens/seed/` |
+| D1 — spaces, arbitration, widgets | Done in code (2026-12-20); two-endpoint hardware check passed on build 233 (2026-12-22) | Arbiter rules, widgets, Agent HUD default on and persisted |
 | D2 — wire revision 8 | Done (2026-12-20) | `space`, `ui.event`, `deferred`/`muted`, capabilities spaces; guide, schema, eval updated. `muted` is defined but produced only by D4 |
 | D3 — agent templates | Done in code (2026-12-20) | Wire revision 9: `ui.template.save`/`delete`/`result`, `{type: "template"}` render form; registry, persistence, shared mirror, tools, eval, mock scenario `templates` |
 | D4 — wearer preferences | Done in code (2026-12-20) | `hud_preferences.dart`, Tools-page section per endpoint, `muted` and quiet-hours `deferred`, capabilities effect |
@@ -29,6 +29,25 @@ Each slice names the fixed-floor contract it extends (charter rule).
 | D6 — legacy retirement | Done in code (2026-12-20) | Glasses-side legacy UI removed; Agent HUD is the only glasses interface; see "Decisions made during D6" |
 | D7 — hold menu | Done in code (2026-12-20) | Wire revision 12: `menuItems` (≤3, `low`/`med`), `ui.event` `menu`, `hold more` footer hint; global section Home only; 20 s timeout; owner hardware check passed on build 230 |
 | D8 — catalog and input carry-overs | Done in code (2026-12-20) | Wire revision 10: `gauge`, `timeline`, `daystrip`, `qr`; multi-select `choice`; `bind` on `stat`. Hardware checked 2026-12-20: figures and multi-select good. Revision 11 removed `qr` (unscannable inside the lens) and added links that open on the phone |
+
+### Owner hardware check of D1 two-endpoint contention on build 233 (2026-12-22)
+
+The contend-a/contend-b two-endpoint run passed on a Pixel Fold
+(Android 17 / API 37), a second device family outside the RedMagic
+qualification. Both endpoints connected independently (endpoint A on
+`127.0.0.1`, endpoint B on `127.0.0.2` — the distinct-IP-per-server rule
+requires two loopback addresses, and both reach `adb reverse`). Alpha's
+card and widget rendered; Beta's decision took the interrupt space and was
+repainted on the glasses when the lenses connected (the `a7733e0` stale
+repaint fix), `lint=0` throughout. The wearer answered "go" on the
+glasses: `decision.response` reached only endpoint B with the request id
+echoed, and a later dismiss of Alpha's card was reported as `ui.event` to
+only endpoint A. No cross-endpoint traffic. The run also exposed two
+device facts recorded elsewhere: the API 37 NNAPI STT abort gate (commit
+`9fd9d34`) and the 30 s decision TTL counting from push time even while
+the lenses were still connecting, which expired one decision before the
+wearer could answer; the mock `MOCK_HUD_DECISION_TTL` knob covered the
+rerun. The D0 hardware hour was skipped by owner decision.
 
 ### Owner hardware check of D8 (2026-12-20) and revision 11
 
@@ -437,8 +456,9 @@ extended: wire, catalog, decisions, tokens and lint, agent contract.
 ## Carried over from Phase C
 
 - C1 item 1: the formal audio-test connect/disconnect preflight with
-  Agent HUD on.
-- C4d: a hosted-model eval baseline (costs money; owner-gated).
+  Agent HUD on. Skipped by owner decision (2026-12-22).
+- C4d: a hosted-model eval baseline (costs money; owner-gated). Skipped
+  by owner decision (2026-12-22).
 - Gateway server and multi-device routing stay out of D unless the owner
   pulls them in.
 
