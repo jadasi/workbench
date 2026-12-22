@@ -29,7 +29,15 @@ final class InferenceCapabilities {
       final hasGpuHardware = raw?['hasGpu'] == true;
       final hasNnapiApi = raw?['hasNeuralNetworks'] == true;
       final sdkInt = raw?['sdkInt'] as int? ?? 0;
-      final canEnforceHardwareOnlyNnapi = hasNnapiApi && sdkInt >= 29;
+      // NNAPI STT qualification covers API 29-36 only. On an API 37 device
+      // (Pixel Fold, Android 17, 2026-12-22) NNAPI exposes only the
+      // google-edgetpu target and ONNX Runtime throws an uncaught
+      // Ort::Exception inside SherpaOnnxCreateOfflineRecognizer, which
+      // aborts the process before Dart can fall back. Never offer NNAPI on
+      // an OS generation without a fresh qualification gate (AGENTS.md
+      // accelerator claims); explicit cpu is the safe provider there.
+      final canEnforceHardwareOnlyNnapi =
+          hasNnapiApi && sdkInt >= 29 && sdkInt <= 36;
       return InferenceCapabilities(
         hasGpuHardware: hasGpuHardware,
         hasNnapiApi: hasNnapiApi,
@@ -40,7 +48,7 @@ final class InferenceCapabilities {
             'Android SDK ${raw?['sdkInt'] ?? 'unknown'} · '
             'OpenGL ES 0x${(raw?['glesVersion'] as int? ?? 0).toRadixString(16)} · '
             'GPU EP unavailable · '
-            '${canEnforceHardwareOnlyNnapi ? 'hardware-only NNAPI candidate' : 'CPU'}',
+            '${canEnforceHardwareOnlyNnapi ? 'hardware-only NNAPI candidate' : (hasNnapiApi ? 'NNAPI OS generation not qualified · CPU' : 'CPU')}',
       );
     }
     if (Platform.isIOS) {

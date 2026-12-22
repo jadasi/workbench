@@ -54,11 +54,18 @@ reference-CPU device; ONNX Runtime's normal CPU provider still handles
 unsupported nodes and remains the whole-model fallback.
 
 Android API 29 is the minimum for offering the NNAPI candidate because older
-Android versions ignore the CPU-disabled flag. The worker creates a temporary
-provider configuration in the app cache, enables ONNX Runtime profiling,
-decodes silent input, destroys the candidate so the profile is finalized, and
-counts provider-assigned node executions. It accepts `nnapi` only when at least
-one node names `NnapiExecutionProvider`. Raw profiles are deleted immediately
+Android versions ignore the CPU-disabled flag. API 37 and newer are excluded
+until a fresh qualification gate runs: on an API 37 Pixel Fold the NNAPI
+driver exposes only the `google-edgetpu` target, Tiny Whisper cannot run on
+it, and ONNX Runtime throws an uncaught `Ort::Exception` inside
+`SherpaOnnxCreateOfflineRecognizer` that aborts the process before the Dart
+CPU fallback can run. Those devices stay on the explicit `cpu` provider.
+
+The worker creates a temporary provider configuration in the app cache,
+enables ONNX Runtime profiling, decodes silent input, destroys the candidate
+so the profile is finalized, and counts provider-assigned node executions. It
+accepts `nnapi` only when at least one node names `NnapiExecutionProvider`.
+Raw profiles are deleted immediately
 and never enter the user-selected audio folder. A missing, malformed, or
 CPU-only profile retries with `cpu`.
 
