@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/display_arbiter.dart';
 import 'package:even_g2_r1_poc/src/glass/hud_preferences.dart';
 import 'package:even_g2_r1_poc/src/glass/slice_runtime.dart';
 import 'package:even_g2_r1_poc/src/protocol/g2_protocol.dart';
@@ -83,6 +84,15 @@ final class SimPhone {
       driver: driver,
       handleGesture: driver.handleGesture,
       seedStatus: _seedStatus,
+      shellActions: () => <HudShellAction>[
+        HudShellAction(
+          label: preferences.micsPaused ? 'Resume mics' : 'Pause mics',
+          run: () {
+            preferences.micsPaused = !preferences.micsPaused;
+            runtime.refreshSeed();
+          },
+        ),
+      ],
       log: log,
       openOnPhone: (url, label) => log('[sim] open on phone: $label'),
     );
@@ -116,6 +126,7 @@ final class SimPhone {
       phoneReady: true,
       capturing: capturing,
       offTheRecord: preferences.sharingPaused,
+      micsPaused: preferences.micsPaused,
       agentsConnected: ready,
       wakePhrase: ready > 0 && names.isNotEmpty
           ? 'Hey ${names.first}'
@@ -125,6 +136,10 @@ final class SimPhone {
 
   /// A finalized utterance, handled the way the live pipeline handles one.
   Future<String> say(String text) async {
+    if (preferences.micsPaused) {
+      // Paused glasses audio is discarded before anything can read it.
+      return lastStatus = 'not heard (mics paused)';
+    }
     var route = connections.routeForTranscript(
       text,
       evidenceTranscript: text,
@@ -210,6 +225,7 @@ final class SimPhone {
     'status': lastStatus,
     'capturing': capturing,
     'offTheRecord': preferences.sharingPaused,
+    'micsPaused': preferences.micsPaused,
     'sleeping': runtime.arbiter?.displaySleeping ?? false,
     'words': sink.words,
     'endpoints': <String>[

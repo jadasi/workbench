@@ -89,15 +89,25 @@ const Duration hudMenuIdleTimeout = Duration(seconds: 20);
 /// that opened it can never select an item.
 const Duration hudMenuTapGuard = Duration(milliseconds: 400);
 
-enum _MenuEntryKind { agent, home, cancel, confirm }
+enum _MenuEntryKind { agent, shell, home, cancel, confirm }
+
+/// A control of the phone's own that the wearer can reach from the hold
+/// menu. Agents cannot add, remove, or trigger one.
+final class HudShellAction {
+  const HudShellAction({required this.label, required this.run});
+
+  final String label;
+  final void Function() run;
+}
 
 final class _MenuEntry {
-  const _MenuEntry(this.id, this.label, this.kind, {this.item});
+  const _MenuEntry(this.id, this.label, this.kind, {this.item, this.action});
 
   final String id;
   final String label;
   final _MenuEntryKind kind;
   final HudMenuItem? item;
+  final HudShellAction? action;
 }
 
 /// The open hold menu: one shell list over the current surface. Agent items
@@ -310,6 +320,7 @@ final class DisplayArbiter implements HudSurface {
     this.homeBuilder,
     this.onWarning,
     this.onOpenOnPhone,
+    this.shellActions,
     this.receiptHold = const Duration(seconds: 2),
     DisplaySleepPolicy sleepPolicy = const DisplaySleepPolicy(),
     this.onSleepChanged,
@@ -336,6 +347,9 @@ final class DisplayArbiter implements HudSurface {
   /// When set it replaces [fallbackDocument]: whenever nothing else holds
   /// the glasses, the arbiter shows what this builds.
   final HomeBuilder? homeBuilder;
+
+  /// The phone's own hold-menu entries, read each time the menu opens.
+  final List<HudShellAction> Function()? shellActions;
 
   /// Non-fatal policy warnings (lease rejection, render rejection, dropped
   /// duplicates). Wire to structured logging above; never contains document
@@ -1859,6 +1873,13 @@ final class DisplayArbiter implements HudSurface {
             _MenuEntryKind.agent,
             item: context.menuItems[i],
           ),
+      for (final (i, action) in (shellActions?.call() ?? const []).indexed)
+        _MenuEntry(
+          'shell$i',
+          action.label,
+          _MenuEntryKind.shell,
+          action: action,
+        ),
       if (!onHome) const _MenuEntry('home', 'Home', _MenuEntryKind.home),
     ];
     if (entries.isEmpty) {
@@ -1919,6 +1940,9 @@ final class DisplayArbiter implements HudSurface {
         _wearerDismiss();
       case _MenuEntryKind.cancel:
         _closeMenu();
+      case _MenuEntryKind.shell:
+        _closeMenu();
+        entry.action!.run();
       case _MenuEntryKind.agent:
         final item = entry.item!;
         if (item.risk == HudMenuRisk.med) {

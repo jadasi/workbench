@@ -29,6 +29,7 @@ PageLayout _seed({
   bool glasses = true,
   int? battery = 86,
   bool capturing = true,
+  bool paused = false,
   int agents = 2,
   int queued = 0,
   String? wake = 'Hey Bench',
@@ -41,6 +42,7 @@ PageLayout _seed({
       ringConnected: true,
       phoneReady: true,
       capturing: capturing,
+      micsPaused: paused,
       agentsConnected: agents,
       decisionsQueued: queued,
       glassesBatteryLevel: battery,
@@ -85,6 +87,10 @@ G2PagePlan _plan(PageLayout layout) =>
     planG2SeedPage(layout, pageIndex: 0)!;
 
 void main() {
+  test('a paused or private seed stays a pixel home screen', () {
+    expect(planG2SeedPage(_seed(paused: true), pageIndex: 0), isNotNull);
+  });
+
   final widgetA = _view(1, 3, 'Build', 'passing, 41 tests');
   final widgetB = _view(2, 3, 'Next', 'standup 10:00');
 

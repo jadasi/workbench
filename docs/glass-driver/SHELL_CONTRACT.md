@@ -162,11 +162,9 @@ What an agent makes once and reuses.
   moves focus, double-tap is back and dismiss (and back to the seed), and
   two consecutive swipes arm a high-risk decision. Double-tap is never
   agent-defined and never an update request.
-- Hold is reserved for one shell-owned global menu (contextual or quick
-  menu, owner 2026-12-20). Its content and behavior are undecided; until
-  they are, hold does nothing and no surface may depend on it. Agents may
-  later contribute items to it through `ui.capabilities`, never claim the
-  gesture itself.
+- Hold opens one shell-owned menu: the surface's agent `menuItems`, then the
+  phone's own controls, then Home. Agents contribute items and never claim
+  the gesture or the phone's entries. No surface may depend on hold.
 - Decision rendering, nonce, TTL, and acknowledgement.
 - The seed's content, and connection and capture status.
 - Tokens, glyph allowlist, lint, budgets, and image pacing.
@@ -288,3 +286,8 @@ All additive, behind a contract revision bump:
     blanks the page without touching document state; wake redraws the
     current surface unchanged. An agent-chat surface on the spoken wake is
     a future, undesigned revision.
+
+11. (2026-12-22) The hold menu also carries the phone's own controls, after
+    the surface's agent items and before Home. The first is Pause mics /
+    Resume mics. Agents cannot add, remove, or trigger these entries, so
+    hold now opens a menu on the idle home screen too.

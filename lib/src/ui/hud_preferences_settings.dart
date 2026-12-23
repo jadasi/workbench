@@ -72,6 +72,22 @@ final class HudPreferencesSettings extends StatelessWidget {
               'always show. Agents only learn that a document was held back.',
               style: theme.textTheme.bodySmall,
             ),
+            const SizedBox(height: 12),
+            Text(
+              preferences.micsPaused
+                  ? 'Listening paused · glasses audio is discarded'
+                  : 'Listening to the glasses mics',
+              style: theme.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const ValueKey<String>('hud-pause-listening'),
+              onPressed: () =>
+                  preferences.micsPaused = !preferences.micsPaused,
+              child: Text(
+                preferences.micsPaused ? 'Resume listening' : 'Pause listening',
+              ),
+            ),
             if (preferences.sharingPaused) ...<Widget>[
               const SizedBox(height: 12),
               Text(

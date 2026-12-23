@@ -625,6 +625,7 @@ GlassScene homeSeedScene({
   required int agentsConnected,
   required int decisionsQueued,
   bool offTheRecord = false,
+  bool micsPaused = false,
   String? reachHint,
   int widgetPosition = 1,
   int widgetTotal = 1,
@@ -664,7 +665,9 @@ GlassScene homeSeedScene({
                 : 'Phone radio off',
           ),
           line(
-            !capturing
+            micsPaused
+                ? 'Mics paused'
+                : !capturing
                 ? 'Mics off'
                 : offTheRecord
                 ? 'Off the record'

@@ -308,7 +308,7 @@ ones in memory, at most 200 per server, and resends them after a reconnect.
 Speech restored after a restart is never sent. A shared utterance carries the
 corrected text when Gemma corrected it and the raw transcript otherwise.
 
-Three requests are handled by the phone and reach no agent. Say them after
+Some requests are handled by the phone and reach no agent. Say them after
 "Hey [agent]":
 
 - "off the record" stops all sharing and follow-ups until "on the record".
@@ -317,6 +317,15 @@ Three requests are handled by the phone and reach no agent. Say them after
   `transcript.purge` to every configured server. The phone's own recordings
   and messages are kept. A server that is not Work Bench's gateway may ignore
   the request.
+- "stop listening" (or "pause the mics") pauses listening, as below. There is
+  no spoken way back.
+
+**Pause mics** in the glasses hold menu, or **Pause listening** under
+**Tools → Display preferences**, discards glasses audio on the phone before it
+is stored, transcribed, or sent. The pause survives reconnects and restarts and
+ends only when the wearer resumes. The glasses keep streaming audio to the
+phone over Bluetooth, so this is a phone-side pause rather than a microphone
+power switch. The separate phone-microphone button is not affected.
 
 When an addressed request is heard, the glasses quote it under
 "To [agent]" before correction finishes. Speech that names no agent is never

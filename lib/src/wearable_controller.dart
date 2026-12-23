@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:collection';
 import 'dart:ffi' show Abi;
 import 'dart:io';
@@ -32,6 +33,7 @@ import 'ble/event_log_filter.dart';
 import 'ble/g2_connection.dart';
 import 'ble/g2_hud_page_sink.dart';
 import 'ble/r1_connection.dart';
+import 'glass/display_arbiter.dart';
 import 'glass/display_sleep.dart';
 import 'glass/g2_driver.dart';
 import 'glass/hud_preferences.dart';
@@ -230,7 +232,7 @@ base class WearableController extends ChangeNotifier
       log: addLog,
       onChanged: _connectionChanged,
       onAudioChanged: _audioChanged,
-      onLc3Audio: _audioPipeline.acceptLc3,
+      onLc3Audio: _acceptGlassesAudio,
       onUnexpectedDisconnect: _unexpectedG2Disconnect,
       onGesture: _handleG2Gesture,
       onImu: _handleG2Imu,
@@ -1783,6 +1785,7 @@ base class WearableController extends ChangeNotifier
         log: (message) => addLog('Glass HUD', message),
         openOnPhone: _openLinkOnPhone,
         sleepPolicy: _displaySleepPolicy,
+        shellActions: _shellActions,
       );
       _sliceRuntime = runtime;
       unawaited(
@@ -1818,6 +1821,39 @@ base class WearableController extends ChangeNotifier
   /// arriving (the G2 stream has delivered a frame, or the phone microphone
   /// is recording), never merely because streaming was requested: the label
   /// is the wearer's privacy cue.
+  bool _discardingGlassesAudio = false;
+
+  /// Every glasses audio packet passes here, so a pause holds across
+  /// reconnects and restarts without touching the BLE audio stream.
+  void _acceptGlassesAudio(Uint8List packet) {
+    final paused = _hudShell.preferences.micsPaused;
+    if (paused != _discardingGlassesAudio) {
+      _discardingGlassesAudio = paused;
+      if (paused) {
+        // What was said before the pause still finishes normally.
+        _audioPipeline.flushCurrentSpeech();
+      }
+      _audioPipeline.setMossInputActive(!paused);
+    }
+    if (!paused) {
+      _audioPipeline.acceptLc3(packet);
+    }
+  }
+
+  List<HudShellAction> _shellActions() {
+    final preferences = _hudShell.preferences;
+    final paused = preferences.micsPaused;
+    return <HudShellAction>[
+      HudShellAction(
+        label: paused ? 'Resume mics' : 'Pause mics',
+        run: () {
+          preferences.micsPaused = !paused;
+          _refreshSeedIfChanged();
+        },
+      ),
+    ];
+  }
+
   SeedStatus _currentSeedStatus() {
     final agentsConnected = _voiceWebSocket.endpointStates
         .where((state) => state.status == VoiceWebSocketStatus.ready)
@@ -1831,6 +1867,7 @@ base class WearableController extends ChangeNotifier
       capturing:
           (g2.audioEnabled && g2.lastAudioAt != null) || microphoneActive,
       offTheRecord: _hudShell.preferences.sharingPaused,
+      micsPaused: _hudShell.preferences.micsPaused,
       agentsConnected: agentsConnected,
       // Names appear only once an agent is connected.
       wakePhrase: agentsConnected > 0 && agentNames.isNotEmpty
@@ -1858,6 +1895,8 @@ base class WearableController extends ChangeNotifier
       status.capturing,
       status.agentsConnected,
       status.wakePhrase,
+      status.offTheRecord,
+      status.micsPaused,
     );
     if (inputs == _lastSeedInputs) {
       return;

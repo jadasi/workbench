@@ -211,6 +211,18 @@ final class HudPreferences {
     }
   }
 
+  /// The wearer paused listening: audio from the glasses is discarded
+  /// before it is stored, transcribed, or sent. Persisted, so a restart or
+  /// reconnect never starts listening again by itself.
+  bool get micsPaused => _micsPaused;
+  bool _micsPaused = false;
+  set micsPaused(bool value) {
+    if (value != _micsPaused) {
+      _micsPaused = value;
+      onChanged?.call();
+    }
+  }
+
   /// Upper bound on stored endpoints, matching the endpoint limit.
   static const int maxEndpoints = 8;
 
@@ -285,6 +297,7 @@ final class HudPreferences {
   String encode() => jsonEncode(<String, Object?>{
     'version': 1,
     if (_sharingPaused) 'sharingPaused': true,
+    if (_micsPaused) 'micsPaused': true,
     'endpoints': <String, Object?>{
       for (final entry in _byEndpoint.entries) entry.key: entry.value.toJson(),
     },
@@ -294,6 +307,7 @@ final class HudPreferences {
   void load(String? text) {
     _byEndpoint.clear();
     _sharingPaused = false;
+    _micsPaused = false;
     if (text == null || text.isEmpty || text.length > 64 * 1024) {
       return;
     }
@@ -303,6 +317,7 @@ final class HudPreferences {
         return;
       }
       _sharingPaused = root['sharingPaused'] == true;
+      _micsPaused = root['micsPaused'] == true;
       for (final entry in (root['endpoints'] as Map).entries) {
         if (entry.key is String && _byEndpoint.length < maxEndpoints) {
           _byEndpoint[entry.key as String] = HudEndpointPreferences.fromJson(

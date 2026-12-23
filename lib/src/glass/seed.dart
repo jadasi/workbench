@@ -39,6 +39,7 @@ final class SeedSnapshot {
     this.glassesBatteryLevel,
     this.wakePhrase,
     this.offTheRecord = false,
+    this.micsPaused = false,
   });
 
   /// Local wall-clock time; only hours and minutes are shown.
@@ -54,6 +55,7 @@ final class SeedSnapshot {
 
   /// The wearer paused sharing speech with agents.
   final bool offTheRecord;
+  final bool micsPaused;
   final int agentsConnected;
   final int decisionsQueued;
   final int? glassesBatteryLevel;
@@ -125,7 +127,9 @@ HudDocument seedDocument({
         text:
             '${seedTimeText(snapshot.now)}\n'
             '$links\n'
-            '${!snapshot.capturing
+            '${snapshot.micsPaused
+                ? 'Mics paused'
+                : !snapshot.capturing
                 ? 'Mics off'
                 : snapshot.offTheRecord
                 ? 'Mics private'

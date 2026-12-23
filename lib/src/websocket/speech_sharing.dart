@@ -23,6 +23,12 @@ final class OnTheRecord extends LocalSpeechCommand {
   const OnTheRecord();
 }
 
+/// Stop listening altogether. There is no spoken way back: the wearer
+/// resumes from the hold menu or the phone.
+final class PauseListening extends LocalSpeechCommand {
+  const PauseListening();
+}
+
 final class ForgetRecent extends LocalSpeechCommand {
   const ForgetRecent(this.window);
 
@@ -62,6 +68,11 @@ LocalSpeechCommand? parseLocalSpeechCommand(String message, {String? agent}) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceAll(RegExp(r'^(please |lets |let s |go |we re )+| please$'), '')
       .trim();
+  if (RegExp(
+    r'^(stop listening|(mute|pause) (the |your )?(mics?|microphones?))$',
+  ).hasMatch(said)) {
+    return const PauseListening();
+  }
   if (RegExp(r'^off the record$').hasMatch(said)) {
     return const OffTheRecord();
   }
@@ -170,6 +181,10 @@ final class SpeechSharing {
   /// Acts on [command] and returns the words to confirm it with.
   String run(LocalSpeechCommand command) {
     switch (command) {
+      case PauseListening():
+        preferences.micsPaused = true;
+        _openUntil = null;
+        return 'Mics paused. Hold to resume.';
       case OffTheRecord():
         preferences.sharingPaused = true;
         _openUntil = null;

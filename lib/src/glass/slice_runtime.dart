@@ -31,6 +31,7 @@ final class SeedStatus {
     this.phoneReady = true,
     this.capturing = false,
     this.offTheRecord = false,
+    this.micsPaused = false,
     this.agentsConnected = 0,
     this.wakePhrase,
   });
@@ -43,6 +44,9 @@ final class SeedStatus {
 
   /// Sharing speech with agents is paused.
   final bool offTheRecord;
+
+  /// The wearer paused listening: glasses audio is discarded.
+  final bool micsPaused;
   final int agentsConnected;
   final String? wakePhrase;
 }
@@ -65,9 +69,11 @@ final class GlassSliceRuntime {
     required void Function(String message) log,
     void Function(String url, String label)? openOnPhone,
     DisplaySleepPolicy sleepPolicy = const DisplaySleepPolicy(),
+    List<HudShellAction> Function()? shellActions,
     DateTime Function()? clock,
   }) : _driver = driver,
        _openOnPhone = openOnPhone,
+       _shellActions = shellActions,
        _handleGesture = handleGesture,
        _seedStatus = seedStatus,
        _log = log,
@@ -79,6 +85,7 @@ final class GlassSliceRuntime {
   final SeedStatus Function() _seedStatus;
   final void Function(String message) _log;
   final void Function(String url, String label)? _openOnPhone;
+  final List<HudShellAction> Function()? _shellActions;
   final DateTime Function() _clock;
   DisplaySleepPolicy _sleepPolicy;
 
@@ -107,6 +114,7 @@ final class GlassSliceRuntime {
       homeBuilder: _buildSeed,
       onWarning: _log,
       onOpenOnPhone: _openOnPhone,
+      shellActions: _shellActions,
       sleepPolicy: _sleepPolicy,
       onSleepChanged: (sleeping) {
         _log(
@@ -226,6 +234,7 @@ final class GlassSliceRuntime {
         phoneReady: status.phoneReady,
         capturing: status.capturing,
         offTheRecord: status.offTheRecord,
+        micsPaused: status.micsPaused,
         agentsConnected: status.agentsConnected,
         decisionsQueued: decisionsQueued,
         glassesBatteryLevel: status.batteryLevel,
