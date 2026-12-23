@@ -44,7 +44,7 @@ final class PhoneLink {
   Future<Map<String, dynamic>> render(
     Map<String, Object?> document, {
     bool wake = false,
-    Duration timeout = const Duration(seconds: 4),
+    Duration timeout = const Duration(seconds: 2),
   }) async {
     final id = document['documentId']! as String;
     if (!sliceMode) {
