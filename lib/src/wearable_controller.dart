@@ -43,6 +43,7 @@ import 'protocol/g2_protocol.dart';
 import 'util/hex.dart';
 import 'startup/startup_state.dart';
 import 'websocket/agent_exchange_store.dart';
+import 'websocket/speech_sharing.dart';
 import 'websocket/voice_websocket_client.dart';
 import 'websocket/voice_websocket_config.dart';
 import 'websocket/voice_websocket_connections.dart';
@@ -157,7 +158,10 @@ base class WearableController extends ChangeNotifier
     _sharedAudioExportStore.addListener(_sharedStorageChanged);
     _runtime = AppRuntimeCoordinator(log: addLog);
     _hudShell = HudShellState(
-      onPreferencesChanged: () => _hudBridge.preferencesChanged(),
+      onPreferencesChanged: () {
+        _hudBridge.preferencesChanged();
+        _sliceRuntime?.refreshSeed();
+      },
       onChanged: _safeNotify,
       log: (message) => addLog('Glass HUD', message),
     );
@@ -173,6 +177,10 @@ base class WearableController extends ChangeNotifier
       hudListener: _hudBridge,
     );
     _hudBridge.connections = _voiceWebSocket;
+    _speechSharing = SpeechSharing(
+      connections: _voiceWebSocket,
+      preferences: _hudShell.preferences,
+    );
     _voiceWebSocket.addListener(_voiceWebSocketChanged);
     _conversationAnalysis = ConversationAnalysisService(
       log: addLog,
@@ -242,6 +250,7 @@ base class WearableController extends ChangeNotifier
   late final AppRuntimeCoordinator _runtime;
   late final VoiceWebSocketConnections _voiceWebSocket;
   late final VoiceWebSocketHudBridge _hudBridge;
+  late final SpeechSharing _speechSharing;
   bool _g2WasConnected = false;
   final PhoneLinkNotifier _phoneLinks = const PhoneLinkNotifier();
   late final HudShellState _hudShell;
@@ -1821,6 +1830,7 @@ base class WearableController extends ChangeNotifier
       phoneReady: bleStatus == BleStatus.ready,
       capturing:
           (g2.audioEnabled && g2.lastAudioAt != null) || microphoneActive,
+      offTheRecord: _hudShell.preferences.sharingPaused,
       agentsConnected: agentsConnected,
       // Names appear only once an agent is connected.
       wakePhrase: agentsConnected > 0 && agentNames.isNotEmpty
@@ -1994,33 +2004,35 @@ base class WearableController extends ChangeNotifier
       );
       return;
     }
-    if (!finalTranscriptCanRoute(delivery)) {
-      await _completeTranscriptProjection(
-        segmentId: segmentId,
-        transcript: transcript,
-        sent: false,
+    var route = finalTranscriptCanRoute(delivery)
+        ? _voiceWebSocket.routeForTranscript(
+            transcript,
+            evidenceTranscript: delivery.rawTranscript,
+          )
+        : null;
+    if (route != null) {
+      final command = parseLocalSpeechCommand(
+        route.message,
+        agent: route.agent,
       );
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceWebSocket] state=saved routed=false '
-            'reason=${delivery.correctionFailureReason ?? 'correction_not_completed'}',
-      );
-      return;
+      if (command != null) {
+        // The wearer's own privacy request: no agent sees it.
+        _sliceRuntime?.showNotice(title: _speechSharing.run(command));
+        await _completeTranscriptProjection(
+          segmentId: segmentId,
+          transcript: transcript,
+          sent: false,
+        );
+        addLog(
+          'WebSocket',
+          '[WorkBench][VoiceRoute] state=local_command routed=false',
+        );
+        return;
+      }
     }
-    if (!delivery.isCorrected) {
-      addLog(
-        'WebSocket',
-        '[WorkBench][VoiceRoute] state=uncorrected_route '
-            'reason=${delivery.correctionFailureReason ?? 'correction_unavailable'} '
-            'transcript=raw',
-        isWarning: true,
-      );
-    }
-    final correctedRoute = _voiceWebSocket.routeForTranscript(transcript);
-    final route = _voiceWebSocket.routeForTranscript(
-      transcript,
-      evidenceTranscript: delivery.rawTranscript,
-    );
+    // A follow-up to an answer, else shared only with servers the wearer
+    // granted all speech.
+    route ??= _speechSharing.unaddressed(transcript);
     if (route == null) {
       await _completeTranscriptProjection(
         segmentId: segmentId,
@@ -2030,11 +2042,22 @@ base class WearableController extends ChangeNotifier
       addLog(
         'WebSocket',
         '[WorkBench][VoiceWebSocket] state=saved routed=false '
-            'reason=${correctedRoute == null
+            'reason=${!finalTranscriptCanRoute(delivery)
+                ? delivery.correctionFailureReason ?? 'correction_not_completed'
+                : _voiceWebSocket.routeForTranscript(transcript) == null
                 ? 'no_match'
                 : 'missing_leading_hey_evidence'}',
       );
       return;
+    }
+    if (finalTranscriptCanRoute(delivery) && !delivery.isCorrected) {
+      addLog(
+        'WebSocket',
+        '[WorkBench][VoiceRoute] state=uncorrected_route '
+            'reason=${delivery.correctionFailureReason ?? 'correction_unavailable'} '
+            'transcript=raw',
+        isWarning: true,
+      );
     }
     final deliveryKey = transcriptDeliveryKey(segmentId);
     if (!_reserveTranscriptDelivery(deliveryKey)) {
@@ -2053,6 +2076,11 @@ base class WearableController extends ChangeNotifier
         transcript,
         TranscriptPreviewStatus.sending,
       );
+      _sliceRuntime?.showNotice(
+        title: 'To ${route.agent}',
+        quote: route.message,
+      );
+      _speechSharing.noteRequest(route.endpointId!, route.agent);
       final sendResult = await _voiceWebSocket.sendAgentMessageWithResult(
         endpointId: route.endpointId!,
         agent: route.agent,
@@ -2060,6 +2088,12 @@ base class WearableController extends ChangeNotifier
         deliveryMode: deliveryModeForAgentRoute(explicitlySelected: false),
       );
       final sent = sendResult.sent;
+      if (!sent) {
+        _sliceRuntime?.showNotice(
+          title: 'Not sent to ${route.agent}',
+          quote: route.message,
+        );
+      }
       if (sent) {
         _webSocketMessageStore.markTranscriptAcknowledged(deliveryKey);
         _safeNotify();
@@ -2111,12 +2145,19 @@ base class WearableController extends ChangeNotifier
     // before correction is queued, so the wake never waits on Gemma. The
     // transcript text is never logged here; only the arbiter's sleep-state
     // markers reach the log.
-    if (_voiceWebSocket.routeForTranscript(
-          transcript,
-          evidenceTranscript: transcript,
-        ) !=
-        null) {
+    final route = _voiceWebSocket.routeForTranscript(
+      transcript,
+      evidenceTranscript: transcript,
+    );
+    if (route != null) {
       _sliceRuntime?.noteVoiceWake();
+      // The wearer sees what was heard now, not after correction.
+      if (parseLocalSpeechCommand(route.message, agent: route.agent) == null) {
+        _sliceRuntime?.showNotice(
+          title: 'To ${route.agent}',
+          quote: route.message,
+        );
+      }
     }
     if (!usesMoss && _voiceMemo.acceptRawTranscript(segmentId, transcript)) {
       addLog(
@@ -2130,6 +2171,10 @@ base class WearableController extends ChangeNotifier
   Future<void> _handleInboundWebSocketEvent(
     VoiceWebSocketInboundEvent event,
   ) async {
+    final endpointId = event.endpointId;
+    if (endpointId != null) {
+      _speechSharing.noteReply(endpointId);
+    }
     final message = event.message;
     Object? persistenceError;
     SavedWebSocketMessage? savedMessage;

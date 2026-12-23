@@ -72,6 +72,19 @@ final class HudPreferencesSettings extends StatelessWidget {
               'always show. Agents only learn that a document was held back.',
               style: theme.textTheme.bodySmall,
             ),
+            if (preferences.sharingPaused) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                'Off the record · speech is not shared with agents',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                key: const ValueKey<String>('hud-resume-sharing'),
+                onPressed: () => preferences.sharingPaused = false,
+                child: const Text('Resume sharing'),
+              ),
+            ],
             for (final endpoint in endpoints) ...<Widget>[
               const SizedBox(height: 16),
               _endpointSection(context, endpoint),
@@ -124,6 +137,30 @@ final class HudPreferencesSettings extends StatelessWidget {
           value: prefs.muted,
           onChanged: (value) =>
               onChanged(endpoint.id, prefs.copyWith(muted: value)),
+        ),
+        SwitchListTile(
+          key: ValueKey<String>('hud-share-speech-$key'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Share all speech'),
+          subtitle: Text(
+            'Send this server everything heard, not only requests to it.',
+            style: theme.textTheme.bodySmall,
+          ),
+          value: prefs.shareSpeech,
+          onChanged: (value) =>
+              onChanged(endpoint.id, prefs.copyWith(shareSpeech: value)),
+        ),
+        SwitchListTile(
+          key: ValueKey<String>('hud-follow-up-$key'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Reply without "Hey"'),
+          subtitle: Text(
+            'For 20 seconds after an answer, the next words go back to it.',
+            style: theme.textTheme.bodySmall,
+          ),
+          value: prefs.followUp,
+          onChanged: (value) =>
+              onChanged(endpoint.id, prefs.copyWith(followUp: value)),
         ),
         const SizedBox(height: 4),
         Text('Allowed spaces', style: theme.textTheme.bodyMedium),
