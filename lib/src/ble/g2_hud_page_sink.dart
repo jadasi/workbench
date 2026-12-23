@@ -69,7 +69,9 @@ final class G2HudPageSink implements G2PageSink {
   @override
   Future<void> clearPage() {
     _forgetPlan();
-    return _connection.exitFullPageText();
+    // blankDisplay, not exitFullPageText: HUD surfaces are usually
+    // multi-container pages, which exitFullPageText leaves standing.
+    return _connection.blankDisplay();
   }
 
   // Plan sends run one at a time: a countdown tick and a focus move that

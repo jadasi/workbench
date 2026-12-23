@@ -14,6 +14,11 @@ import 'g2_page_render_safety.dart';
 
 typedef G2GestureConsumer = bool Function(G2GestureEvent event);
 
+/// Consumes decoded IMU reports (gravity-normalized x/y/z floats) for the
+/// head-pose wake detector. Reports are telemetry: never logged as values,
+/// never forwarded as gestures.
+typedef G2ImuConsumer = void Function(G2ImuSample sample);
+
 final class G2PairingException implements Exception {
   const G2PairingException(this.side);
 
@@ -42,13 +47,15 @@ final class G2Connection {
     required void Function(Uint8List bytes) onLc3Audio,
     required void Function(String side) onUnexpectedDisconnect,
     G2GestureConsumer? onGesture,
+    G2ImuConsumer? onImu,
   }) : _ble = ble,
        _log = log,
        _onChanged = onChanged,
        _onAudioChanged = onAudioChanged,
        _onLc3Audio = onLc3Audio,
        _onUnexpectedDisconnect = onUnexpectedDisconnect,
-       _onGesture = onGesture {
+       _onGesture = onGesture,
+       _onImu = onImu {
     _audioAnalysisWorker = G2AudioAnalysisWorker(
       onSnapshot: _handleAudioAnalysis,
     );
@@ -62,6 +69,7 @@ final class G2Connection {
   final void Function(Uint8List bytes) _onLc3Audio;
   final void Function(String side) _onUnexpectedDisconnect;
   final G2GestureConsumer? _onGesture;
+  final G2ImuConsumer? _onImu;
   late final G2AudioAnalysisWorker _audioAnalysisWorker;
   final G2Protocol _protocol = G2Protocol();
   final G2ReceiveAssembler _receiveAssembler = G2ReceiveAssembler();
@@ -513,6 +521,7 @@ final class G2Connection {
       _protocol.audioControl(true),
       reserveFlag: true,
     );
+    await _enableImuStream();
     await _requestDeviceInfo();
     audioEnabled = true;
     hubHoldStatus =
@@ -771,6 +780,26 @@ final class G2Connection {
       return;
     }
     await _exitToBlankPage();
+  }
+
+  /// Starts the IMU stream for head-pose wake (Even Hub `imuControl`,
+  /// command 19). The stream needs the active EvenHub page, like the
+  /// microphone, so it follows every audio start. Failure is contained: a
+  /// missing IMU only loses the head-lift wake source, never the audio or
+  /// the gesture path. Pace is the slowest documented report rate; head-lift
+  /// detection debounces three samples, so a slow stream still wakes.
+  static const int imuPaceHz = 100;
+
+  Future<void> _enableImuStream() async {
+    try {
+      await _sendPayload(
+        G2Ids.serviceEvenHub,
+        _protocol.imuControl(true, imuPaceHz),
+        reserveFlag: true,
+      );
+    } catch (error) {
+      _log('G2 IMU', 'IMU stream request failed: $error', isError: true);
+    }
   }
 
   Future<void> exitFullPageText() async {
@@ -1897,16 +1926,22 @@ final class G2Connection {
           unknownEvenHubTouchPackets++;
         }
         _onChanged();
+        // IMU telemetry is never logged as values: the diagnostic carries
+        // raw float payloads, so IMU reports get a redacted summary.
+        final imuReport = event?.type == 8;
         _log(
           r1SourceActivity ? 'R1 activity via G2' : 'G2 EvenHub input RX',
-          '$lastTouchDiagnostic • '
-          '${r1SourceActivity
-              ? 'source=2 activity/state packet with no forwardable gesture '
-                    'type (a firmware-consumed hold can look like this)'
-              : event == null
-              ? 'input envelope not yet decoded'
-              : 'decoded ${event.name} via ${event.path.name}'
-                    '${defaultEncodedR1Tap ? ' (protobuf default type=0)' : ''}'}',
+          imuReport
+              ? 'G2 EvenHub input RX • decoded imu_data via systemEvent '
+                    '(payload redacted)'
+              : '$lastTouchDiagnostic • '
+                    '${r1SourceActivity
+                          ? 'source=2 activity/state packet with no forwardable gesture '
+                                'type (a firmware-consumed hold can look like this)'
+                          : event == null
+                          ? 'input envelope not yet decoded'
+                          : 'decoded ${event.name} via ${event.path.name}'
+                                '${defaultEncodedR1Tap ? ' (protobuf default type=0)' : ''}'}',
           isError: event == null && !r1SourceActivity,
         );
       }
@@ -1928,6 +1963,9 @@ final class G2Connection {
         final signature = '${event.type}:${event.source}:${event.path.name}';
         final now = receivedAt;
         final duplicate =
+            // IMU telemetry is not deduped: a 100 Hz stream shares one
+            // signature and must reach the wake detector every sample.
+            event.type != 8 &&
             _lastGestureSignature == signature &&
             _lastGestureEventAt != null &&
             now.difference(_lastGestureEventAt!).inMilliseconds < 150;
@@ -1935,7 +1973,16 @@ final class G2Connection {
         _lastGestureEventAt = now;
         if (!duplicate) {
           var consumed = false;
-          if (!event.isLifecycle) {
+          if (event.type == 8) {
+            // IMU reports are telemetry, not gestures: route them to the
+            // head-pose wake consumer instead of the gesture seam, and
+            // consume them so no visible-gesture path claims them.
+            final sample = decodeG2ImuSample(message.payload);
+            if (sample != null) {
+              _onImu?.call(sample);
+            }
+            consumed = true;
+          } else if (!event.isLifecycle) {
             try {
               consumed = _onGesture?.call(event) ?? false;
             } on Object catch (error) {
@@ -2414,6 +2461,7 @@ final class G2Connection {
           _protocol.audioControl(true),
           reserveFlag: true,
         );
+        await _enableImuStream();
       }
       if (startAudioAfterRestore && !audioEnabled) {
         audioEnabled = true;
@@ -2740,6 +2788,7 @@ final class G2Connection {
         reserveFlag: true,
         priority: AsyncWritePriority.high,
       );
+      await _enableImuStream();
     } catch (error) {
       _log('G2 audio', 'Audio recovery request failed: $error', isError: true);
     } finally {

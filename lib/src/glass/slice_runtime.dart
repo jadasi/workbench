@@ -15,6 +15,7 @@ import 'dart:async';
 
 import '../protocol/g2_protocol.dart';
 import 'display_arbiter.dart';
+import 'display_sleep.dart';
 import 'glass_driver.dart';
 import 'hud_document.dart';
 import 'seed.dart';
@@ -58,12 +59,14 @@ final class GlassSliceRuntime {
     required SeedStatus Function() seedStatus,
     required void Function(String message) log,
     void Function(String url, String label)? openOnPhone,
+    DisplaySleepPolicy sleepPolicy = const DisplaySleepPolicy(),
     DateTime Function()? clock,
   }) : _driver = driver,
        _openOnPhone = openOnPhone,
        _handleGesture = handleGesture,
        _seedStatus = seedStatus,
        _log = log,
+       _sleepPolicy = sleepPolicy,
        _clock = clock ?? DateTime.now;
 
   final GlassDriver _driver;
@@ -72,6 +75,7 @@ final class GlassSliceRuntime {
   final void Function(String message) _log;
   final void Function(String url, String label)? _openOnPhone;
   final DateTime Function() _clock;
+  DisplaySleepPolicy _sleepPolicy;
 
   DisplayArbiter? _arbiter;
   int _seedRevision = 0;
@@ -97,6 +101,12 @@ final class GlassSliceRuntime {
       homeBuilder: _buildSeed,
       onWarning: _log,
       onOpenOnPhone: _openOnPhone,
+      sleepPolicy: _sleepPolicy,
+      onSleepChanged: (sleeping) {
+        _log(
+          '[WorkBench][DisplaySleep] state=${sleeping ? 'sleeping' : 'awake'}',
+        );
+      },
       now: _clock,
     );
     _arbiter = arbiter;
@@ -130,6 +140,31 @@ final class GlassSliceRuntime {
       return false;
     }
     return _handleGesture(event);
+  }
+
+  /// Replaces the display sleep policy (Tools settings) and applies it to
+  /// the running arbiter.
+  void updateSleepPolicy(DisplaySleepPolicy policy) {
+    _sleepPolicy = policy;
+    _arbiter?.updateSleepPolicy(policy);
+  }
+
+  /// A head lift from the IMU wake detector woke the wearer's attention.
+  /// Inert when the runtime is inactive or the policy gates head wake off.
+  void noteHeadPoseUp() {
+    if (!_active || _disposed) {
+      return;
+    }
+    _arbiter?.noteHeadPoseUp();
+  }
+
+  /// A spoken wake word ("hey ...") is wearer attention: it wakes the
+  /// display regardless of the head-lift policy and resets the idle window.
+  void noteVoiceWake() {
+    if (!_active || _disposed) {
+      return;
+    }
+    _arbiter?.noteActivity();
   }
 
   /// Rebuilds the seed after a clock, connection, battery, capture, or

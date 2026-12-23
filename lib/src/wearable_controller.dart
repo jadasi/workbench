@@ -32,6 +32,7 @@ import 'ble/event_log_filter.dart';
 import 'ble/g2_connection.dart';
 import 'ble/g2_hud_page_sink.dart';
 import 'ble/r1_connection.dart';
+import 'glass/display_sleep.dart';
 import 'glass/g2_driver.dart';
 import 'glass/hud_preferences.dart';
 import 'glass/hud_template_store.dart';
@@ -67,6 +68,44 @@ const String agentHudPreferenceKey = 'agent_hud_enabled';
 /// Whether Agent HUD starts on: the stored choice, else on (Phase D1).
 bool agentHudEnabledAtStartup(SharedPreferences preferences) =>
     preferences.getBool(agentHudPreferenceKey) ?? true;
+
+/// SharedPreferences keys for the display sleep policy (owner decision,
+/// 2026-12-22: 15 s idle default, longer window while a decision is
+/// pending, all adjustable in Tools).
+const String displaySleepIdleSecondsKey = 'glass_display_sleep_idle_seconds';
+const String displaySleepDecisionSecondsKey =
+    'glass_display_sleep_decision_seconds';
+const String displaySleepHeadWakeKey = 'glass_display_sleep_head_wake';
+
+/// Idle and decision idle windows in seconds, clamped to safe bounds.
+const int displaySleepIdleSecondsMin = 5;
+const int displaySleepIdleSecondsMax = 300;
+const int displaySleepDecisionSecondsMin = 10;
+const int displaySleepDecisionSecondsMax = 600;
+
+int clampDisplaySleepSeconds(int value, int min, int max) =>
+    value.clamp(min, max);
+
+/// Whether the stored sleep choices start as given, else the defaults.
+DisplaySleepPolicy displaySleepPolicyAtStartup(SharedPreferences preferences) {
+  return DisplaySleepPolicy(
+    idleTimeout: Duration(
+      seconds: clampDisplaySleepSeconds(
+        preferences.getInt(displaySleepIdleSecondsKey) ?? 15,
+        displaySleepIdleSecondsMin,
+        displaySleepIdleSecondsMax,
+      ),
+    ),
+    decisionIdleTimeout: Duration(
+      seconds: clampDisplaySleepSeconds(
+        preferences.getInt(displaySleepDecisionSecondsKey) ?? 60,
+        displaySleepDecisionSecondsMin,
+        displaySleepDecisionSecondsMax,
+      ),
+    ),
+    headWakeEnabled: preferences.getBool(displaySleepHeadWakeKey) ?? false,
+  );
+}
 
 @visibleForTesting
 Future<void> completeAgentRouteConsumers({
@@ -186,6 +225,7 @@ base class WearableController extends ChangeNotifier
       onLc3Audio: _audioPipeline.acceptLc3,
       onUnexpectedDisconnect: _unexpectedG2Disconnect,
       onGesture: _handleG2Gesture,
+      onImu: _handleG2Imu,
     );
     r1 = R1Connection(ble: _ble, log: addLog, onChanged: _connectionChanged);
   }
@@ -276,6 +316,15 @@ base class WearableController extends ChangeNotifier
   // channel. Persisted (default on, D1); off blanks the glasses (D6).
   bool _sliceModeEnabled = false;
   GlassSliceRuntime? _sliceRuntime;
+
+  /// Display sleep policy (Tools settings); applied to each slice runtime
+  /// at activation and live via [updateDisplaySleepSettings].
+  DisplaySleepPolicy _displaySleepPolicy = const DisplaySleepPolicy();
+
+  /// Head-pose wake: a chin lift from the IMU stream wakes the display.
+  /// Raw samples are never logged.
+  late final HeadPoseWakeDetector _headPoseWakeDetector =
+      HeadPoseWakeDetector(onHeadUp: _handleHeadPoseUp);
   late final R1Connection r1;
   StreamSubscription<BleStatus>? _statusSubscription;
   StreamSubscription<DiscoveredDevice>? _scanSubscription;
@@ -685,6 +734,8 @@ base class WearableController extends ChangeNotifier
     final preferences = await SharedPreferences.getInstance();
     rememberedG2Serial = preferences.getString('remembered_g2_serial');
     rememberedR1Id = preferences.getString('remembered_r1_id');
+    // Display sleep policy persists across restarts (Tools-adjustable).
+    _displaySleepPolicy = displaySleepPolicyAtStartup(preferences);
     // Agent HUD defaults on and persists (Phase D1); the toggle turns it off.
     if (agentHudEnabledAtStartup(preferences)) {
       setSliceModeEnabled(true, persist: false);
@@ -1722,6 +1773,7 @@ base class WearableController extends ChangeNotifier
         seedStatus: _currentSeedStatus,
         log: (message) => addLog('Glass HUD', message),
         openOnPhone: _openLinkOnPhone,
+        sleepPolicy: _displaySleepPolicy,
       );
       _sliceRuntime = runtime;
       unawaited(
@@ -1857,6 +1909,61 @@ base class WearableController extends ChangeNotifier
       return false;
     }
     return runtime.feedGesture(event);
+  }
+
+  /// The display sleep policy in force (Tools settings UI reads this).
+  DisplaySleepPolicy get displaySleepPolicy => _displaySleepPolicy;
+
+  /// Updates the display sleep settings, persists them, and applies them to
+  /// the running slice runtime. Seconds are clamped to the safe bounds.
+  Future<void> updateDisplaySleepSettings({
+    int? idleSeconds,
+    int? decisionSeconds,
+    bool? headWakeEnabled,
+  }) async {
+    final idle = clampDisplaySleepSeconds(
+      idleSeconds ?? _displaySleepPolicy.idleTimeout.inSeconds,
+      displaySleepIdleSecondsMin,
+      displaySleepIdleSecondsMax,
+    );
+    final decision = clampDisplaySleepSeconds(
+      decisionSeconds ?? _displaySleepPolicy.decisionIdleTimeout.inSeconds,
+      displaySleepDecisionSecondsMin,
+      displaySleepDecisionSecondsMax,
+    );
+    final headWake = headWakeEnabled ?? _displaySleepPolicy.headWakeEnabled;
+    _displaySleepPolicy = DisplaySleepPolicy(
+      enabled: _displaySleepPolicy.enabled,
+      idleTimeout: Duration(seconds: idle),
+      decisionIdleTimeout: Duration(seconds: decision),
+      headWakeEnabled: headWake,
+    );
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setInt(displaySleepIdleSecondsKey, idle);
+    await preferences.setInt(displaySleepDecisionSecondsKey, decision);
+    await preferences.setBool(displaySleepHeadWakeKey, headWake);
+    _sliceRuntime?.updateSleepPolicy(_displaySleepPolicy);
+    _safeNotify();
+    addLog(
+      'Glass HUD',
+      '[WorkBench][DisplaySleep] state=settings_updated '
+          'idle_s=$idle decision_s=$decision head_wake=$headWake',
+    );
+  }
+
+  /// Routes one IMU report to the head-pose wake detector. Sample values are
+  /// never logged; only the wake outcome reaches the log (via the arbiter).
+  void _handleG2Imu(G2ImuSample sample) {
+    _headPoseWakeDetector.accept(sample.x, sample.y, sample.z);
+  }
+
+  /// A head lift wakes the display through the slice runtime's arbiter.
+  void _handleHeadPoseUp() {
+    final runtime = _sliceRuntime;
+    if (!_sliceModeEnabled || runtime == null || !runtime.active) {
+      return;
+    }
+    runtime.noteHeadPoseUp();
   }
 
   /// Debug-only: injects a synthetic R1 gesture into the HUD input path.
@@ -1997,6 +2104,20 @@ base class WearableController extends ChangeNotifier
     String segmentId,
     String transcript,
   ) async {
+    // Wearer attention is a complete agent address: "hey <agent-name>" for
+    // a configured agent wakes the display through the same complete-phrase
+    // match and leading-hey evidence the router uses. A bare "hey ..." with
+    // no configured agent never wakes. This runs on the raw STT transcript
+    // before correction is queued, so the wake never waits on Gemma. The
+    // transcript text is never logged here; only the arbiter's sleep-state
+    // markers reach the log.
+    if (_voiceWebSocket.routeForTranscript(
+          transcript,
+          evidenceTranscript: transcript,
+        ) !=
+        null) {
+      _sliceRuntime?.noteVoiceWake();
+    }
     if (!usesMoss && _voiceMemo.acceptRawTranscript(segmentId, transcript)) {
       addLog(
         'Memo',

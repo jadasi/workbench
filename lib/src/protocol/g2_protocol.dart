@@ -357,6 +357,14 @@ final class ProtoWriter {
 
   void writeMessage(int field, Uint8List value) => writeBytes(field, value);
 
+  /// Writes a 32-bit float field (wire type 5, little-endian), the encoding
+  /// the IMU report uses for its gravity-normalized x/y/z.
+  void writeFloat(int field, double value) {
+    writeVarint((field << 3) | 5);
+    final bytes = ByteData(4)..setFloat32(0, value, Endian.little);
+    _bytes.add(bytes.buffer.asUint8List());
+  }
+
   Uint8List takeBytes() => _bytes.takeBytes();
 }
 
@@ -391,6 +399,18 @@ final class ProtoReader {
     return Uint8List.fromList(value);
   }
 
+  /// Reads a 32-bit float field (wire type 5, little-endian).
+  double? readFloat() {
+    if (_offset + 4 > data.length) {
+      _offset = data.length;
+      return null;
+    }
+    final value = ByteData.sublistView(data, _offset, _offset + 4)
+        .getFloat32(0, Endian.little);
+    _offset += 4;
+    return value;
+  }
+
   Map<int, Object> readFields() {
     final fields = <int, Object>{};
     while (_offset < data.length) {
@@ -417,7 +437,10 @@ final class ProtoReader {
           _offset = min(_offset + 8, data.length);
           break;
         case 5:
-          _offset = min(_offset + 4, data.length);
+          final value = readFloat();
+          if (value != null) {
+            fields[field] = value;
+          }
           break;
         default:
           _offset = data.length;
@@ -553,6 +576,59 @@ String _g2GestureName(int type) {
     11 => 'tap_then_hold',
     _ => 'unknown_$type',
   };
+}
+
+/// One gravity-normalized IMU report (`IMU_Report_Data {x, y, z}` floats,
+/// |v| ≈ 1 at rest), decoded from the sys-event path's `imu_data` type.
+final class G2ImuSample {
+  const G2ImuSample({required this.x, required this.y, required this.z});
+
+  final double x;
+  final double y;
+  final double z;
+}
+
+/// Decodes one IMU report from an EvenHub event payload, or null when the
+/// payload is not an `imu_data` sys event (type 8) carrying a parseable
+/// `{x, y, z}` float triple. The triple's field number inside the sys event
+/// is not documented; every embedded message field is tried, so a firmware
+/// reshape degrades to null instead of a wrong reading.
+G2ImuSample? decodeG2ImuSample(Uint8List evenHubPayload) {
+  final outer = ProtoReader(evenHubPayload).readFields();
+  if (outer[1] != 2 || outer[13] is! Uint8List) {
+    return null;
+  }
+  final deviceEvent = ProtoReader(outer[13]! as Uint8List).readFields();
+  final systemPayload = deviceEvent[3];
+  if (systemPayload is! Uint8List) {
+    return null;
+  }
+  final systemEvent = ProtoReader(systemPayload).readFields();
+  if (systemEvent[1] != 8) {
+    return null;
+  }
+  // Fallback first: some builds may carry the floats directly on the sys
+  // event instead of nesting IMU_Report_Data.
+  final directX = systemEvent[2];
+  final directY = systemEvent[3];
+  final directZ = systemEvent[4];
+  if (directX is double && directY is double && directZ is double) {
+    return G2ImuSample(x: directX, y: directY, z: directZ);
+  }
+  for (final entry in systemEvent.entries) {
+    final value = entry.value;
+    if (value is! Uint8List) {
+      continue;
+    }
+    final fields = ProtoReader(value).readFields();
+    final x = fields[1];
+    final y = fields[2];
+    final z = fields[3];
+    if (x is double && y is double && z is double) {
+      return G2ImuSample(x: x, y: y, z: z);
+    }
+  }
+  return null;
 }
 
 final class G2Transport {
@@ -1488,6 +1564,22 @@ final class G2Protocol {
       command: 15,
       subField: 18,
       subMessage: audio.takeBytes(),
+    );
+  }
+
+  /// Starts or stops the IMU stream (Even Hub `imuControl`, command 19,
+  /// `ImuCtrlCmd` slot field 20: `{enable, frq}`). Samples arrive on the
+  /// sys-event path as `IMU_Report_Data {x, y, z}` 32-bit floats
+  /// (gravity-normalized; see [decodeG2ImuSample]). The stream needs an
+  /// active EvenHub page, like the microphone.
+  Uint8List imuControl(bool enabled, int paceHz) {
+    final imu = ProtoWriter()
+      ..writeInt32(1, enabled ? 1 : 0)
+      ..writeInt32(2, paceHz);
+    return _evenHubMessage(
+      command: 19,
+      subField: 20,
+      subMessage: imu.takeBytes(),
     );
   }
 

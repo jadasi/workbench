@@ -16,6 +16,7 @@ import 'audio_system_settings.dart';
 import 'calibration_probes.dart';
 import 'conversation_analysis_settings.dart';
 import 'conversation_enrollment_prompt.dart';
+import 'display_sleep_settings.dart';
 import 'home_history_panel.dart';
 import 'hud_catalog_settings.dart';
 import 'hud_preferences_settings.dart';
@@ -582,6 +583,11 @@ final class _HomePageState extends State<HomePage> {
         KeywordHighlightSettings(
           phrases: controller.keywordHighlightPhrases,
           onSave: controller.saveKeywordHighlightPhrases,
+        ),
+        const SizedBox(height: 12),
+        DisplaySleepSettings(
+          policy: controller.displaySleepPolicy,
+          onSave: controller.updateDisplaySleepSettings,
         ),
         const SizedBox(height: 12),
         if (!controller.usesMoss) _buildConversationAnalysisCard(),

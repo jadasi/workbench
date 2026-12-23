@@ -19,6 +19,7 @@ library;
 
 import 'dart:async';
 
+import 'display_sleep.dart';
 import 'glass_driver.dart';
 import 'glass_gesture.dart';
 import 'hud_compiler.dart';
@@ -309,8 +310,11 @@ final class DisplayArbiter implements HudSurface {
     this.onWarning,
     this.onOpenOnPhone,
     this.receiptHold = const Duration(seconds: 2),
+    DisplaySleepPolicy sleepPolicy = const DisplaySleepPolicy(),
+    this.onSleepChanged,
     DateTime Function()? now,
   }) : compiler = compiler ?? HudCompiler(profile: driver.profile),
+       _sleepPolicy = sleepPolicy,
        _now = now ?? DateTime.now;
 
   final GlassDriver driver;
@@ -393,6 +397,127 @@ final class DisplayArbiter implements HudSurface {
       StreamController<ArbiterEvent>.broadcast();
   final List<String> _recentNonceKeys = <String>[];
   final DateTime Function() _now;
+
+  // --- Display sleep (owner decision, 2026-12-22) -----------------------------
+
+  /// The idle policy in force; the controller replaces it from Tools.
+  DisplaySleepPolicy _sleepPolicy;
+
+  /// True while the display is blanked by idle. The current document,
+  /// queues, and countdowns stay alive; wake repaints the current surface
+  /// unchanged.
+  bool _sleeping = false;
+  Timer? _idleTimer;
+
+  /// Reports sleep transitions for structured logging (no document content).
+  final void Function(bool sleeping)? onSleepChanged;
+
+  /// True while the idle blank is on the glasses.
+  bool get displaySleeping => _sleeping;
+
+  /// Replaces the idle policy (Tools settings). Disabling it wakes the
+  /// display and cancels the idle timer.
+  void updateSleepPolicy(DisplaySleepPolicy policy) {
+    if (_disposed) {
+      return;
+    }
+    _sleepPolicy = policy;
+    if (!policy.enabled && _sleeping) {
+      _wake();
+      return;
+    }
+    _restartIdleTimer();
+  }
+
+  /// Any wearer activity (a gesture, a head lift, a wear event) resets the
+  /// idle window and wakes the display when it was sleeping.
+  void noteActivity() {
+    if (_disposed || !_started) {
+      return;
+    }
+    if (_sleeping) {
+      _wake();
+      return;
+    }
+    _restartIdleTimer();
+  }
+
+  /// A head lift from the IMU wake detector; gated by the policy's
+  /// [DisplaySleepPolicy.headWakeEnabled].
+  void noteHeadPoseUp() {
+    if (_disposed || !_started || !_sleepPolicy.headWakeEnabled) {
+      return;
+    }
+    noteActivity();
+  }
+
+  void _restartIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    if (!_sleepPolicy.enabled || _sleeping || !_started) {
+      return;
+    }
+    // A pending decision keeps the display available longer: the wearer may
+    // still answer it, and its own TTL is the real deadline.
+    final timeout = (_currentDocument?.hasDecision ?? false)
+        ? _sleepPolicy.decisionIdleTimeout
+        : _sleepPolicy.idleTimeout;
+    _idleTimer = Timer(timeout, _enterSleep);
+  }
+
+  void _enterSleep() {
+    _idleTimer = null;
+    if (_sleeping || _disposed || !_started) {
+      return;
+    }
+    _sleeping = true;
+    onSleepChanged?.call(true);
+    // Blank through the driver under the arbiter's lease; the document,
+    // queue, and countdowns are untouched, so wake redraws them as-is.
+    unawaited(
+      driver.clearPage(leaseId: _lease?.leaseId).then((result) {
+        if (result.status != GlassOperationStatus.applied && _sleeping) {
+          onWarning?.call('display sleep blank rejected: ${result.status}');
+        }
+      }),
+    );
+  }
+
+  void _wake() {
+    if (!_sleeping) {
+      return;
+    }
+    _sleeping = false;
+    onSleepChanged?.call(false);
+    repaint();
+    _restartIdleTimer();
+  }
+
+  /// Whether a render must not reach the glasses while the display sleeps.
+  /// State-advance renders (expiry, queue, receipt) stay blank — wake
+  /// repaints the settled surface. New attention renders only wake for an
+  /// interrupt-space document; a glance or focus arrival waits for the
+  /// wearer. Every wake-driven repaint passes.
+  bool _blockedWhileSleeping(ArbiterRenderReason reason, HudDocument document) {
+    if (!_sleeping) {
+      return false;
+    }
+    switch (reason) {
+      case ArbiterRenderReason.expiryFallback:
+      case ArbiterRenderReason.queueAdvance:
+      case ArbiterRenderReason.receipt:
+        return true;
+      case ArbiterRenderReason.initial:
+      case ArbiterRenderReason.preemption:
+      case ArbiterRenderReason.replacement:
+        return document.effectiveSpace != HudSpace.interrupt;
+      case ArbiterRenderReason.selectionMove:
+      case ArbiterRenderReason.widgetShown:
+      case ArbiterRenderReason.menu:
+      case ArbiterRenderReason.repaint:
+        return false;
+    }
+  }
 
   Timer? _ticker;
   StreamSubscription<GlassEvent>? _driverEvents;
@@ -496,6 +621,7 @@ final class DisplayArbiter implements HudSurface {
     _started = true;
     _driverEvents = driver.events.listen(_onDriverEvent);
     _ticker = Timer.periodic(renewInterval, (_) => _tick());
+    _restartIdleTimer();
     unawaited(_ensureLease());
   }
 
@@ -504,6 +630,9 @@ final class DisplayArbiter implements HudSurface {
   void stop() {
     _ticker?.cancel();
     _ticker = null;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _sleeping = false;
     unawaited(_driverEvents?.cancel());
     _driverEvents = null;
     final lease = _lease;
@@ -1105,9 +1234,22 @@ final class DisplayArbiter implements HudSurface {
     if (armed != null) {
       layout = layout.withArmed(armed);
     }
+    final previousDocumentId = _currentDocument?.documentId;
     _currentDocument = document;
     _currentLayout = layout;
     _visiblePageIndex = 0;
+    if (document.documentId != previousDocumentId &&
+        (reason == ArbiterRenderReason.initial ||
+            reason == ArbiterRenderReason.preemption ||
+            reason == ArbiterRenderReason.replacement ||
+            reason == ArbiterRenderReason.queueAdvance ||
+            reason == ArbiterRenderReason.expiryFallback)) {
+      // The displayed document changed: re-evaluate the idle window (a
+      // decision widens it, its answer or expiry narrows it again). The
+      // seed's own minute tick re-renders the same id and never resets the
+      // timer, so the clock cannot hold the display awake forever.
+      _restartIdleTimer();
+    }
     if (_menu != null) {
       if (document.hasDecision ||
           document.effectiveSpace == HudSpace.interrupt) {
@@ -1117,6 +1259,21 @@ final class DisplayArbiter implements HudSurface {
         // Shown when the menu closes.
         return;
       }
+    }
+    if (_blockedWhileSleeping(reason, document)) {
+      // The display sleeps: the state above advanced (current document,
+      // layout, menu policy), but nothing reaches the glasses. A wake
+      // repaints the settled surface; the bridge never hears a receipt for
+      // a page the wearer cannot see.
+      return;
+    }
+    if (_sleeping) {
+      // An interrupt-space render passed the sleep gate: the display is on
+      // again. Clear the sleep state and restart the idle window for the
+      // new surface, or the glasses would stay lit forever.
+      _sleeping = false;
+      onSleepChanged?.call(false);
+      _restartIdleTimer();
     }
     if (_lease == null && _started) {
       // start() acquires the lease asynchronously; the first render (the
@@ -1160,6 +1317,9 @@ final class DisplayArbiter implements HudSurface {
     if (_disposed) {
       return;
     }
+    // Any gesture is wearer attention, consumed or not: it resets the idle
+    // window and wakes the display.
+    noteActivity();
     if (_displayStale) {
       // The glasses may be blank or showing something else: draw what the
       // wearer is acting on first, and drop this gesture.

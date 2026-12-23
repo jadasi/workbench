@@ -610,6 +610,64 @@ void main() {
       expect(release?.isLifecycle, isFalse);
     });
 
+    test('encodes the IMU control command for head-pose wake', () {
+      final protocol = G2Protocol();
+      final command = protocol.imuControl(true, 100);
+      final fields = ProtoReader(command).readFields();
+      expect(fields[1], 19);
+      final imu = ProtoReader(fields[20]! as Uint8List).readFields();
+      expect(imu[1], 1);
+      expect(imu[2], 100);
+    });
+
+    test('decodes a nested IMU report from the imu_data sys event', () {
+      final report = ProtoWriter()
+        ..writeFloat(1, 0.1)
+        ..writeFloat(2, -0.2)
+        ..writeFloat(3, 0.97);
+      final systemEvent = ProtoWriter()
+        ..writeInt32(1, 8)
+        ..writeMessage(4, report.takeBytes());
+      final deviceEvent = ProtoWriter()
+        ..writeMessage(3, systemEvent.takeBytes());
+      final payload = ProtoWriter()
+        ..writeInt32(1, 2)
+        ..writeMessage(13, deviceEvent.takeBytes());
+
+      final bytes = payload.takeBytes();
+      final sample = decodeG2ImuSample(bytes);
+      expect(sample, isNotNull);
+      expect(sample!.x, closeTo(0.1, 1e-6));
+      expect(sample.y, closeTo(-0.2, 1e-6));
+      expect(sample.z, closeTo(0.97, 1e-6));
+      // The same payload still decodes as the imu_data gesture event, so
+      // the connection can route it by type before either consumer runs.
+      expect(decodeG2Gesture(bytes)?.name, 'imu_data');
+    });
+
+    test('decodes direct float IMU fields and rejects non-IMU events', () {
+      final direct = ProtoWriter()
+        ..writeInt32(1, 8)
+        ..writeFloat(2, 0.0)
+        ..writeFloat(3, 0.0)
+        ..writeFloat(4, 1.0);
+      final deviceEvent = ProtoWriter()
+        ..writeMessage(3, direct.takeBytes());
+      final payload = ProtoWriter()
+        ..writeInt32(1, 2)
+        ..writeMessage(13, deviceEvent.takeBytes());
+      final sample = decodeG2ImuSample(payload.takeBytes());
+      expect(sample?.z, closeTo(1.0, 1e-6));
+
+      final tap = ProtoWriter()..writeInt32(1, 0);
+      final tapDevice = ProtoWriter()
+        ..writeMessage(3, tap.takeBytes());
+      final tapPayload = ProtoWriter()
+        ..writeInt32(1, 2)
+        ..writeMessage(13, tapDevice.takeBytes());
+      expect(decodeG2ImuSample(tapPayload.takeBytes()), isNull);
+    });
+
     test('builds and sends a firmware-compatible test drawing', () {
       final protocol = G2Protocol();
       final bitmap = G2Bitmap.testPattern(width: 20, height: 20);

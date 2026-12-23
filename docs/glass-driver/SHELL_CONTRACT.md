@@ -66,6 +66,42 @@ bridge apply: no global gate, queue, or ordered tail across endpoints.
    editing its configuration clears them immediately. Both are already C0
    behavior.
 
+### Display sleep and wake
+
+The glasses have one display, so sleep is one state of the surface, owned
+by the arbiter — never a per-screen timer (owner decision, 2026-12-22):
+
+1. After idle (`idleTimeout`, default 15 s) with no wearer activity, the
+   arbiter blanks the page through the driver. The current document, the
+   queues, and every countdown stay alive; a document whose TTL expires
+   during sleep expired because the wearer looked away.
+2. While a decision is answerable, the longer `decisionIdleTimeout`
+   (default 60 s) applies. Both windows are owner settings in Tools.
+3. Any gesture is wearer attention and resets the idle window; a gesture
+   during sleep wakes by redrawing the current surface unchanged — the same
+   "redraw without changing state" semantic as the reconnect repaint.
+4. Wake sources: any gesture (unconditional) and a spoken agent address —
+   a finalized raw transcript that begins with the leading-hey evidence and
+   contains a configured agent name as a complete phrase wakes the display,
+   through the same match the router uses (`routeForTranscript` with the
+   raw transcript as evidence). The wake runs on the queued raw transcript
+   before correction is queued, so a slow, timed-out, or failed Gemma
+   correction can never delay or swallow the wake. A bare "hey …" with no
+   configured agent never wakes. A future revision is expected to open the addressed
+   agent's chat surface on that wake instead of redrawing the current
+   surface (not designed yet; owner note, 2026-12-22). Head lift through
+   the IMU (`imuControl`, EvenHub command 19; gravity-normalized x/y/z on
+   the sys-event path) is built but off by default (owner decision,
+   2026-12-22): the firmware streams at ~1 Hz regardless of the requested
+   pace, too slow for a reliable lift. The detector's polarity is
+   unconfirmed; the Tools switch re-enables the source when it is worth
+   revisiting. Wear-detection events remain a follow-up wake source to
+   probe.
+5. While asleep, state-advance renders (expiry, queue advance, receipts)
+   and non-interrupt arrivals stay blank; an interrupt-space document is
+   attention and reaches the glasses. The bridge never hears a `ui.rendered`
+   receipt for a page the wearer cannot see.
+
 ### Wearer preferences beat agents
 
 The wearer can set per endpoint: allowed spaces (for example, glance only),
@@ -235,3 +271,10 @@ All additive, behind a contract revision bump:
    shell's spaces land (D1), and the legacy interface is removed (D6, done).
 9. The hold menu is designed as one gesture covering both a contextual
    menu and a global quick menu, together (D7).
+10. (2026-12-22) The display sleeps after 15 s idle by default and wakes
+    on a tap, a swipe, or a spoken agent address ("hey <agent-name>" for
+    a configured agent). Head-lift wake is built but off (firmware IMU
+    pace too slow). All timeout values are adjustable in Tools. Sleep
+    blanks the page without touching document state; wake redraws the
+    current surface unchanged. An agent-chat surface on the spoken wake is
+    a future, undesigned revision.
