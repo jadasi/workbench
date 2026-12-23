@@ -14,6 +14,7 @@ library;
 import 'dart:async';
 
 import '../protocol/g2_protocol.dart';
+import 'compose.dart';
 import 'display_arbiter.dart';
 import 'display_sleep.dart';
 import 'glass_driver.dart';
@@ -29,6 +30,7 @@ final class SeedStatus {
     this.ringConnected = false,
     this.phoneReady = true,
     this.capturing = false,
+    this.offTheRecord = false,
     this.agentsConnected = 0,
     this.wakePhrase,
   });
@@ -38,6 +40,9 @@ final class SeedStatus {
   final bool ringConnected;
   final bool phoneReady;
   final bool capturing;
+
+  /// Sharing speech with agents is paused.
+  final bool offTheRecord;
   final int agentsConnected;
   final String? wakePhrase;
 }
@@ -79,6 +84,7 @@ final class GlassSliceRuntime {
 
   DisplayArbiter? _arbiter;
   int _seedRevision = 0;
+  int _noticeRevision = 0;
   Timer? _minuteTimer;
   bool _active = false;
   bool _disposed = false;
@@ -180,6 +186,28 @@ final class GlassSliceRuntime {
     _arbiter?.repaint();
   }
 
+  /// Shows the phone's short notice about what the wearer just said
+  /// (`compose.dart`). Waking the display is the point.
+  void showNotice({
+    required String title,
+    String? quote,
+    Duration ttl = const Duration(seconds: 8),
+  }) {
+    if (!_active || _disposed) {
+      return;
+    }
+    _noticeRevision += 1;
+    _arbiter?.noteActivity();
+    _arbiter?.submit(
+      composeDocument(
+        title: title,
+        quote: quote,
+        ttl: ttl,
+        nonce: 'notice-$_noticeRevision',
+      ),
+    );
+  }
+
   void refreshSeed() {
     if (!_active || _disposed) {
       return;
@@ -197,6 +225,7 @@ final class GlassSliceRuntime {
         ringConnected: status.ringConnected,
         phoneReady: status.phoneReady,
         capturing: status.capturing,
+        offTheRecord: status.offTheRecord,
         agentsConnected: status.agentsConnected,
         decisionsQueued: decisionsQueued,
         glassesBatteryLevel: status.batteryLevel,

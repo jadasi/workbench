@@ -188,6 +188,10 @@ final class VoiceWebSocketConnections extends ChangeNotifier {
   bool sendHudFeedback(String endpointId, Map<String, Object?> message) =>
       _connections[endpointId]?.client.sendHudFeedback(message) ?? false;
 
+  /// Queues a `transcript.*` notice on [endpointId] only.
+  void sendNotice(String endpointId, Map<String, Object?> message) =>
+      _connections[endpointId]?.client.sendNotice(message);
+
   /// Queues an acknowledged `decision.response` on [endpointId] only. It is
   /// never sent to, or failed over to, another endpoint.
   void sendDecisionResponse(

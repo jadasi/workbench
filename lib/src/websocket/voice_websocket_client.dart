@@ -1052,12 +1052,16 @@ final class VoiceWebSocketClient extends ChangeNotifier {
     } on Object {
       // A HUD capability send must never affect connection readiness.
     }
+    _resendNotices();
     unawaited(_pumpDecisionQueue());
   }
 
   void _handleAcknowledgement(Map<String, dynamic> payload) {
     final requestId = payload['request_id'];
     if (requestId is! String) {
+      return;
+    }
+    if (_notices.remove(requestId) != null) {
       return;
     }
     final pending = _pending.remove(requestId);
@@ -1414,6 +1418,37 @@ final class VoiceWebSocketClient extends ChangeNotifier {
   /// reconnect with nothing to resume, which is a fresh server session.
   bool get lastReadyResumed => _lastReadyResumed;
   bool _lastReadyResumed = false;
+
+  /// Notices waiting for `message.accepted`, oldest first. Unlike agent
+  /// messages they have no status in the Messages tab; unlike HUD feedback
+  /// they survive a reconnect.
+  final Map<String, Map<String, Object?>> _notices =
+      <String, Map<String, Object?>>{};
+  static const int maximumNotices = 200;
+
+  /// Queues [message] (a `transcript.*` notice) and resends it after every
+  /// reconnect until the server accepts it. In memory only, and bounded:
+  /// the oldest notice is dropped first.
+  void sendNotice(Map<String, Object?> message) {
+    if (_disposed) {
+      return;
+    }
+    final requestId = _newRequestId();
+    _notices[requestId] = <String, Object?>{
+      ...message,
+      'request_id': requestId,
+    };
+    while (_notices.length > maximumNotices) {
+      _notices.remove(_notices.keys.first);
+    }
+    sendHudFeedback(_notices[requestId]!);
+  }
+
+  void _resendNotices() {
+    for (final notice in List<Map<String, Object?>>.of(_notices.values)) {
+      sendHudFeedback(notice);
+    }
+  }
 
   /// Sends best-effort HUD feedback (`ui.rendered`, `ui.preview.result`,
   /// `ui.capabilities`). Returns false, and drops the message, when the

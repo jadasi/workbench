@@ -624,6 +624,7 @@ GlassScene homeSeedScene({
   required bool capturing,
   required int agentsConnected,
   required int decisionsQueued,
+  bool offTheRecord = false,
   String? reachHint,
   int widgetPosition = 1,
   int widgetTotal = 1,
@@ -662,7 +663,13 @@ GlassScene homeSeedScene({
                 ? 'Ring ${ringConnected ? 'on' : 'off'}'
                 : 'Phone radio off',
           ),
-          line(capturing ? 'Mics on' : 'Mics off'),
+          line(
+            !capturing
+                ? 'Mics off'
+                : offTheRecord
+                ? 'Off the record'
+                : 'Mics on',
+          ),
           line(
             decisionsQueued == 0
                 ? agents

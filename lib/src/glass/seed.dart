@@ -38,6 +38,7 @@ final class SeedSnapshot {
     required this.decisionsQueued,
     this.glassesBatteryLevel,
     this.wakePhrase,
+    this.offTheRecord = false,
   });
 
   /// Local wall-clock time; only hours and minutes are shown.
@@ -50,6 +51,9 @@ final class SeedSnapshot {
 
   /// Whether the microphones are streaming audio into the app.
   final bool capturing;
+
+  /// The wearer paused sharing speech with agents.
+  final bool offTheRecord;
   final int agentsConnected;
   final int decisionsQueued;
   final int? glassesBatteryLevel;
@@ -121,7 +125,11 @@ HudDocument seedDocument({
         text:
             '${seedTimeText(snapshot.now)}\n'
             '$links\n'
-            '${snapshot.capturing ? 'Mics streaming' : 'Mics off'} · $agents',
+            '${!snapshot.capturing
+                ? 'Mics off'
+                : snapshot.offTheRecord
+                ? 'Mics private'
+                : 'Mics streaming'} · $agents',
         style: HudTextStyle.title,
       ),
       if (widget != null) ...widget.document.blocks,

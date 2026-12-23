@@ -91,6 +91,12 @@ Future<void> _handle(HttpRequest request, SimPhone phone, File page) async {
     case '/say':
       final status = await phone.say('${body['text']}');
       await json(<String, Object>{'status': status});
+    case '/grant':
+      phone.grant(
+        shareSpeech: body['shareSpeech'] as bool?,
+        followUp: body['followUp'] as bool?,
+      );
+      await json(<String, Object>{'ok': true});
     case '/gesture':
       await json(<String, Object>{
         'handled': phone.gesture('${body['name']}'),

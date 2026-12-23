@@ -44,7 +44,7 @@ final RegExp _linksPattern = RegExp(
   r'^Glasses (on|off)(?: (\d{1,3})%)? · Ring (on|off) · Phone (on|off)$',
 );
 final RegExp _countsPattern = RegExp(
-  r'^Mics (streaming|off) · (\d+) connected · (\d+) queued$',
+  r'^Mics (streaming|private|off) · (\d+) connected · (\d+) queued$',
 );
 final RegExp _positionPattern = RegExp(r'(?:^| · )(\d+) of (\d+) · swipe$');
 
@@ -102,7 +102,8 @@ GlassScene? g2SeedScene(PageLayout layout, {required int pageIndex}) {
     glassesBattery: links.group(2) == null ? null : int.parse(links.group(2)!),
     ringConnected: links.group(3) == 'on',
     phoneReady: links.group(4) == 'on',
-    capturing: counts.group(1) == 'streaming',
+    capturing: counts.group(1) != 'off',
+    offTheRecord: counts.group(1) == 'private',
     agentsConnected: int.parse(counts.group(2)!),
     decisionsQueued: int.parse(counts.group(3)!),
     reachHint: _fit(reach, 240),

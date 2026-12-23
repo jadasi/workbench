@@ -7,7 +7,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'life_log.dart';
 import 'tools.dart';
 
 final class AgentTurn {
@@ -161,9 +160,7 @@ final class ScriptedBackend implements AgentBackend {
         return 'Here it is.';
       }
       if (said.contains('summarize') && said.contains('conversation')) {
-        final entries = glasses.lifeLog.conversation(
-          skip: _isSelf(glasses.lifeLog.conversation(), turn.message) ? 1 : 0,
-        );
+        final entries = glasses.lifeLog.conversation();
         if (entries.isEmpty) {
           return 'No shared conversation yet. Turn on transcript sharing '
               'for this server.';
@@ -176,10 +173,6 @@ final class ScriptedBackend implements AgentBackend {
     }
     return 'Test agent. Try: create a shopping list and add milk and eggs.';
   }
-
-  /// The request itself may already be logged as the newest speech.
-  bool _isSelf(List<Utterance> entries, String message) =>
-      entries.length == 1 && entries.single.text == message;
 
   Future<String> _organize(String name) async {
     final widget = glasses.widgets.find(name);

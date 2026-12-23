@@ -23,6 +23,7 @@ import 'display_sleep.dart';
 import 'glass_driver.dart';
 import 'glass_gesture.dart';
 import 'hud_compiler.dart';
+import 'compose.dart' show composeDocumentId;
 import 'hud_document.dart';
 import 'hud_patch.dart';
 import 'hud_tokens.dart';
@@ -686,7 +687,8 @@ final class DisplayArbiter implements HudSurface {
     if (!isSeed && document.space == HudSpace.glance) {
       return _submitWidget(document);
     }
-    if (!isSeed && _inCooldown(document)) {
+    final isNotice = document.documentId == composeDocumentId;
+    if (!isSeed && !isNotice && _inCooldown(document)) {
       onWarning?.call(
         'document inside the dismiss cool-down: ${document.documentId}',
       );
@@ -734,6 +736,25 @@ final class DisplayArbiter implements HudSurface {
     if (isSeed) {
       // The seed never displaces an agent surface; it returns by itself.
       return HudSubmitOutcome.deferred;
+    }
+    if (isNotice) {
+      // The phone's notice never covers a decision or an alert. An agent
+      // surface it covers returns when the notice ends.
+      if (current.documentId != composeDocumentId) {
+        if (current.hasDecision ||
+            current.effectiveSpace == HudSpace.interrupt) {
+          return HudSubmitOutcome.ignored;
+        }
+        _enqueue(current, front: true);
+      }
+      unawaited(_render(document, ArbiterRenderReason.preemption));
+      return HudSubmitOutcome.rendering;
+    }
+    if (current.documentId == composeDocumentId) {
+      // Any agent surface is newer news than the notice.
+      _removeQueued(document.documentId);
+      unawaited(_render(document, ArbiterRenderReason.preemption));
+      return HudSubmitOutcome.rendering;
     }
     final incoming = _effectivePriority(document);
     final held = _effectivePriority(current);

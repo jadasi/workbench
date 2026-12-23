@@ -5,6 +5,7 @@ library;
 import 'dart:io';
 
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
+import 'package:even_g2_r1_poc/src/websocket/speech_sharing.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/gateway/backends.dart';
@@ -191,6 +192,120 @@ void main() {
       () => glasses.widgets.find('shopping')!.items.first.text == 'bananas',
       'aisle order',
     );
+  });
+
+  test('speech is shared only when granted, and can be taken back', () async {
+    final glasses = Glasses(WidgetStore(), LifeLog());
+    final tools = gatewayTools(glasses);
+    final gateway = Gateway(
+      glasses: glasses,
+      tools: tools,
+      backends: {'Hermes': ScriptedBackend(glasses, tools)},
+      secret: 'synthetic-token',
+      mcpToken: 'synthetic-mcp',
+    );
+    await gateway.start('127.0.0.1', 0);
+    final phone = SimPhone();
+    addTearDown(() async {
+      await phone.stop();
+      await gateway.stop();
+    });
+    await phone.start([
+      SimServer(
+        host: '127.0.0.1',
+        port: gateway.port,
+        secret: 'synthetic-token',
+        agents: const ['Hermes'],
+      ),
+    ]);
+    await until(() => glasses.phone?.sliceMode ?? false, 'capabilities');
+    List<String> heard() => [
+      for (final u in glasses.lifeLog.since(const Duration(hours: 1))) u.text,
+    ];
+
+    await phone.say('nothing is shared by default');
+    phone.grant(shareSpeech: true);
+    await phone.say('the meeting moved to friday');
+    await until(() => heard().isNotEmpty, 'the shared segment');
+    expect(heard(), ['the meeting moved to friday']);
+
+    await phone.say('Hey Hermes, off the record.');
+    expect(phone.preferences.sharingPaused, isTrue);
+    await until(
+      () => phone.sink.words.join().contains('Off the record'),
+      'the notice',
+    );
+    await phone.say('this stays private');
+    await phone.say('Hey Hermes, go back on the record');
+    await phone.say('and this is shared again');
+    await until(() => heard().length == 2, 'sharing to resume');
+    expect(heard().last, 'and this is shared again');
+
+    await phone.say('Hey Hermes, forget the last ten minutes');
+    await until(() => heard().isEmpty, 'the purge');
+  });
+
+  test('a follow-up needs the grant, an answer, and no wake word', () async {
+    final glasses = Glasses(WidgetStore(), LifeLog());
+    final tools = gatewayTools(glasses);
+    final gateway = Gateway(
+      glasses: glasses,
+      tools: tools,
+      backends: {'Hermes': ScriptedBackend(glasses, tools)},
+      secret: 'synthetic-token',
+      mcpToken: 'synthetic-mcp',
+    );
+    await gateway.start('127.0.0.1', 0);
+    final phone = SimPhone();
+    addTearDown(() async {
+      await phone.stop();
+      await gateway.stop();
+    });
+    await phone.start([
+      SimServer(
+        host: '127.0.0.1',
+        port: gateway.port,
+        secret: 'synthetic-token',
+        agents: const ['Hermes'],
+      ),
+    ]);
+    await until(() => glasses.phone?.sliceMode ?? false, 'capabilities');
+    String shown() => phone.sink.words.join('\n');
+    List<String> items() => [
+      for (final i in glasses.widgets.find('shopping')?.items ?? []) i.text,
+    ];
+
+    await phone.say('Hey Hermes, make a shopping list and add milk');
+    await until(() => shown().contains('○ milk'), 'the list');
+    expect(await phone.say('add eggs please'), 'saved (no agent addressed)');
+
+    phone.grant(followUp: true);
+    await phone.say('Hey Hermes, add ham');
+    await until(() => items().contains('ham'), 'ham');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(await phone.say('add rice'), 'sent to Hermes');
+    await until(() => items().contains('rice'), 'the follow-up');
+    expect(items(), isNot(contains('eggs')));
+  });
+
+  test('local commands match whole utterances only', () {
+    expect(parseLocalSpeechCommand('off the record'), isA<OffTheRecord>());
+    expect(
+      (parseLocalSpeechCommand('delete the last 5 minutes.')! as ForgetRecent)
+          .window,
+      const Duration(minutes: 5),
+    );
+    expect(
+      (parseLocalSpeechCommand('forget the past hour')! as ForgetRecent).window,
+      const Duration(hours: 1),
+    );
+    for (final other in [
+      'remind me to go back on the record store',
+      'forget about milk',
+      'delete the last item',
+    ]) {
+      expect(parseLocalSpeechCommand(other), isNull, reason: other);
+    }
   });
 
   test('MCP and the socket refuse a wrong secret', () async {

@@ -8,8 +8,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:even_g2_r1_poc/src/glass/g2_driver.dart';
+import 'package:even_g2_r1_poc/src/glass/hud_preferences.dart';
 import 'package:even_g2_r1_poc/src/glass/slice_runtime.dart';
 import 'package:even_g2_r1_poc/src/protocol/g2_protocol.dart';
+import 'package:even_g2_r1_poc/src/websocket/speech_sharing.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_config.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_connections.dart';
 import 'package:even_g2_r1_poc/src/websocket/voice_websocket_hud_bridge.dart';
@@ -44,6 +46,8 @@ final class SimPhone {
   late final G2GlassDriver driver;
   late final GlassSliceRuntime runtime;
 
+  final HudPreferences preferences = HudPreferences();
+  late final SpeechSharing sharing;
   bool capturing = true;
   String lastStatus = '';
 
@@ -57,12 +61,20 @@ final class SimPhone {
 
   Future<void> start(List<SimServer> servers) async {
     _support = await Directory.systemTemp.createTemp('workbench-sim-');
-    bridge = VoiceWebSocketHudBridge(log: log);
+    bridge = VoiceWebSocketHudBridge(log: log, preferences: preferences);
     connections = VoiceWebSocketConnections(
       configStore: VoiceWebSocketConfigStore(
         supportDirectory: () async => _support,
       ),
       hudListener: bridge,
+      onInboundEvent: (event) async {
+        final endpoint = event.endpointId;
+        if (endpoint != null) sharing.noteReply(endpoint);
+      },
+    );
+    sharing = SpeechSharing(
+      connections: connections,
+      preferences: preferences,
     );
     bridge.connections = connections;
     await connections.initialize();
@@ -103,6 +115,7 @@ final class SimPhone {
       ringConnected: true,
       phoneReady: true,
       capturing: capturing,
+      offTheRecord: preferences.sharingPaused,
       agentsConnected: ready,
       wakePhrase: ready > 0 && names.isNotEmpty
           ? 'Hey ${names.first}'
@@ -110,22 +123,52 @@ final class SimPhone {
     );
   }
 
-  /// A finalized utterance, routed the way the live pipeline routes one.
+  /// A finalized utterance, handled the way the live pipeline handles one.
   Future<String> say(String text) async {
-    final route = connections.routeForTranscript(
+    var route = connections.routeForTranscript(
       text,
       evidenceTranscript: text,
     );
+    if (route != null) {
+      final command = parseLocalSpeechCommand(
+        route.message,
+        agent: route.agent,
+      );
+      if (command != null) {
+        final confirmation = sharing.run(command);
+        runtime.showNotice(title: confirmation);
+        return lastStatus = confirmation;
+      }
+    }
+    route ??= sharing.unaddressed(text);
     if (route == null) {
       return lastStatus = 'saved (no agent addressed)';
     }
-    runtime.noteVoiceWake();
+    final agent = route.agent;
+    runtime.showNotice(title: 'To $agent', quote: route.message);
+    sharing.noteRequest(route.endpointId!, agent);
     final result = await connections.sendAgentMessageWithResult(
       endpointId: route.endpointId!,
-      agent: route.agent,
+      agent: agent,
       message: route.message,
     );
-    return lastStatus = result.sent ? 'sent to ${route.agent}' : 'not sent';
+    if (!result.sent) {
+      runtime.showNotice(title: 'Not sent to $agent', quote: route.message);
+    }
+    return lastStatus = result.sent ? 'sent to $agent' : 'not sent';
+  }
+
+  /// The wearer's per-server grants, as the Tools page sets them.
+  void grant({bool? shareSpeech, bool? followUp}) {
+    for (final state in connections.endpointStates) {
+      final id = state.endpoint.id;
+      preferences.set(
+        id,
+        preferences
+            .forEndpoint(id)
+            .copyWith(shareSpeech: shareSpeech, followUp: followUp),
+      );
+    }
   }
 
   /// `tap`, `doubletap`, `up`, `down`, or `hold`.
@@ -166,6 +209,7 @@ final class SimPhone {
     'textSends': sink.textSends,
     'status': lastStatus,
     'capturing': capturing,
+    'offTheRecord': preferences.sharingPaused,
     'sleeping': runtime.arbiter?.displaySleeping ?? false,
     'words': sink.words,
     'endpoints': <String>[

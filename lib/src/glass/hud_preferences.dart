@@ -81,6 +81,8 @@ final class HudEndpointPreferences {
     this.quietHours,
     this.quietHoursEnabled = false,
     this.muted = false,
+    this.shareSpeech = false,
+    this.followUp = false,
   });
 
   final Set<HudSpace> allowedSpaces;
@@ -90,21 +92,35 @@ final class HudEndpointPreferences {
   final bool quietHoursEnabled;
   final bool muted;
 
+  /// Send this server everything the wearer says, not only what is
+  /// addressed to one of its agents. Off unless the wearer turns it on.
+  final bool shareSpeech;
+
+  /// Right after this server answers, take the next utterance as a reply
+  /// without "Hey". Off unless the wearer turns it on.
+  final bool followUp;
+
   bool get isDefault =>
       allowedSpaces.length == HudSpace.values.length &&
       !quietHoursEnabled &&
-      !muted;
+      !muted &&
+      !shareSpeech &&
+      !followUp;
 
   HudEndpointPreferences copyWith({
     Set<HudSpace>? allowedSpaces,
     HudQuietHours? quietHours,
     bool? quietHoursEnabled,
     bool? muted,
+    bool? shareSpeech,
+    bool? followUp,
   }) => HudEndpointPreferences(
     allowedSpaces: allowedSpaces ?? this.allowedSpaces,
     quietHours: quietHours ?? this.quietHours,
     quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
     muted: muted ?? this.muted,
+    shareSpeech: shareSpeech ?? this.shareSpeech,
+    followUp: followUp ?? this.followUp,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -116,6 +132,8 @@ final class HudEndpointPreferences {
     if (quietHours != null) 'quietStart': quietHours!.startMinute,
     if (quietHours != null) 'quietEnd': quietHours!.endMinute,
     'muted': muted,
+    if (shareSpeech) 'shareSpeech': true,
+    if (followUp) 'followUp': true,
   };
 
   /// Reads one entry defensively; anything malformed falls back to the
@@ -148,6 +166,8 @@ final class HudEndpointPreferences {
           : HudQuietHours(startMinute: start, endMinute: end),
       quietHoursEnabled: raw['quietEnabled'] == true,
       muted: raw['muted'] == true,
+      shareSpeech: raw['shareSpeech'] == true,
+      followUp: raw['followUp'] == true,
     );
   }
 }
@@ -178,6 +198,18 @@ final class HudPreferences {
 
   final Map<String, HudEndpointPreferences> _byEndpoint =
       <String, HudEndpointPreferences>{};
+
+  /// "Off the record": nothing is shared with any server until the wearer
+  /// goes back on. Addressed requests still go. Persisted, so a restart
+  /// never resumes sharing by itself.
+  bool get sharingPaused => _sharingPaused;
+  bool _sharingPaused = false;
+  set sharingPaused(bool value) {
+    if (value != _sharingPaused) {
+      _sharingPaused = value;
+      onChanged?.call();
+    }
+  }
 
   /// Upper bound on stored endpoints, matching the endpoint limit.
   static const int maxEndpoints = 8;
@@ -252,6 +284,7 @@ final class HudPreferences {
 
   String encode() => jsonEncode(<String, Object?>{
     'version': 1,
+    if (_sharingPaused) 'sharingPaused': true,
     'endpoints': <String, Object?>{
       for (final entry in _byEndpoint.entries) entry.key: entry.value.toJson(),
     },
@@ -260,6 +293,7 @@ final class HudPreferences {
   /// Loads [text] (as produced by [encode]); malformed input loads nothing.
   void load(String? text) {
     _byEndpoint.clear();
+    _sharingPaused = false;
     if (text == null || text.isEmpty || text.length > 64 * 1024) {
       return;
     }
@@ -268,6 +302,7 @@ final class HudPreferences {
       if (root is! Map || root['version'] != 1 || root['endpoints'] is! Map) {
         return;
       }
+      _sharingPaused = root['sharingPaused'] == true;
       for (final entry in (root['endpoints'] as Map).entries) {
         if (entry.key is String && _byEndpoint.length < maxEndpoints) {
           _byEndpoint[entry.key as String] = HudEndpointPreferences.fromJson(
