@@ -327,6 +327,17 @@ ends only when the wearer resumes. The glasses keep streaming audio to the
 phone over Bluetooth, so this is a phone-side pause rather than a microphone
 power switch. The separate phone-microphone button is not affected.
 
+While a request is being spoken, the glasses show the words so far under
+"To [agent]…", updated about once a second. The phone re-decodes the opening of
+the utterance with the selected speech model; a draft is never stored, logged,
+or sent, and it is skipped whenever a real transcription is waiting. Words
+appear only after an agent's wake phrase, speech that is not for an agent stops
+being drafted after about three seconds, and utterances longer than 15 seconds
+are not drafted. Turn it off with **Show words while speaking** under
+**Tools → Display preferences**. It is not available with MOSS.
+`tool/sim/live_words.dart` runs the real workers on a computer against
+synthesised speech; phone timing and accuracy have not been measured.
+
 When an addressed request is heard, the glasses quote it under
 "To [agent]" before correction finishes. Speech that names no agent is never
 shown.

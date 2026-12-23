@@ -227,6 +227,7 @@ base class WearableController extends ChangeNotifier
       finishCapture: _audioPipeline.stopMicrophoneCapture,
     );
     _microphone.addListener(_safeNotify);
+    _audioPipeline.onLiveDraft = _showLiveDraft;
     g2 = G2Connection(
       ble: _ble,
       log: addLog,
@@ -1838,6 +1839,30 @@ base class WearableController extends ChangeNotifier
     if (!paused) {
       _audioPipeline.acceptLc3(packet);
     }
+  }
+
+  /// Words on the glasses while they are being said, only once they open with
+  /// an agent's wake phrase.
+  bool _showLiveDraft(String text) {
+    if (!_sliceModeEnabled ||
+        !_hudShell.preferences.liveDrafts ||
+        _hudShell.preferences.micsPaused ||
+        microphoneActive) {
+      return false;
+    }
+    final route = _voiceWebSocket.routeForTranscript(
+      text,
+      evidenceTranscript: text,
+    );
+    if (route == null) {
+      return false;
+    }
+    _sliceRuntime?.showNotice(
+      title: 'To ${route.agent}…',
+      quote: route.message,
+      ttl: const Duration(seconds: 6),
+    );
+    return true;
   }
 
   List<HudShellAction> _shellActions() {

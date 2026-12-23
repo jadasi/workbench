@@ -161,9 +161,11 @@ void main() {
     expect(find.text('Set start 22:00'), findsOneWidget);
     expect(find.text('Set end 07:00'), findsOneWidget);
 
-    await tester.tap(
+    await tester.ensureVisible(
       find.byKey(const ValueKey<String>('hud-quiet-start-endpoint-1')),
     );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<String>('hud-quiet-start-endpoint-1')));
     await tester.pump();
     expect(changes.last.$2.quietHours!.startMinute, 23 * 60 + 30);
     expect(changes.last.$2.quietHours!.endMinute, 7 * 60);
@@ -184,9 +186,11 @@ void main() {
       prefs,
       pickTime: (context, initial) async => null,
     );
-    await tester.tap(
+    await tester.ensureVisible(
       find.byKey(const ValueKey<String>('hud-quiet-end-endpoint-1')),
     );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<String>('hud-quiet-end-endpoint-1')));
     await tester.pump();
     expect(changes, isEmpty);
   });

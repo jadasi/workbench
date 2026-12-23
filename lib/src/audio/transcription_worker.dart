@@ -93,6 +93,7 @@ final class TranscriptionSupervisor {
   bool _disposed = false;
   bool _restarting = false;
   String? _activeJobId;
+  void Function(String text)? _draftDone;
   String? activeProvider;
 
   Future<String> start() async {
@@ -114,6 +115,25 @@ final class TranscriptionSupervisor {
       'pending=${_pending.length}',
     );
     _dispatchNext();
+  }
+
+  /// Decodes [pcm16] for display only. Refused, returning false, whenever a
+  /// real transcription is waiting or running.
+  bool draft(Uint8List pcm16, void Function(String text) done) {
+    final commands = _commands;
+    if (_disposed ||
+        commands == null ||
+        _activeJobId != null ||
+        _draftDone != null ||
+        _pending.keys.any((id) => !_jobRetryTimers.containsKey(id))) {
+      return false;
+    }
+    _draftDone = done;
+    commands.send(<String, Object>{
+      'type': 'draft',
+      'bytes': TransferableTypedData.fromList(<Uint8List>[pcm16]),
+    });
+    return true;
   }
 
   Future<void> restartForTest() async {
@@ -167,6 +187,7 @@ final class TranscriptionSupervisor {
       _commands = null;
       _isolate = null;
       _activeJobId = null;
+      _draftDone = null;
       final closed = _closed;
       if (closed != null && !closed.isCompleted) {
         closed.complete();
@@ -234,6 +255,13 @@ final class TranscriptionSupervisor {
           _ready!.complete(activeProvider);
         }
         _dispatchNext();
+        return;
+      case 'draft_result':
+        final done = _draftDone;
+        _draftDone = null;
+        if (!_disposed) {
+          done?.call(event['text']! as String);
+        }
         return;
       case 'processing':
         onStatus(
@@ -713,6 +741,29 @@ void _transcriptionWorker(Map<String, Object> bootstrap) {
               'error': '$error',
             });
           }
+          return;
+        case 'draft':
+          var text = '';
+          try {
+            final pcm = (message['bytes']! as TransferableTypedData)
+                .materialize()
+                .asInt16List();
+            final samples = Float32List(pcm.length);
+            for (var i = 0; i < pcm.length; i++) {
+              samples[i] = pcm[i] / 32768;
+            }
+            final stream = recognizer!.createStream();
+            try {
+              stream.acceptWaveform(samples: samples, sampleRate: 16000);
+              recognizer!.decode(stream);
+              text = recognizer!.getResult(stream).text.trim();
+            } finally {
+              stream.free();
+            }
+          } on Object {
+            // A draft is optional; the real transcription reports failures.
+          }
+          events.send(<String, Object>{'type': 'draft_result', 'text': text});
           return;
         case 'close':
           recognizer?.free();

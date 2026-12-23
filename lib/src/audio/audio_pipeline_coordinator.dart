@@ -1,3 +1,4 @@
+import 'live_draft.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -398,6 +399,7 @@ final class AudioPipelineCoordinator {
         onSegment: _onSpeechSegment,
         onStatus: _vadStatus,
         onSpeechEvent: onVadSpeechEvent,
+        onDraft: _onSpeechDraft,
       );
       activeVadProvider = await _vad!.start();
       _vadWasReady = true;
@@ -513,6 +515,7 @@ final class AudioPipelineCoordinator {
       onSegment: _onSpeechSegment,
       onStatus: _vadStatus,
       onSpeechEvent: onVadSpeechEvent,
+      onDraft: _onSpeechDraft,
       preferredSegmentDuration: mossPreferredSegmentDuration,
       maximumSegmentDuration: mossMaximumSegmentDuration,
       endAtVadPauseAfterTarget: true,
@@ -843,6 +846,24 @@ final class AudioPipelineCoordinator {
     );
     _vadRecovery.clear();
     _vadRecoveryBytes = 0;
+  }
+
+  /// Shows words while they are spoken. Returns whether the draft was for an
+  /// agent. Null, or MOSS, turns drafting off.
+  bool Function(String text)? onLiveDraft;
+
+  void _onSpeechDraft(String segmentId, Uint8List pcm) {
+    final show = onLiveDraft;
+    if (show == null || usesMoss) {
+      _vad?.stopDraft(segmentId);
+      return;
+    }
+    _transcription?.draft(pcm, (text) {
+      final addressed = !_disposed && show(text);
+      if (!addressed && liveDraftExhausted(pcm.length)) {
+        _vad?.stopDraft(segmentId);
+      }
+    });
   }
 
   void _onSpeechSegment(VadSpeechSegment segment) {

@@ -1,3 +1,4 @@
+import 'live_draft.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -256,6 +257,7 @@ final class VadSupervisor {
     required this.onSegment,
     required this.onStatus,
     this.onSpeechEvent,
+    this.onDraft,
     this.preferredSegmentDuration = preferredVadSegmentDuration,
     this.maximumSegmentDuration = maximumVadSegmentDuration,
     this.preRollDuration = vadPreRollDuration,
@@ -269,6 +271,9 @@ final class VadSupervisor {
   final SpeechSegmentSink onSegment;
   final VadStatusSink onStatus;
   final VadSpeechEventSink? onSpeechEvent;
+
+  /// The opening of an utterance still being spoken, as 16 kHz PCM.
+  final void Function(String segmentId, Uint8List pcm16)? onDraft;
   final Duration preferredSegmentDuration;
   final Duration maximumSegmentDuration;
   final Duration preRollDuration;
@@ -308,6 +313,11 @@ final class VadSupervisor {
       'type': 'pcm',
       'bytes': TransferableTypedData.fromList(<Uint8List>[pcm16]),
     });
+  }
+
+  /// Stops drafting [segmentId]; the capture itself is unaffected.
+  void stopDraft(String segmentId) {
+    _commands?.send(<String, Object>{'type': 'stop_draft', 'id': segmentId});
   }
 
   void flush() {
@@ -381,6 +391,7 @@ final class VadSupervisor {
         'maximumSegmentMs': maximumSegmentDuration.inMilliseconds,
         'preRollMs': preRollDuration.inMilliseconds,
         'endAtVadPauseAfterTarget': endAtVadPauseAfterTarget,
+        'drafts': onDraft != null,
       },
       debugName: 'workbench-vad',
       errorsAreFatal: true,
@@ -396,6 +407,14 @@ final class VadSupervisor {
     switch (event['type']) {
       case 'commands':
         _commands = event['port']! as SendPort;
+        return;
+      case 'draft':
+        onDraft?.call(
+          event['id']! as String,
+          (event['bytes']! as TransferableTypedData)
+              .materialize()
+              .asUint8List(),
+        );
         return;
       case 'provider_attempt':
         onStatus(
@@ -650,6 +669,8 @@ void _vadWorker(Map<String, Object> bootstrap) {
   var segmentLeadingOverlapMs = 0;
   var conversationPart = 0;
   var wasDetected = false;
+  final drafts = bootstrap['drafts'] as bool? ?? false;
+  final draft = VadDraftBuffer();
 
   void writeHeader(RandomAccessFile file, int samples) {
     final dataBytes = samples * 2;
@@ -703,10 +724,15 @@ void _vadWorker(Map<String, Object> bootstrap) {
     segmentDuration.reset();
     wordBoundary.reset();
     rolloverOverlap.clear();
+    draft.stop();
+    if (drafts && !continuation) {
+      draft.begin();
+    }
     if (!continuation) {
       for (final chunk in preRoll.chunks) {
         segmentFile!.writeFromSync(chunk);
         segmentSamples += chunk.length ~/ 2;
+        draft.add(chunk);
       }
     } else {
       var leadingOverlapBytes = 0;
@@ -768,6 +794,7 @@ void _vadWorker(Map<String, Object> bootstrap) {
     segmentFile = null;
     segmentId = null;
     partialPath = null;
+    draft.stop();
     segmentSamples = 0;
     segmentLeadingOverlapMs = 0;
     segmentDuration.reset();
@@ -958,7 +985,16 @@ void _vadWorker(Map<String, Object> bootstrap) {
             segmentSamples += chunkSamples;
             segmentDuration.add(chunkSamples);
             rolloverOverlap.add(pcm);
+            draft.add(pcm);
             if (detected) {
+              final due = draft.takeDue();
+              if (due != null) {
+                events.send(<String, Object>{
+                  'type': 'draft',
+                  'id': segmentId!,
+                  'bytes': TransferableTypedData.fromList(<Uint8List>[due]),
+                });
+              }
               endpoint.reset();
             } else if (wasDetected) {
               endpoint = VadEndpointBuffer(
@@ -1024,6 +1060,11 @@ void _vadWorker(Map<String, Object> bootstrap) {
           }
           preRoll.add(pcm);
           wasDetected = detected;
+          return;
+        case 'stop_draft':
+          if (message['id'] == segmentId) {
+            draft.stop();
+          }
           return;
         case 'flush':
           detector.flush();

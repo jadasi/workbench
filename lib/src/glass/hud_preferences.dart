@@ -223,6 +223,16 @@ final class HudPreferences {
     }
   }
 
+  /// Show a request to an agent on the glasses while it is being said.
+  bool get liveDrafts => _liveDrafts;
+  bool _liveDrafts = true;
+  set liveDrafts(bool value) {
+    if (value != _liveDrafts) {
+      _liveDrafts = value;
+      onChanged?.call();
+    }
+  }
+
   /// Upper bound on stored endpoints, matching the endpoint limit.
   static const int maxEndpoints = 8;
 
@@ -298,6 +308,7 @@ final class HudPreferences {
     'version': 1,
     if (_sharingPaused) 'sharingPaused': true,
     if (_micsPaused) 'micsPaused': true,
+    if (!_liveDrafts) 'liveDrafts': false,
     'endpoints': <String, Object?>{
       for (final entry in _byEndpoint.entries) entry.key: entry.value.toJson(),
     },
@@ -308,6 +319,7 @@ final class HudPreferences {
     _byEndpoint.clear();
     _sharingPaused = false;
     _micsPaused = false;
+    _liveDrafts = true;
     if (text == null || text.isEmpty || text.length > 64 * 1024) {
       return;
     }
@@ -318,6 +330,7 @@ final class HudPreferences {
       }
       _sharingPaused = root['sharingPaused'] == true;
       _micsPaused = root['micsPaused'] == true;
+      _liveDrafts = root['liveDrafts'] != false;
       for (final entry in (root['endpoints'] as Map).entries) {
         if (entry.key is String && _byEndpoint.length < maxEndpoints) {
           _byEndpoint[entry.key as String] = HudEndpointPreferences.fromJson(

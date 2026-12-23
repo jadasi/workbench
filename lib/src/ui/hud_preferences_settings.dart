@@ -88,6 +88,17 @@ final class HudPreferencesSettings extends StatelessWidget {
                 preferences.micsPaused ? 'Resume listening' : 'Pause listening',
               ),
             ),
+            SwitchListTile(
+              key: const ValueKey<String>('hud-live-drafts'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Show words while speaking'),
+              subtitle: Text(
+                'Only after an agent\'s wake phrase',
+                style: theme.textTheme.bodySmall,
+              ),
+              value: preferences.liveDrafts,
+              onChanged: (value) => preferences.liveDrafts = value,
+            ),
             if (preferences.sharingPaused) ...<Widget>[
               const SizedBox(height: 12),
               Text(
