@@ -285,6 +285,7 @@ final class Gateway {
       }
     });
 
+    final clock = Stopwatch()..start();
     String reply;
     var failed = false;
     try {
@@ -304,6 +305,10 @@ final class Gateway {
       reply = 'Done.';
     }
     exchange.reply = reply;
+    log?.call(
+      'turn_done ms=${clock.elapsedMilliseconds} '
+      'characters=${reply.length}',
+    );
 
     final link = glasses.phone;
     if (link == null) {
