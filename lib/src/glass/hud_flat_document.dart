@@ -54,6 +54,7 @@ const Set<String> _envelopeKeys = {
   'decisionId',
   'dataModel',
   'menuItems',
+  'wake',
   'root',
   'components',
 };

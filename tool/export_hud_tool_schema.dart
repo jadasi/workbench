@@ -67,6 +67,13 @@ Map<String, Object?> _inputSchema(
     if (full) 'ttl': {'type': 'integer', 'minimum': 0},
     if (full) 'dataModel': {'type': 'object'},
     if (full)
+      'wake': {
+        'type': 'boolean',
+        'description':
+            'Light a sleeping display for a focus document the wearer is '
+            'waiting for, such as the answer to what they just asked. Quiet '
+            'hours still apply.',
+      },
       'menuItems': {
         'type': 'array',
         'maxItems': 3,

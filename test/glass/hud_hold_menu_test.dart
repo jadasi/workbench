@@ -32,7 +32,7 @@ void main() {
 
   group('wire', () {
     test('revision 12 parses, limits, and round-trips menuItems', () {
-      expect(hudContractRevision, 12);
+      expect(hudContractRevision, 13);
       final parsed =
           parseHudWireInbound(menuCardRenderJson())! as UiRenderMessage;
       final menu = parsed.document.menuItems;

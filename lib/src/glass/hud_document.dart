@@ -720,6 +720,7 @@ final class HudDocument {
     this.binds,
     this.space,
     this.menuItems = const <HudMenuItem>[],
+    this.wake = false,
   }) {
     validate();
   }
@@ -769,6 +770,11 @@ final class HudDocument {
   /// most [maximumMenuItems]. Selecting one sends `ui.event` `menu` to the
   /// owner. Empty when the agent offers none.
   final List<HudMenuItem> menuItems;
+
+  /// Whether this document may light a sleeping display (contract revision
+  /// 13): a reply the wearer is waiting for. Honored for focus documents
+  /// only; wearer preferences such as quiet hours still apply first.
+  final bool wake;
 
   /// The space this document lives in: always `interrupt` for a decision,
   /// else the requested one, else `interrupt` for a `p0`/`p1` priority,
@@ -1717,6 +1723,7 @@ final class HudDocument {
       binds: binds,
       space: space,
       menuItems: menuItems,
+      wake: wake,
     );
   }
 
@@ -1790,6 +1797,7 @@ final class HudDocument {
       binds: binds,
       space: space,
       menuItems: menuItems,
+      wake: wake,
     );
   }
 
@@ -1807,6 +1815,7 @@ final class HudDocument {
     binds: binds,
     space: space,
     menuItems: menuItems,
+    wake: wake,
   );
 
   /// Returns [block] with [rebuild] applied to its children when it is a

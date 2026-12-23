@@ -97,7 +97,7 @@ void main() {
 
   group('contract revision 8', () {
     test('the revision is 12 and statuses include deferred and muted', () {
-      expect(hudContractRevision, 12);
+      expect(hudContractRevision, 13);
       expect(
         HudRenderStatus.values.map((status) => status.name),
         containsAll(<String>['deferred', 'muted']),
@@ -150,7 +150,7 @@ void main() {
         router.endpointReady('ep-b', resumed: true);
         final a = outbound.of('ep-a', 'ui.capabilities').last;
         final b = outbound.of('ep-b', 'ui.capabilities').last;
-        expect(a['contractRevision'], 12);
+        expect(a['contractRevision'], 13);
         final aSpaces = a['spaces']! as Map<String, Object?>;
         final bSpaces = b['spaces']! as Map<String, Object?>;
         Object? owner(Map<String, Object?> spaces, String space) =>

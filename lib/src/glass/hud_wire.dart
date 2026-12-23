@@ -535,6 +535,13 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       '"dataModel" must be an object.',
     );
   }
+  final wake = json['wake'];
+  if (wake != null && wake is! bool) {
+    throw const HudWireException(
+      HudWireErrorCode.malformed,
+      '"wake" must be true or false.',
+    );
+  }
   final resolvedDataModel = dataModel == null
       ? null
       : Map<String, Object?>.from(dataModel as Map<String, Object?>);
@@ -553,6 +560,7 @@ HudDocument parseHudDocumentJson(Map<String, dynamic> json) {
       menuItems: json['menuItems'] == null
           ? const <HudMenuItem>[]
           : _parseEntryList(json, 'menuItems', _parseMenuItem),
+      wake: wake == true,
     );
   } on HudValidationException catch (error) {
     throw HudWireException(HudWireErrorCode.invalidDocument, error.message);
@@ -646,6 +654,7 @@ const Set<String> _documentKeys = {
   'dataModel',
   'space',
   'menuItems',
+  'wake',
 };
 
 /// Parses one component `{id, type, props, bind?}`, recording every `bind`
@@ -1534,6 +1543,7 @@ Map<String, dynamic> hudDocumentToJson(HudDocument document) {
     if (document.revision != null) 'revision': document.revision,
     if (document.dataModel != null) 'dataModel': document.dataModel,
     if (document.space != null) 'space': document.space!.name,
+    if (document.wake) 'wake': true,
     if (document.menuItems.isNotEmpty)
       'menuItems': [
         for (final item in document.menuItems)
@@ -1984,7 +1994,7 @@ Map<String, dynamic> decisionResponseJson({
 /// Revision of the agent-facing HUD contract: the wire schema, component
 /// catalog, and lint codes an agent may rely on. Bump it whenever any of
 /// them changes; `ui.capabilities` advertises it and the C4 eval records it.
-const int hudContractRevision = 12;
+const int hudContractRevision = 13;
 
 /// Every component `type` the wire parser accepts, in catalog order.
 /// `test/glass/hud_capabilities_test.dart` keeps this in step with the

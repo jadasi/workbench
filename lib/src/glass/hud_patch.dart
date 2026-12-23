@@ -246,6 +246,7 @@ HudPatchResult applyHudPatches({
       binds: document.binds,
       space: document.space,
       menuItems: document.menuItems,
+      wake: document.wake,
     ),
     textUpdates: textUpdates,
     figureUpdates: figureUpdates,

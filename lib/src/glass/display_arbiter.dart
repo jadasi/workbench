@@ -510,7 +510,8 @@ final class DisplayArbiter implements HudSurface {
       case ArbiterRenderReason.initial:
       case ArbiterRenderReason.preemption:
       case ArbiterRenderReason.replacement:
-        return document.effectiveSpace != HudSpace.interrupt;
+        return document.effectiveSpace != HudSpace.interrupt &&
+            !(document.wake && document.effectiveSpace == HudSpace.focus);
       case ArbiterRenderReason.selectionMove:
       case ArbiterRenderReason.widgetShown:
       case ArbiterRenderReason.menu:
