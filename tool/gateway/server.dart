@@ -43,11 +43,15 @@ final class Gateway {
   Future<void> _turns = Future<void>.value();
   final List<String> _seenRequests = <String>[];
   final Map<String, List<Exchange>> _history = <String, List<Exchange>>{};
-  int _eventId = 0;
+  /// Starts from the clock so ids keep increasing across restarts.
+  int _eventId = DateTime.now().millisecondsSinceEpoch;
 
   int get port => _server!.port;
 
   Future<void> start(String host, int port) async {
+    if (secret.isEmpty || mcpToken.isEmpty) {
+      throw ArgumentError('The gateway needs a secret and an MCP token.');
+    }
     final server = _server = await HttpServer.bind(host, port);
     server.listen((request) => unawaited(_handle(request)));
   }
@@ -93,7 +97,9 @@ final class Gateway {
   Future<void> _handleMcp(HttpRequest request) async {
     // A browser page must not be able to drive the glasses.
     final response = request.response;
-    if (request.headers.value('origin') != null ||
+    // Agents that use it run on this computer, even when the phone does not.
+    if (request.connectionInfo?.remoteAddress.isLoopback != true ||
+        request.headers.value('origin') != null ||
         !_authorized(request, mcpToken)) {
       response.statusCode = HttpStatus.unauthorized;
     } else if (request.method != 'POST') {
@@ -205,7 +211,12 @@ final class Gateway {
         }
         _accepted(link, requestId);
         if (_firstTime(requestId)) {
-          _turns = _turns.then((_) => _turn(agent, requestId, text));
+          // One bad turn must not stop the ones after it.
+          _turns = _turns
+              .then((_) => _turn(agent, requestId, text))
+              .catchError((Object e) {
+                log?.call('turn_failed error=${e.runtimeType}');
+              });
         }
       case 'transcript.segment':
         final requestId = message['request_id'];

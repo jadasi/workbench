@@ -93,13 +93,15 @@ Future<void> main(List<String> args) async {
     }
   }
   if (agents.isEmpty) {
-    agents['Hermes'] = 'scripted';
+    stderr.writeln(_usage);
+    exit(64);
   }
 
   final directory = Directory(state)..createSync(recursive: true);
   _private(directory);
   final secretFile = File('${directory.path}/secret');
-  final secret = env['WORKBENCH_GATEWAY_SECRET'] ?? _saved(secretFile);
+  final given = env['WORKBENCH_GATEWAY_SECRET']?.trim() ?? '';
+  final secret = given.isEmpty ? _saved(secretFile) : given;
   final mcpToken = _saved(File('${directory.path}/mcp-token'));
   void log(String line) => stdout.writeln(line);
 
@@ -173,7 +175,7 @@ Future<void> main(List<String> args) async {
   await WidgetSources(glasses, directory, log: log).start();
 
   log('gateway_ready port=${gateway.port} agents=${backends.keys.join(',')}');
-  if (env['WORKBENCH_GATEWAY_SECRET'] == null) {
+  if (given.isEmpty) {
     log('phone secret is in ${secretFile.path}');
   }
   log('MCP config for agents that run their own loop: ${mcpConfig.path}');
