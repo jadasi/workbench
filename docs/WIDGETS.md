@@ -88,6 +88,8 @@ shown.
 - A list shows six rows on the home screen, then "+N more"; the full view
   holds 32 items.
 - A widget refresh lands at most every eight seconds.
-- Timers and countdowns are not built: a widget cannot tick by itself.
+- A widget cannot tick, so there is no live countdown. Timers and reminders
+  are alerts instead: "set a timer for ten minutes", "remind me to call the
+  dentist at three", "cancel the dentist reminder".
 - Pictures in widgets are possible through `hud_render` with an `image`
   component, not through these three kinds.

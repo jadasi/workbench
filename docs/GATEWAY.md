@@ -44,7 +44,7 @@ server.
 
 ## Tools an agent gets
 
-`widget_list`, `checklist_edit`, `widget_set_stats`, `widget_set_agenda`,
+`reminder_set`, `reminder_list`, `reminder_cancel`, `widget_list`, `checklist_edit`, `widget_set_stats`, `widget_set_agenda`,
 `widget_show`, `widget_remove`, `transcript_conversation`,
 `transcript_recent`, `transcript_search`, `hud_render`, `hud_decide`.
 
@@ -58,7 +58,12 @@ requires its own token, not the phone's secret.
 - A written reply opens a chat page, newest first, with earlier turns on
   later pages. Swipe to page.
 - After 1.5 seconds without a result, the page shows "thinking".
+- A due timer or reminder wakes the display with an alert for a minute and is
+  saved in the Messages tab. If the glasses cannot show it, the gateway tries
+  again every 30 seconds for an hour. The gateway must be running.
 - Every reply also goes to the phone's Messages tab.
+- One phone at a time: a new connection replaces the old one, so two phones
+  pointed at one gateway will keep displacing each other.
 
 ## What it stores
 
@@ -69,6 +74,7 @@ only by you:
 |---|---|
 | `secret`, `mcp-token`, `mcp.json` | Credentials |
 | `widgets.json` | Widget contents |
+| `reminders.json` | Pending timers and reminders |
 | `transcripts/<day>.jsonl` | Speech from a phone that turned on **Share all speech** |
 | `sources.json` | Data feeds you wrote; see `tool/gateway/sources.dart` |
 

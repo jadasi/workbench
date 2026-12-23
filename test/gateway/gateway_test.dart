@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/gateway/backends.dart';
 import '../../tool/gateway/life_log.dart';
+import '../../tool/gateway/reminders.dart';
 import '../../tool/gateway/server.dart';
 import '../../tool/gateway/tools.dart';
 import '../../tool/gateway/widgets.dart';
@@ -192,6 +193,58 @@ void main() {
     await until(
       () => glasses.widgets.find('shopping')!.items.first.text == 'bananas',
       'aisle order',
+    );
+  });
+
+  test('a timer set by voice reaches the glasses when it is due', () async {
+    final folder = Directory.systemTemp.createTempSync('reminders');
+    final file = File('${folder.path}/reminders.json');
+    final glasses = Glasses(
+      WidgetStore(),
+      LifeLog(),
+      reminders: ReminderStore(file),
+    );
+    final tools = gatewayTools(glasses);
+    final gateway = Gateway(
+      glasses: glasses,
+      tools: tools,
+      backends: {'Hermes': ScriptedBackend(glasses, tools)},
+      secret: 'synthetic-token',
+      mcpToken: 'synthetic-mcp',
+    );
+    await gateway.start('127.0.0.1', 0);
+    final phone = SimPhone();
+    addTearDown(() async {
+      await phone.stop();
+      await gateway.stop();
+      folder.deleteSync(recursive: true);
+    });
+    await phone.start([
+      SimServer(
+        host: '127.0.0.1',
+        port: gateway.port,
+        secret: 'synthetic-token',
+        agents: const ['Hermes'],
+      ),
+    ]);
+    await until(() => glasses.phone?.sliceMode ?? false, 'capabilities');
+
+    await phone.say('Hey Hermes, remind me to stretch in 20 minutes');
+    await until(() => glasses.reminders.pending.length == 1, 'the reminder');
+    expect(
+      ReminderStore(file).pending.single.text,
+      'stretch',
+      reason: 'survives a gateway restart',
+    );
+
+    final due = glasses.reminders.pending.single.at;
+    await gateway.fireReminders(due.subtract(const Duration(seconds: 5)));
+    expect(glasses.reminders.pending, hasLength(1), reason: 'not yet due');
+    await gateway.fireReminders(due);
+    expect(glasses.reminders.pending, isEmpty);
+    await until(
+      () => phone.sink.words.join().contains('stretch'),
+      'the reminder on the glasses',
     );
   });
 

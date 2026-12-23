@@ -12,6 +12,7 @@ import 'chat.dart';
 import 'life_log.dart';
 import 'mcp.dart';
 import 'phone_link.dart';
+import 'reminders.dart';
 import 'tools.dart';
 
 /// Slower than this and the wearer sees a "thinking" surface.
@@ -40,6 +41,8 @@ final class Gateway {
   final void Function(String line)? log;
 
   HttpServer? _server;
+  Timer? _clock;
+  bool _reminding = false;
   Future<void> _turns = Future<void>.value();
   final List<String> _seenRequests = <String>[];
   final Map<String, List<Exchange>> _history = <String, List<Exchange>>{};
@@ -54,11 +57,78 @@ final class Gateway {
     }
     final server = _server = await HttpServer.bind(host, port);
     server.listen((request) => unawaited(_handle(request)));
+    _clock = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(fireReminders(DateTime.now())),
+    );
   }
 
   Future<void> stop() async {
+    _clock?.cancel();
     await glasses.phone?.socket.close();
     await _server?.close(force: true);
+  }
+
+  /// Shows what is due. A reminder stays until the glasses take it, so one
+  /// that fires while they are off appears when they are back.
+  Future<void> fireReminders(DateTime now) async {
+    if (_reminding) {
+      return;
+    }
+    _reminding = true;
+    try {
+      final store = glasses.reminders;
+      for (final reminder in store.due(now)) {
+        if (now.difference(reminder.at) > reminderGiveUp) {
+          store.remove(reminder);
+          log?.call('reminder_missed');
+          continue;
+        }
+        final link = glasses.phone;
+        if (link == null || !link.sliceMode) {
+          continue;
+        }
+        reminder.retryAt = now.add(reminderRetry);
+        if (!reminder.announced) {
+          reminder.announced = true;
+          store.save();
+          link.send(<String, Object?>{
+            'type': 'message.completed',
+            'event_id': ++_eventId,
+            'request_id': reminder.id,
+            'agent': backends.keys.first,
+            'payload': <String, Object>{
+              'completion_message': 'Reminder: ${reminder.text}',
+            },
+          });
+        }
+        final result = await link.render(<String, Object?>{
+          'documentId': 'reminder-${reminder.id}',
+          'space': 'interrupt',
+          'priority': 'p1',
+          'ttl': 60,
+          'blocks': <Map<String, Object?>>[
+            {
+              'id': 'head',
+              'type': 'header',
+              'props': {'title': 'Reminder'},
+            },
+            {
+              'id': 'text',
+              'type': 'text',
+              'props': {'text': clipUtf8(reminder.text, maximumBodyBytes)},
+            },
+          ],
+        }, wake: true);
+        const unseen = {'rejected', 'unconfirmed', 'superseded'};
+        if (!unseen.contains(result['status'])) {
+          store.remove(reminder);
+          log?.call('reminder_shown');
+        }
+      }
+    } finally {
+      _reminding = false;
+    }
   }
 
   static bool _equal(String a, String b) {

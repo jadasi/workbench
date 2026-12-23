@@ -12,6 +12,7 @@ import 'dart:math';
 
 import 'backends.dart';
 import 'life_log.dart';
+import 'reminders.dart';
 import 'server.dart';
 import 'sources.dart';
 import 'tools.dart';
@@ -109,6 +110,7 @@ Future<void> main(List<String> args) async {
     WidgetStore(File('${directory.path}/widgets.json')),
     LifeLog(Directory('${directory.path}/transcripts')),
     log: log,
+    reminders: ReminderStore(File('${directory.path}/reminders.json')),
   );
   final tools = gatewayTools(
     glasses,

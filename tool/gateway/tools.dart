@@ -9,6 +9,7 @@ import 'package:even_g2_r1_poc/src/glass/hud_flat_document.dart';
 
 import 'life_log.dart';
 import 'phone_link.dart';
+import 'reminders.dart';
 import 'widgets.dart';
 
 final class GatewayTool {
@@ -30,10 +31,12 @@ final class TurnEffects {
 /// The gateway's view of the glasses: widgets plus whichever phone is
 /// connected. Widget changes work with no phone; they publish on connect.
 final class Glasses {
-  Glasses(this.widgets, this.lifeLog, {this.log});
+  Glasses(this.widgets, this.lifeLog, {this.log, ReminderStore? reminders})
+    : reminders = reminders ?? ReminderStore(null);
 
   final WidgetStore widgets;
   final LifeLog lifeLog;
+  final ReminderStore reminders;
   final void Function(String line)? log;
 
   PhoneLink? phone;
@@ -352,7 +355,61 @@ List<GatewayTool> gatewayTools(Glasses glasses, {File? hudSchema}) {
     }
   }
 
+  String setReminder(Map<String, dynamic> input) {
+    final text = '${input['text'] ?? ''}'.trim();
+    final seconds = input['in_seconds'];
+    final at = seconds is num && seconds > 0
+        ? DateTime.now().add(Duration(seconds: seconds.toInt()))
+        : DateTime.tryParse('${input['at']}')?.toLocal();
+    if (text.isEmpty || at == null) {
+      return 'error: give "text" and either "in_seconds" or an ISO-8601 "at"';
+    }
+    if (at.isBefore(DateTime.now().subtract(const Duration(minutes: 1)))) {
+      return 'error: that time has passed';
+    }
+    return glasses.reminders.add(text, at) == null
+        ? 'error: too many reminders; cancel one first'
+        : 'set for ${at.toIso8601String().substring(0, 19)}';
+  }
+
+  String cancelReminder(Map<String, dynamic> input) {
+    final wanted = _norm('${input['text'] ?? ''}');
+    final matches = [
+      for (final r in glasses.reminders.pending)
+        if (wanted.isNotEmpty && _norm(r.text).contains(wanted)) r,
+    ];
+    if (matches.length != 1) {
+      return 'error: ${matches.isEmpty ? 'no' : 'more than one'} reminder '
+          'matches.\n${glasses.reminders.describe()}';
+    }
+    glasses.reminders.remove(matches.single);
+    return 'cancelled "${matches.single.text}"';
+  }
+
   return <GatewayTool>[
+    GatewayTool(
+      'reminder_set',
+      'Set a timer or reminder that appears on the glasses when due. Give '
+          'in_seconds for a timer or a relative time, or at (ISO-8601 with '
+          'offset) for a clock time. text is what the wearer should read.',
+      _object(
+        const {'text': _string, 'in_seconds': _integer, 'at': _string},
+        ['text'],
+      ),
+      (input) async => setReminder(input),
+    ),
+    GatewayTool(
+      'reminder_list',
+      'List pending timers and reminders.',
+      _object(const {}),
+      (_) async => glasses.reminders.describe(),
+    ),
+    GatewayTool(
+      'reminder_cancel',
+      'Cancel the one pending reminder whose text contains "text".',
+      _object(const {'text': _string}, ['text']),
+      (input) async => cancelReminder(input),
+    ),
     GatewayTool(
       'widget_list',
       'List the home-screen widgets and their current contents.',
