@@ -27,6 +27,16 @@ composes by itself.
 | Agents | `n connected` and `n queued` decisions, no names unless one is connected | Shows whether anything can respond |
 | Reach | One footer hint: how to reach the agent (the voice wake phrase) | Discoverability with no agent present |
 
+Layout (v2): the clock and the link, capture, and agent lines keep the left
+third. The current widget has the right two thirds, seven rows of about 28
+characters, and may draw figures. The header and status icons of the first
+seed are gone. "Off the record" replaces "Mics on" while sharing is paused.
+
+The phone composes one other thing: a notice, a few seconds long, that quotes
+a request addressed to an agent ("To Hermes") or confirms a local request.
+It covers an agent's focus surface briefly, never a decision or an alert,
+and any new agent surface replaces it.
+
 Rules:
 
 - The seed is the arbiter's fallback document (today: the B3 ambient status
@@ -48,7 +58,7 @@ bridge apply: no global gate, queue, or ordered tail across endpoints.
 |---|---|---|---|
 | `interrupt` | Decisions and urgent alerts (`p0`/`p1`) | The requesting endpoint | Until answered, dismissed, or TTL |
 | `focus` | The surface the wearer is working in | One endpoint at a time | Until replaced, cleared, or idle timeout |
-| `glance` | Home-screen widgets: small agent-generated items (a next event, a timer, a count), usually per project | Any endpoint may own several widgets; the home screen shows one at a time, full width, and the wearer swipes between them | Until cleared or TTL |
+| `glance` | Home-screen widgets: small agent-generated items (a next event, a timer, a count), usually per project | Any endpoint may own several widgets; the home screen shows one at a time, beside the clock column, and the wearer swipes between them | Until cleared or TTL |
 | `seed` | The section 1 seed | The phone | Always underneath |
 
 ### Arbitration

@@ -196,6 +196,19 @@ transcript alone is never a pass: playback boundaries, frame rate, activity
 rise, VAD/queue ordering, transcript threshold, disconnect safety, capture
 safety, and worker recovery must all satisfy the case contract.
 
+## Agent gateway and simulator
+
+`tool/gateway` is the reference server (`docs/GATEWAY.md`) and `tool/sim`
+runs the phone's connection, HUD, and display code without hardware.
+
+- Gateway tools are the agent contract. A tool must never add a data source,
+  turn on a grant, or delete shared speech.
+- Keep gateway state (secrets, widgets, transcripts, `sources.json`) outside
+  the repository. Log counts and states, never words.
+- Check a glasses change in the simulator, and run `flutter test
+  test/gateway`. The simulator does not validate audio, BLE, or hardware
+  display behavior; say so rather than implying it.
+
 ## Accelerator claims
 
 Treat execution-provider validation as a separate safety gate. A GPU, NPU, or
@@ -342,7 +355,14 @@ STT, correction, file export, or access to the original transcript.
   Gemma process that stays unreachable past the transient outage bound — route
   the durable raw transcript instead, and record the reason as a warning event.
   Speech that was never a correction candidate, such as audio without a leading
-  wake word, still never reaches an agent.
+  wake word, reaches an agent only under a per-server grant the wearer turned
+  on: **Share all speech** (`transcript.segment`, stored by the server) or
+  **Reply without "Hey"** (one utterance within 20 seconds after that server
+  answers). Both are off by default, never apply to restored jobs, and stop
+  while the wearer is off the record. Do not add another path, and do not let
+  an agent, a server, or a wire message turn a grant on.
+- "Off the record" and "forget the last N minutes" are answered by the phone.
+  Never route them to an agent.
 - Never route a transcription or correction job restored after app or process
   restart. A restored job may finish its local files, but only a transcript
   captured and corrected live in the current process may send a command.
@@ -368,6 +388,9 @@ STT, correction, file export, or access to the original transcript.
   export both to the selected shared folder. Keep message persistence
   independent of every display consumer (the Messages tab and the Agent HUD)
   so a failure in one cannot block the other.
+- The one transcript the phone puts on the glasses is its short notice quoting
+  a request addressed to an agent (`lib/src/glass/compose.dart`). Never quote
+  unaddressed speech there.
 - Treat the live app-private SQLite history database only as a performance
   index. Keep the atomic app-private records and shared Files-visible WAV/TXT
   files as authoritative durable sources. Also rotate two validated SQLite

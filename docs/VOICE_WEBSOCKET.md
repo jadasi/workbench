@@ -287,6 +287,41 @@ the explicit refresh action reconciles the authoritative external WAV/TXT
 files. A persistence, snapshot, or export failure never blocks the
 WebSocket receive loop.
 
+## Speech sharing and local requests
+
+A server receives only what is addressed to one of its agents, unless the
+wearer grants it more in **Tools → Display preferences**. Both grants are per
+server, off by default, and stored on the phone only.
+
+| Grant | Effect |
+|---|---|
+| Share all speech | Every other live utterance is sent as `transcript.segment` |
+| Reply without "Hey" | For 20 seconds after this server answers a request, the next utterance of two or more words is sent to the same agent as an ordinary `message.send`. "Thanks", "stop", or "never mind" closes the window |
+
+```json
+{"type": "transcript.segment", "request_id": "…", "at": "2026-01-01T12:00:00Z", "text": "…"}
+{"type": "transcript.purge", "request_id": "…", "since": "2026-01-01T11:50:00Z"}
+```
+
+The server answers each with `message.accepted`. The phone keeps unanswered
+ones in memory, at most 200 per server, and resends them after a reconnect.
+Speech restored after a restart is never sent. A shared utterance carries the
+corrected text when Gemma corrected it and the raw transcript otherwise.
+
+Three requests are handled by the phone and reach no agent. Say them after
+"Hey [agent]":
+
+- "off the record" stops all sharing and follow-ups until "on the record".
+  It survives a restart. Requests you address to an agent still go.
+- "forget the last ten minutes" (or "delete the last hour") sends
+  `transcript.purge` to every configured server. The phone's own recordings
+  and messages are kept. A server that is not Work Bench's gateway may ignore
+  the request.
+
+When an addressed request is heard, the glasses quote it under
+"To [agent]" before correction finishes. Speech that names no agent is never
+shown.
+
 ## Reliability and privacy boundaries
 
 - WebSocket upgrade, ready, and acknowledgement waits are bounded.

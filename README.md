@@ -825,6 +825,9 @@ shared folder.
   continuous-run acceptance.
 - [Hey Memo voice notes](docs/VOICE_MEMO.md) — local invocation correction,
   iterative note revisions, G2 display ownership, and five-second finalization.
+- [Agent gateway](docs/GATEWAY.md) — run Claude, Hermes, or any model as the
+  agent, and test without glasses
+- [Widgets by voice](docs/WIDGETS.md) — what you can say and what appears
 - [Voice WebSocket bridge](docs/VOICE_WEBSOCKET.md) — authentication,
   transcript routing, acknowledgements, reconnect resume, G2 status, and
   privacy boundaries.

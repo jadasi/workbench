@@ -1,6 +1,6 @@
 # Agent HUD guide
 
-STATUS: contract revision 12 (2026-12-20). This is the agent-facing guide to
+STATUS: contract revision 13 (2026-12-22). This is the agent-facing guide to
 the Work Bench glasses HUD. It is written for the model that drives the HUD.
 Tool schemas: `agent/hud_tools.schema.json`. Wire reference:
 `PHASE_B_WIRE_FORMAT.md`. Direction: `INTERFACE_CHARTER.md`.
@@ -112,6 +112,24 @@ double-taps away cannot return for 60 seconds; a render in that time is
 
 **Do not ask in a widget.** A question is always `hud_decide`; it
 interrupts and is never a widget.
+
+## Answering in chat
+
+The wearer asked by voice and is waiting. Your reply is read on the glasses.
+
+- Answer first. No preamble, no restating the question.
+- One screen is about 8 lines of 45 characters. Aim for one to three short
+  sentences. Offer more instead of sending it.
+- Plain text. No markdown, tables, or URLs; use `link` for a URL.
+- Keep lists, numbers, and schedules in widgets, then confirm in a few
+  words. The wearer can see the widget.
+- The transcript may mishear. Infer the obvious; ask when the action would
+  be costly to get wrong, using `hud_decide`.
+- A focus document may set `wake: true` to light a sleeping display, when
+  the wearer is waiting for it. Never use it for unprompted updates. Quiet
+  hours and mute still apply.
+
+The gateway (`docs/GATEWAY.md`) does the chat surface for you.
 
 ## The decision ladder
 

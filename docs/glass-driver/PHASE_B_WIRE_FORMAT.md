@@ -527,7 +527,7 @@ items of the widget being shown are offered.
 ```json
 {
   "type": "ui.capabilities",
-  "contractRevision": 12,
+  "contractRevision": 13,
   "sliceMode": true,
   "components": ["text", "keyValue", "status", "progress", "list", "choice",
     "confirm", "icon", "divider", "header", "badge", "footer", "stat",
@@ -894,7 +894,7 @@ not applicable, so older consumers are unaffected):
 
 `unknownProp` errors name the nearest pinned prop when one is within edit
 distance 2, for example `Unknown prop "lable" ...; did you mean "label"?`.
-`ui.capabilities` reports the current `contractRevision` (12 added `menuItems`, `ui.event` `menu`, and the `maxMenuItems` and `maxMenuLabelCharacters` limits; 11 removed `qr` and added links: `url` on `list` items and the `link` shorthand; 10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
+`ui.capabilities` reports the current `contractRevision` (13 added the document field `wake`: a `focus` document with `wake: true` lights a sleeping display, after wearer preferences; 12 added `menuItems`, `ui.event` `menu`, and the `maxMenuItems` and `maxMenuLabelCharacters` limits; 11 removed `qr` and added links: `url` on `list` items and the `link` shorthand; 10 added the `gauge`, `timeline`, `daystrip`, and `qr` figures, the multi-select `choice` with `choiceIds` on `decision.response`, and `bind` on `stat` values; 9 added templates, the `muted` and quiet-hours `deferred` preference effects, and the capabilities `preferences` and `templates` content; 8 as of spaces, widgets, `ui.event`, and the `deferred`/`muted` statuses; 7 added `queued`; 6 added the `image` component; `path`, `fix`, and `autoApplied` arrived in revision 2).
 
 ## Validation harness
 
