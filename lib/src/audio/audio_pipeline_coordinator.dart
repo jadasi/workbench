@@ -897,7 +897,12 @@ final class AudioPipelineCoordinator {
 
   void _onTranscript(TranscriptionResult result) {
     final segment = _speechSegments.remove(result.segmentId);
-    final mayRoute = result.routeEligible && !_systemSwitching;
+    // Audio salvaged from an interrupted capture may predate this process,
+    // so it is saved but never acted on or shared.
+    final mayRoute =
+        result.routeEligible &&
+        !_systemSwitching &&
+        segment?.endReason != VadSegmentEndReason.recovery;
     final operation = _transcriptHandlingTail.then(
       (_) => _processTranscript(result, segment, mayRoute: mayRoute),
     );

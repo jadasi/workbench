@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:collection';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
@@ -1818,10 +1818,6 @@ base class WearableController extends ChangeNotifier
     );
   }
 
-  /// What the seed shows. `capturing` is true only while audio is actually
-  /// arriving (the G2 stream has delivered a frame, or the phone microphone
-  /// is recording), never merely because streaming was requested: the label
-  /// is the wearer's privacy cue.
   bool _discardingGlassesAudio = false;
 
   /// Every glasses audio packet passes here, so a pause holds across
@@ -1879,6 +1875,10 @@ base class WearableController extends ChangeNotifier
     ];
   }
 
+  /// What the seed shows. `capturing` is true only while audio is actually
+  /// arriving (the G2 stream has delivered a frame, or the phone microphone
+  /// is recording), never merely because streaming was requested: the label
+  /// is the wearer's privacy cue.
   SeedStatus _currentSeedStatus() {
     final agentsConnected = _voiceWebSocket.endpointStates
         .where((state) => state.status == VoiceWebSocketStatus.ready)
