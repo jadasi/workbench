@@ -38,9 +38,25 @@ VPN such as Tailscale or WireGuard.
 | `scripted` | Fixed commands, no model, for testing | none |
 | `command:…` | Your program: message on stdin, reply on stdout, instructions in `WORKBENCH_SYSTEM_PROMPT` | point it at the MCP config |
 
+For Hermes, enable its API server with a key, give the gateway the same key, and
+add the gateway's tools to `config.yaml`, using the token from
+`<home>/.workbench-gateway/mcp-token`:
+
+```yaml
+mcp_servers:
+  glasses:
+    url: http://127.0.0.1:8787/mcp
+    headers:
+      Authorization: "Bearer <mcp-token>"
+```
+
+The `/mcp` endpoint accepts only loopback connections, so Hermes and the gateway
+run on the same computer.
+
 The Claude and scripted backends have been run end to end against the phone
-simulator. The Hermes and OpenAI backends have not been run against a live
-server.
+simulator. So has Hermes (0.17.0), with a stand-in model: its API server called
+the gateway's tools over MCP and the widget appeared. It has not been run with a
+real model. The OpenAI backend has not been run against a live server.
 
 ## Tools an agent gets
 
