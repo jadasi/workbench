@@ -41,6 +41,9 @@ final class Gateway {
   final void Function(String line)? log;
 
   HttpServer? _server;
+
+  /// Local agents reach `/mcp` here when the phone's address is not loopback.
+  HttpServer? _loopback;
   Timer? _clock;
   bool _reminding = false;
   Future<void> _turns = Future<void>.value();
@@ -57,6 +60,14 @@ final class Gateway {
     }
     final server = _server = await HttpServer.bind(host, port);
     server.listen((request) => unawaited(_handle(request)));
+    final address = server.address;
+    if (!address.isLoopback && address.address != '0.0.0.0') {
+      final local = _loopback = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        server.port,
+      );
+      local.listen((request) => unawaited(_handle(request)));
+    }
     _clock = Timer.periodic(
       const Duration(seconds: 1),
       (_) => unawaited(fireReminders(DateTime.now())),
@@ -67,6 +78,7 @@ final class Gateway {
     _clock?.cancel();
     await glasses.phone?.socket.close();
     await _server?.close(force: true);
+    await _loopback?.close(force: true);
   }
 
   /// Shows what is due. A reminder stays until the glasses take it, so one
