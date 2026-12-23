@@ -2,6 +2,7 @@
 /// arbiter, and driver on both ends.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:even_g2_r1_poc/src/glass/hud_wire.dart';
@@ -287,6 +288,54 @@ void main() {
     await until(() => items().contains('rice'), 'the follow-up');
     expect(items(), isNot(contains('eggs')));
   });
+
+  test('the Shopify source feeds a stats widget, from a fake store', () async {
+    final shop = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => shop.close(force: true));
+    final today = DateTime.now().toUtc().toIso8601String();
+    shop.listen((request) async {
+      expect(request.headers.value('x-shopify-access-token'), 'synthetic');
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        jsonEncode({
+          'data': {
+            'orders': {
+              'pageInfo': {'hasNextPage': false, 'endCursor': null},
+              'nodes': [
+                for (final amount in ['1200.00', '34.50'])
+                  {
+                    'createdAt': today,
+                    'cancelledAt': null,
+                    'displayFulfillmentStatus': 'UNFULFILLED',
+                    'currentTotalPriceSet': {
+                      'shopMoney': {
+                        'amount': amount,
+                        'currencyCode': 'USD',
+                      },
+                    },
+                  },
+              ],
+            },
+          },
+        }),
+      );
+      await request.response.close();
+    });
+    final result = await Process.run(
+      'dart',
+      ['run', 'tool/gateway/examples/shopify_stats.dart'],
+      environment: {
+        'SHOPIFY_STORE': 'example.myshopify.com',
+        'SHOPIFY_ADMIN_TOKEN': 'synthetic',
+        'SHOPIFY_BASE_URL': 'http://127.0.0.1:${shop.port}',
+      },
+    );
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    final metrics =
+        (jsonDecode('${result.stdout}') as Map)['metrics'] as List;
+    expect(metrics.first['value'], '1,235');
+    expect(metrics[1]['value'], '2');
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('local commands match whole utterances only', () {
     expect(parseLocalSpeechCommand('off the record'), isA<OffTheRecord>());
