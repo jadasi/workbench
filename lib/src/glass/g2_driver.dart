@@ -838,6 +838,7 @@ final class G2GlassDriver with GlassDriverDefaults implements GlassDriver {
       expiresAt: layout.expiresAt,
       footerText: layout.footerText,
       armedDecisionId: layout.armedDecisionId,
+      panel: layout.panel,
     );
   }
 

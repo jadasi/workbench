@@ -9,13 +9,11 @@
 /// (`g2PlanFromScene`). The seed document stays the source of truth: the
 /// raster is a rendering of it, never a second state.
 ///
-/// Home widgets: the widget's own elements sit below the seed chrome in the
-/// layout. The raster seed shows the current widget's text (each element's
-/// text lines; a figure contributes its text fallback) in the reserved
-/// two-row widget band, so a swipe is one text update plus the footer pager.
-/// A widget that needs more than two rows is clipped to two. Figure widgets
-/// therefore keep their text form on the home screen; the figure plan path
-/// is for agent documents.
+/// Home widgets: the screen is split. Time and link state keep the left
+/// third; the current widget is planned from `PageLayout.panel` with the same
+/// figure planner agent pages use, in the right two thirds. A widget refresh
+/// or swipe changes only the containers whose content changed, unless the
+/// widget's structure does.
 ///
 /// Returns null when the layout is not the seed, is not on its first page,
 /// cannot be parsed, or the scene breaks a firmware limit; the driver then
@@ -28,12 +26,17 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'g2_decision_plan.dart' show g2PlanFromScene;
-import 'g2_driver.dart' show g2ElementTextLines;
+import '../protocol/g2_protocol.dart'
+    show G2ImageContainer, G2TextContainer;
+import 'g2_driver.dart' show g2DriverProfile, g2ElementTextLines;
+import 'glass_capabilities.dart';
+import 'hud_compiler.dart' show homePanelColumns, homePanelRows;
 import 'g2_page_plan.dart';
 import 'page_layout.dart';
 import 'preview/glass_scene.dart';
 import 'preview/hud_type.dart' show HudFace, measureType;
-import 'preview/scene_gallery.dart' show homeSeedScene;
+import 'preview/scene_gallery.dart'
+    show homePanelX, homePanelY, homeSeedScene;
 import 'seed.dart';
 
 final RegExp _timePattern = RegExp(r'^\d{2}:\d{2}$');
@@ -81,27 +84,17 @@ GlassScene? g2SeedScene(PageLayout layout, {required int pageIndex}) {
     return null;
   }
 
-  String? reach;
+  final String reach;
   var position = 1;
   var total = 1;
-  final widgetLines = <String>[];
-  for (final element in layout.elements) {
-    if (element.elementId == '${seedElementPrefix}footer') {
-      final text = element.text ?? '';
-      final match = _positionPattern.firstMatch(text);
-      if (match != null) {
-        position = int.parse(match.group(1)!);
-        total = int.parse(match.group(2)!);
-        reach = text.substring(0, match.start);
-      } else {
-        reach = text;
-      }
-    } else if (element.elementId == seedStatusElementId ||
-        element.elementId.startsWith(seedElementPrefix)) {
-      continue;
-    } else {
-      widgetLines.addAll(g2ElementTextLines(element));
-    }
+  final text = layout.elementById('${seedElementPrefix}footer')?.text ?? '';
+  final match = _positionPattern.firstMatch(text);
+  if (match != null) {
+    position = int.parse(match.group(1)!);
+    total = int.parse(match.group(2)!);
+    reach = text.substring(0, match.start);
+  } else {
+    reach = text;
   }
   return homeSeedScene(
     time: lines[0],
@@ -112,12 +105,10 @@ GlassScene? g2SeedScene(PageLayout layout, {required int pageIndex}) {
     capturing: counts.group(1) == 'streaming',
     agentsConnected: int.parse(counts.group(2)!),
     decisionsQueued: int.parse(counts.group(3)!),
-    reachHint: reach == null ? null : _fit(reach, 240),
-    widgetLines: <String>[
-      for (final line in widgetLines.take(2)) _fit(line.trim(), 528),
-    ],
+    reachHint: _fit(reach, 240),
     widgetPosition: position,
     widgetTotal: total,
+    fit: _fit,
   );
 }
 
@@ -125,7 +116,98 @@ GlassScene? g2SeedScene(PageLayout layout, {required int pageIndex}) {
 /// full-page text seed.
 G2PagePlan? planG2SeedPage(PageLayout layout, {required int pageIndex}) {
   final scene = g2SeedScene(layout, pageIndex: pageIndex);
-  return scene == null ? null : g2PlanFromScene(scene);
+  if (scene == null) {
+    return null;
+  }
+  final chrome = g2PlanFromScene(scene);
+  final panel = layout.panel;
+  return chrome == null || panel == null ? chrome : _withPanel(chrome, panel);
+}
+
+/// The panel's grid on the G2: 12 x 32 px cells, figures rasterized.
+final GlassDeviceProfile _panelProfile = GlassDeviceProfile(
+  deviceId: 'g2-home-panel',
+  displayName: 'G2 home panel',
+  metrics: const DeviceMetrics(
+    columnCount: homePanelColumns,
+    rowCount: homePanelRows,
+  ),
+  capabilities: g2DriverProfile.capabilities,
+  cellWidthPixels: g2DriverProfile.cellWidthPixels,
+  cellHeightPixels: g2DriverProfile.cellHeightPixels,
+);
+
+/// Adds the widget panel's containers to the home [chrome]. The chrome keeps
+/// its ids, so a clock tick still updates one container.
+G2PagePlan? _withPanel(G2PagePlan chrome, PageLayout panel) {
+  final figures = planG2Page(
+    panel,
+    pageIndex: 0,
+    profile: _panelProfile,
+    maxImages: 4 - chrome.images.length,
+  );
+  final texts = <G2TextContainer>[...chrome.texts];
+  void add(int x, int y, int width, int height, String content) {
+    final id = texts.length;
+    texts.add(
+      G2TextContainer(
+        containerId: id,
+        name: 'hud-t$id',
+        x: homePanelX + x,
+        y: homePanelY + y,
+        width: width,
+        height: height,
+        content: content,
+      ),
+    );
+  }
+
+  final images = <G2PlannedImage>[...chrome.images];
+  if (figures == null) {
+    final cellH = _panelProfile.cellHeightPixels;
+    final lines = List<String>.filled(homePanelRows, '');
+    for (final element in panel.elementsOnPage(0)) {
+      final words = g2ElementTextLines(element);
+      for (var i = 0; i < words.length && i < element.rect.rowSpan; i++) {
+        final row = element.rect.row + i;
+        if (row < homePanelRows) lines[row] = words[i];
+      }
+    }
+    add(
+      0,
+      0,
+      homePanelColumns * _panelProfile.cellWidthPixels,
+      homePanelRows * cellH,
+      lines.join('\n').trimRight(),
+    );
+  } else {
+    for (final t in figures.texts.skip(1)) {
+      add(t.x, t.y, t.width, t.height, t.content);
+    }
+    for (final image in figures.images) {
+      final c = image.container;
+      final index = images.length + 1;
+      images.add(
+        G2PlannedImage(
+          container: G2ImageContainer(
+            containerId: 10 + index,
+            name: 'hud-i$index',
+            x: homePanelX + c.x,
+            y: homePanelY + c.y,
+            width: c.width,
+            height: c.height,
+          ),
+          element: image.element,
+          figureWidth: image.figureWidth,
+          sliceX: image.sliceX,
+        ),
+      );
+    }
+  }
+  if (texts.length > 8 || texts.length + images.length > 12) {
+    return null;
+  }
+  return G2PagePlan(texts: texts, images: images);
 }
 
 /// Plans and paints the seed off the UI isolate (scene render and BMP

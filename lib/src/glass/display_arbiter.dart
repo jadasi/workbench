@@ -2098,7 +2098,13 @@ final class DisplayArbiter implements HudSurface {
       return;
     }
     final updates = _textDiff(current.blocks, next.blocks);
-    if (updates == null) {
+    // A pixel home screen draws the widget in its own panel, which a text
+    // patch cannot reach; the sink still sends only what changed.
+    if (updates == null ||
+        (compiler.profile.capabilities.rasterSeed &&
+            updates.any(
+              (u) => !u.elementId.startsWith(seedElementPrefix),
+            ))) {
       unawaited(_render(next, ArbiterRenderReason.replacement));
       return;
     }

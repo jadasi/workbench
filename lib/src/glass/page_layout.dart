@@ -543,7 +543,13 @@ final class PageLayout {
     this.expiresAt,
     this.footerText,
     this.armedDecisionId,
+    this.panel,
   });
+
+  /// The home widget laid out on its own panel grid, beside the seed's
+  /// column (pixel home screens only). [elements] also carries the widget,
+  /// stacked under the chrome, as the text fallback.
+  final PageLayout? panel;
 
   /// Unique id of this compiled layout (document id + compile time).
   final String layoutId;
@@ -565,6 +571,7 @@ final class PageLayout {
     expiresAt: expiresAt,
     footerText: footerText,
     armedDecisionId: decisionId,
+    panel: panel,
   );
 
   /// The semantic document this layout was compiled from.

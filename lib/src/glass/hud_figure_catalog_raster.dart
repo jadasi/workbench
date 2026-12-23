@@ -346,7 +346,8 @@ bool _paintDaystrip(HudCanvas c, PixelRect r, LayoutFigureData f) {
     );
     if (width >= 28) {
       final label = _fitLabel(span.label, width - 10);
-      if (label.isNotEmpty) {
+      // A stub such as "D.." says nothing; leave the block blank.
+      if (label.isNotEmpty && (label == span.label || label.length >= 5)) {
         c.label(label, x0 + 5, y + laneHeight ~/ 2 + 4, level: level);
       }
     }

@@ -21,6 +21,7 @@ import 'glass_capabilities.dart';
 import 'glass_gesture.dart';
 import 'hud_document.dart';
 import 'page_layout.dart';
+import 'seed.dart' show seedDocumentId, seedElementPrefix;
 
 /// Wraps [text] into lines of at most [maxCells] cells, honoring explicit
 /// newlines and word boundaries. Words longer than the limit are hard-split
@@ -113,11 +114,19 @@ String _fitPrefix(String value, int maxCells, GlyphMetrics metrics) {
 /// Footer hint on a surface whose agent added hold-menu items.
 const String hudMenuHint = 'hold more';
 
+/// The home widget panel: the right two thirds of the pixel home screen
+/// (348 px of 576, seven firmware rows above the footer).
+const int homePanelColumns = 29;
+const int homePanelRows = 7;
+
 /// Compiles semantic documents into physical page layouts.
 final class HudCompiler {
-  const HudCompiler({required this.profile});
+  const HudCompiler({required this.profile, this.blockSeparators = true});
 
   final GlassDeviceProfile profile;
+
+  /// Whether a blank row separates top-level blocks when there is room.
+  final bool blockSeparators;
 
   /// Compiles [document]. [now] anchors TTL expiry and the layout id; pass a
   /// fixed value in tests for deterministic output.
@@ -127,6 +136,13 @@ final class HudCompiler {
   /// with an ellipsis marker) according to [GlassCapabilities].
   PageLayout compile(HudDocument document, {DateTime? now}) {
     final clock = now ?? DateTime.now();
+    if (profile.capabilities.rasterSeed &&
+        document.documentId == seedDocumentId) {
+      final split = _compileHome(document, clock);
+      if (split != null) {
+        return split;
+      }
+    }
     final packed = _compile(document, clock, keepSeparators: false);
     if (packed.pageCount <= 1) {
       // A document that fits on one page packs tight: dropping a separator
@@ -137,6 +153,101 @@ final class HudCompiler {
     // only the separator would fit, so each page reads the same way.
     return _compile(document, clock, keepSeparators: true);
   }
+
+  /// Splits the seed into its column and the widget panel. Null when no
+  /// widget is showing.
+  PageLayout? _compileHome(HudDocument document, DateTime clock) {
+    bool isChrome(HudBlock block) =>
+        block.elementId.value.startsWith(seedElementPrefix);
+    final widget = <HudBlock>[
+      for (final block in document.blocks)
+        if (!isChrome(block)) block,
+    ];
+    if (widget.isEmpty) {
+      return null;
+    }
+    HudDocument part(List<HudBlock> blocks) => HudDocument(
+      documentId: seedDocumentId,
+      priority: document.priority,
+      nonce: document.nonce,
+      blocks: blocks,
+    );
+    final chrome = _compile(
+      part(<HudBlock>[
+        for (final block in document.blocks)
+          if (isChrome(block)) block,
+      ]),
+      clock,
+      keepSeparators: false,
+    );
+    final panel = HudCompiler(
+      profile: GlassDeviceProfile(
+        deviceId: profile.deviceId,
+        displayName: profile.displayName,
+        metrics: const DeviceMetrics(
+          columnCount: homePanelColumns,
+          rowCount: homePanelRows,
+        ),
+        capabilities: profile.capabilities,
+        cellWidthPixels: profile.cellWidthPixels,
+        cellHeightPixels: profile.cellHeightPixels,
+      ),
+      blockSeparators: false,
+    )._compile(part(widget), clock, keepSeparators: false);
+    final status = chrome.elements.where((e) => e.elementId != _seedFooterId);
+    final below = status.fold<int>(
+      0,
+      (row, e) => e.rect.endRow > row ? e.rect.endRow : row,
+    );
+    var end = below;
+    final stacked = <LayoutElement>[
+      for (final e in panel.elementsOnPage(0))
+        _moved(e, below + e.rect.row),
+    ];
+    for (final e in stacked) {
+      if (e.rect.endRow > end) end = e.rect.endRow;
+    }
+    return PageLayout(
+      layoutId: chrome.layoutId,
+      documentId: chrome.documentId,
+      metrics: chrome.metrics,
+      // A widget that needs a second page is too tall for the home screen.
+      pageCount: panel.pageCount,
+      elements: List.unmodifiable(<LayoutElement>[
+        ...status,
+        ...stacked,
+        for (final e in chrome.elements)
+          if (e.elementId == _seedFooterId) _moved(e, end),
+      ]),
+      bindings: chrome.bindings,
+      expiresAt: chrome.expiresAt,
+      panel: panel,
+    );
+  }
+
+  static const String _seedFooterId = '${seedElementPrefix}footer';
+
+  static LayoutElement _moved(LayoutElement e, int row) => LayoutElement(
+    elementId: e.elementId,
+    kind: e.kind,
+    rect: CellRect(
+      column: e.rect.column,
+      row: row,
+      columnSpan: e.rect.columnSpan,
+      rowSpan: e.rect.rowSpan,
+    ),
+    pageIndex: 0,
+    text: e.text,
+    subRows: e.subRows,
+    status: e.status,
+    progress: e.progress,
+    iconId: e.iconId,
+    statusIcons: e.statusIcons,
+    figure: e.figure,
+    image: e.image,
+    agent: e.agent,
+    truncated: e.truncated,
+  );
 
   PageLayout _compile(
     HudDocument document,
@@ -180,9 +291,12 @@ final class HudCompiler {
     for (var blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
       run.compileBlock(blocks[blockIndex], 0, run.columns);
       // One blank separator row between top-level blocks when space allows.
-      if (blockIndex != blocks.length - 1 && run.availableRows() > 1) {
+      if (blockSeparators &&
+          blockIndex != blocks.length - 1 &&
+          run.availableRows() > 1) {
         run.cursor += 1;
-      } else if (keepSeparators &&
+      } else if (blockSeparators &&
+          keepSeparators &&
           blockIndex != blocks.length - 1 &&
           run.availableRows() == 1 &&
           run.paging &&

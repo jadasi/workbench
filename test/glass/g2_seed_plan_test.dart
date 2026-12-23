@@ -96,9 +96,12 @@ void main() {
         images: <G2ImageContainer>[for (final i in plan.images) i.container],
       );
       expect(plan.images.length, lessThanOrEqualTo(4));
-      // Header mark, status, hero, footer: the four-image budget exactly.
-      expect(plan.images.map((i) => i.container.name).toList(),
-          <String>['hud-i1', 'hud-i2', 'hud-i3', 'hud-i4']);
+      // Hero time and footer glyphs; two containers stay free for the
+      // widget panel's figures.
+      expect(
+        plan.images.map((i) => i.container.name).toList(),
+        <String>['hud-i1', 'hud-i2'],
+      );
       expect(plan.texts.length, lessThanOrEqualTo(8));
       expect(plan.texts.first.isEventCapture, isTrue);
     });
@@ -126,38 +129,22 @@ void main() {
         ),
       );
       expect(a.shapeKey, b.shapeKey);
-      expect(_changed(a, b), <String>['hud-i3']);
+      expect(_changed(a, b), <String>['hud-i1']);
       expect(_changedTexts(a, b), isEmpty);
     });
 
-    test('an agent or queue count change repaints only the hero', () {
+    test('link, capture, agent, and battery changes rewrite one column', () {
       final a = _plan(_seed(widget: widgetA));
-      final b = _plan(_seed(widget: widgetA, agents: 3, queued: 1));
-      expect(a.shapeKey, b.shapeKey);
-      expect(_changed(a, b), <String>['hud-i3']);
-      expect(_changedTexts(a, b), isEmpty);
-    });
-
-    test('capture and ring changes rewrite only the links text', () {
-      final a = _plan(_seed(widget: widgetA));
-      final b = _plan(_seed(widget: widgetA, capturing: false));
-      expect(a.shapeKey, b.shapeKey);
-      expect(_changed(a, b), isEmpty);
-      expect(_changedTexts(a, b), <String>['hud-t2']);
-    });
-
-    test('a battery change touches only the header status and links text', () {
-      final a = _plan(_seed(widget: widgetA));
-      final b = _plan(_seed(widget: widgetA, battery: 85));
-      expect(a.shapeKey, b.shapeKey);
-      expect(_changed(a, b), <String>['hud-i2']);
-      expect(_changedTexts(a, b), <String>['hud-t2']);
-    });
-
-    test('glasses off keeps the shape', () {
-      final a = _plan(_seed(widget: widgetA));
-      final b = _plan(_seed(widget: widgetA, glasses: false, battery: null));
-      expect(a.shapeKey, b.shapeKey);
+      for (final b in <G2PagePlan>[
+        _plan(_seed(widget: widgetA, agents: 3, queued: 1)),
+        _plan(_seed(widget: widgetA, capturing: false)),
+        _plan(_seed(widget: widgetA, battery: 85)),
+        _plan(_seed(widget: widgetA, glasses: false, battery: null)),
+      ]) {
+        expect(a.shapeKey, b.shapeKey);
+        expect(_changed(a, b), isEmpty);
+        expect(_changedTexts(a, b), <String>['hud-t1']);
+      }
     });
 
     test('a widget swipe rewrites the widget text and the pager only', () {
@@ -165,23 +152,29 @@ void main() {
       final b = _plan(_seed(widget: widgetB));
       expect(a.shapeKey, b.shapeKey);
       expect(_changedTexts(a, b), <String>['hud-t3']);
-      expect(_changed(a, b), <String>['hud-i4']);
+      expect(_changed(a, b), <String>['hud-i2']);
     });
 
-    test('no widget and one widget keep the same shape', () {
+    test('the widget sits in the right two thirds', () {
       final none = _plan(_seed());
-      final one = _plan(_seed(widget: _view(1, 1, 'Build', 'ok')));
-      final many = _plan(_seed(widget: widgetA));
-      expect(none.shapeKey, one.shapeKey);
-      expect(one.shapeKey, many.shapeKey);
+      final one = _plan(_seed(widget: widgetA));
+      expect(none.texts.length + 1, one.texts.length);
+      final panel = one.texts.last;
+      expect(panel.x, 216);
+      expect(panel.x + panel.width, lessThanOrEqualTo(576));
+      expect(panel.content, contains('passing, 41 tests'));
+      for (final column in one.texts.where((t) => t.name == 'hud-t1')) {
+        expect(column.x + column.width, lessThan(panel.x));
+      }
     });
 
-    test('a long widget is clipped to the two-row band', () {
+    test('a widget too long for the panel is cut to seven rows', () {
       final plan = _plan(
-        _seed(widget: _view(1, 1, 'Title', 'x' * 300)),
+        _seed(widget: _view(1, 1, 'Title', 'word ' * 200)),
       );
-      final widget = plan.texts.firstWhere((t) => t.name == 'hud-t3');
-      expect(widget.content.split('\n').length, lessThanOrEqualTo(2));
+      final panel = plan.texts.last;
+      expect(panel.content.split('\n').length, lessThanOrEqualTo(7));
+      expect(panel.y + panel.height, lessThanOrEqualTo(240));
     });
 
     test('the reach hint shows beside the footer', () {

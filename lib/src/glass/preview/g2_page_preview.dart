@@ -119,6 +119,14 @@ G2PagePreview previewG2Page(
   );
 }
 
+/// The canvas for a container plan exactly as the sink receives it, for the
+/// headless simulator (`tool/sim`).
+HudCanvas renderG2Plan(G2PagePlan plan, List<Uint8List> bitmaps) =>
+    _sceneOfPlan(plan, bitmaps).render();
+
+/// The canvas for a full-page text send.
+HudCanvas renderG2SinkPage(G2SinkPage page) => _fullPageText(page);
+
 /// Draws a firmware plan: text containers as firmware text with their
 /// borders (the event-capture container shows nothing), image containers
 /// blitted from the BMP bytes the glasses receive.

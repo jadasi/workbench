@@ -131,6 +131,7 @@ G2PagePlan? planG2Page(
   PageLayout layout, {
   required int pageIndex,
   required GlassDeviceProfile profile,
+  int maxImages = _maxImages,
 }) {
   if (!profile.capabilities.bitmaps ||
       profile.cellWidthPixels <= 0 ||
@@ -168,7 +169,7 @@ G2PagePlan? planG2Page(
       continue;
     }
     final slots = box.width > _maxImageWidth ? 2 : 1;
-    if (imageSlots + slots > _maxImages) {
+    if (imageSlots + slots > maxImages) {
       continue; // Degrades to its text fallback.
     }
     // A figure that cannot be drawn keeps its text fallback. Pictures are

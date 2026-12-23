@@ -610,6 +610,11 @@ GlassScene _homeSeed() {
 /// the current home widget (the text of its elements; figures contribute
 /// their text fallback). Only [widgetTotal] above one shows a pager and the
 /// swipe hint. Values only; no content beyond what the caller passes.
+/// Width of the home screen's left column, and the widget panel's origin.
+const int homeSeedColumnWidth = 184;
+const int homePanelX = 216;
+const int homePanelY = 16;
+
 GlassScene homeSeedScene({
   required String time,
   required bool glassesConnected,
@@ -620,60 +625,50 @@ GlassScene homeSeedScene({
   required int agentsConnected,
   required int decisionsQueued,
   String? reachHint,
-  List<String> widgetLines = const <String>[],
   int widgetPosition = 1,
   int widgetTotal = 1,
+  String Function(String line, int width)? fit,
 }) {
-  const bandY = _bodyY + _u + 104 + _u;
-  final battery = glassesConnected && glassesBattery != null
-      ? '$glassesBattery%'
-      : '--%';
+  String line(String text) => fit?.call(text, homeSeedColumnWidth) ?? text;
   final glassesText =
       'Glasses ${glassesConnected ? 'on' : 'off'}'
       '${glassesConnected && glassesBattery != null ? ' $glassesBattery%' : ''}';
   final pages = widgetTotal.clamp(1, 8);
-  final counts = '$agentsConnected connected · $decisionsQueued queued';
+  final agents = agentsConnected == 0
+      ? 'No agent'
+      : '$agentsConnected ${agentsConnected == 1 ? 'agent' : 'agents'}';
   return _scene(
     'home_seed_live',
-    'The live seed: time, link and capture labels, agent counts, and the '
-        'current home widget.',
-    header: _header(
-      'Work Bench',
-      status: <_Status>[
-        _Status(
-          icon: glassesConnected ? 'cell-signal-high' : 'cell-signal-none',
-        ),
-        const _Status(icon: 'microphone'),
-        _Status(icon: 'battery-high', label: battery, template: '000%'),
-      ],
-      statusFallback: '$glassesText  $battery',
-    ),
+    'The live seed: time and link state in the left third, the current home '
+        'widget in the right two thirds.',
+    header: const (texts: <SceneText>[], images: <SceneImage>[]),
     images: [
       SceneImage(
         id: 'hero-time',
-        rect: const PixelRect(_m, _bodyY + _u, 248, 104),
-        fallback: '$time  $counts',
-        paint: (c, r) {
-          c.type(HudFace.hero, time, r.x - 2, r.y + 64, _primary);
-          c.label(counts, r.x, r.y + 92);
-        },
+        rect: const PixelRect(_m, _m, homeSeedColumnWidth, 80),
+        fallback: time,
+        paint: (c, r) => c.type(HudFace.hero, time, r.x - 2, r.y + 64, _primary),
       ),
     ],
     texts: [
       SceneText(
         id: 'txt-links',
-        rect: const PixelRect(312, _bodyY + _u, 248, 3 * _row),
-        text:
-            '$glassesText\n'
-            'Ring ${ringConnected ? 'on' : 'off'} · '
-            'Phone ${phoneReady ? 'on' : 'off'}\n'
-            '${capturing ? 'Mics streaming' : 'Mics off'}',
-      ),
-      SceneText(
-        id: 'txt-widget',
-        rect: const PixelRect(_m, bandY, _contentW, 2 * _row),
-        text: widgetLines.isEmpty ? ' ' : widgetLines.take(2).join('\n'),
+        rect: const PixelRect(_m, 112, homeSeedColumnWidth, 4 * _row),
         eventCapture: true,
+        text: [
+          line(glassesText),
+          line(
+            phoneReady
+                ? 'Ring ${ringConnected ? 'on' : 'off'}'
+                : 'Phone radio off',
+          ),
+          line(capturing ? 'Mics on' : 'Mics off'),
+          line(
+            decisionsQueued == 0
+                ? agents
+                : '$agents · $decisionsQueued ask',
+          ),
+        ].join('\n'),
       ),
       SceneText(
         id: 'txt-reach',
